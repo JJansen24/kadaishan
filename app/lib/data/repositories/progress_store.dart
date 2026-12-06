@@ -1,0 +1,128 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 整理进度 —— 支持断点续删
+///
+/// 记录：本轮看到了第几个、已标记删除的 id 列表、筛选与排序、
+/// 以及"已看过"的集合（用户明确要求：看过的照片不要重复出现）。
+class OrganizeProgress {
+  OrganizeProgress({
+    required this.queueSignature,
+    required this.cursor,
+    required this.markedIds,
+    required this.favIds,
+    required this.seenIds,
+    required this.filter,
+    required this.sort,
+    required this.updatedAt,
+  });
+
+  /// 队列指纹（相簿 id + 筛选 + 排序），变了就作废旧进度
+  final String queueSignature;
+  final int cursor;
+  final List<String> markedIds;
+  final List<String> favIds;
+
+  /// 已经滑过的 id（即使用户选了"保留"也记住）
+  final Set<String> seenIds;
+
+  final String filter;
+  final String sort;
+  final DateTime updatedAt;
+
+  Map<String, dynamic> toJson() => {
+        'sig': queueSignature,
+        'cursor': cursor,
+        'marked': markedIds,
+        'fav': favIds,
+        'seen': seenIds.toList(),
+        'filter': filter,
+        'sort': sort,
+        'at': updatedAt.millisecondsSinceEpoch,
+      };
+
+  factory OrganizeProgress.fromJson(Map<String, dynamic> j) => OrganizeProgress(
+        queueSignature: j['sig'] as String,
+        cursor: (j['cursor'] as num).toInt(),
+        markedIds: (j['marked'] as List).cast<String>(),
+        favIds: (j['fav'] as List).cast<String>(),
+        seenIds: (j['seen'] as List).cast<String>().toSet(),
+        filter: j['filter'] as String,
+        sort: j['sort'] as String,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()),
+      );
+
+  int get markedCount => markedIds.length;
+  int get seenCount => seenIds.length;
+}
+
+/// 进度存储 —— 用 SharedPreferences 存，轻量够用
+class ProgressStore {
+  const ProgressStore();
+
+  static const _progressKey = 'organize_progress_v1';
+  static const _seenKey = 'seen_ids_v1';
+  static const _deletedTotalKey = 'deleted_total_v1';
+
+  /// 累计删除总数（跨会话）
+  Future<int> loadDeletedTotal() async {
+    final sp = await SharedPreferences.getInstance();
+    return sp.getInt(_deletedTotalKey) ?? 0;
+  }
+
+  Future<void> saveDeletedTotal(int v) async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setInt(_deletedTotalKey, v);
+  }
+
+  // ---------------- 本轮进度 ----------------
+
+  Future<OrganizeProgress?> load() async {
+    final sp = await SharedPreferences.getInstance();
+    final raw = sp.getString(_progressKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return OrganizeProgress.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> save(OrganizeProgress p) async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString(_progressKey, jsonEncode(p.toJson()));
+  }
+
+  Future<void> clearProgress() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.remove(_progressKey);
+  }
+
+  // ---------------- 已看过集合 ----------------
+
+  Future<Set<String>> loadSeen() async {
+    final sp = await SharedPreferences.getInstance();
+    final list = sp.getStringList(_seenKey);
+    return (list ?? const <String>[]).toSet();
+  }
+
+  Future<void> saveSeen(Set<String> ids) async {
+    final sp = await SharedPreferences.getInstance();
+    // 只保留最近 5000 条，避免无限膨胀
+    final list = ids.toList();
+    final trimmed = list.length > 5000 ? list.sublist(list.length - 5000) : list;
+    await sp.setStringList(_seenKey, trimmed);
+  }
+
+  Future<void> addSeen(Iterable<String> ids) async {
+    final cur = await loadSeen();
+    cur.addAll(ids);
+    await saveSeen(cur);
+  }
+
+  Future<void> clearSeen() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.remove(_seenKey);
+  }
+}

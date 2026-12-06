@@ -9,6 +9,7 @@ import '../../trash/view/trash_bin_page.dart';
 import '../organize_controller.dart';
 import '../widgets/empty_states.dart';
 import '../widgets/report_sheet.dart';
+import '../widgets/resume_banner.dart';
 import '../widgets/swipe_card_stack.dart';
 
 /// 整理页 —— 卡片滑流（核心）
@@ -48,7 +49,7 @@ class _OrganizePageState extends State<OrganizePage> {
       case SwipeDecision.delete:
         await _c.markDelete();
       case SwipeDecision.keep:
-        _c.keep();
+        await _c.keep();
       case SwipeDecision.favorite:
         await _c.favorite();
     }
@@ -100,10 +101,22 @@ class _OrganizePageState extends State<OrganizePage> {
 
   Widget _buildSwiping(BuildContext context) {
     final c = context.c;
+    final resume = _c.resumable;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 8),
+        if (resume != null) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
+            child: ResumeBanner(
+              progress: resume,
+              onResume: () => _c.resume(),
+              onDismiss: () => _c.discardResume(),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
           child: Row(
