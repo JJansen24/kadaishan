@@ -1,0 +1,37 @@
+# ---------- 临时/工具产物 ----------
+# Chrome 无头渲染设计稿时生成的临时 profile
+design/.chrome-profile/
+*.log
+_*.png
+_*.html
+Thumbs.db
+desktop.ini
+
+# ---------- Flutter / Dart ----------
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/.packages
+app/pubspec.lock.bak
+app/ios/Pods/
+app/android/.gradle/
+app/android/local.properties
+app/android/key.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+
+# ---------- IDE ----------
+.idea/
+.vscode/
+*.iml
+*.iws
+
+# ---------- 签名 ----------
+*.jks
+*.keystore
+*.p12
+
+# ---------- 系统 ----------
+.DS_Store

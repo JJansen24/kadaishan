@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>翻篇 · 视觉稿 v2</title>
+<style>
+  :root{
+    --paper:#F1EEE7;
+    --paper-2:#E9E6DD;
+    --ink:#1B2A24;
+    --ink-2:rgba(27,42,36,.68);
+    --ink-3:rgba(27,42,36,.46);
+    --glass:rgba(255,255,255,.62);
+    --glass-2:rgba(255,255,255,.42);
+    --glass-line:rgba(255,255,255,.85);
+    --accent:#39CE8F;
+    --accent-deep:#12A46F;
+    --danger:#E8536A;
+    --r:22px;
+  }
+  body.dark{
+    --paper:#14171A;
+    --paper-2:#0D1012;
+    --ink:#F2F5F3;
+    --ink-2:rgba(242,245,243,.74);
+    --ink-3:rgba(242,245,243,.50);
+    --glass:rgba(40,46,44,.55);
+    --glass-2:rgba(40,46,44,.35);
+    --glass-line:rgba(255,255,255,.12);
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-font-smoothing:antialiased}
+  body{
+    font-family:"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);font-variant-numeric:tabular-nums;
+    background:#DCD8CE;
+  }
+  body.dark{background:#0A0C0D}
+  .num{font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+
+  /* ---------------- 工具条 ---------------- */
+  .toolbar{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:99;display:flex;gap:3px;
+    padding:5px;border-radius:14px;background:rgba(255,255,255,.72);backdrop-filter:blur(24px) saturate(180%);
+    border:1px solid rgba(255,255,255,.9);box-shadow:0 10px 30px -10px rgba(30,50,40,.35)}
+  body.dark .toolbar{background:rgba(40,46,44,.7);border-color:rgba(255,255,255,.12)}
+  .toolbar button{appearance:none;border:0;cursor:pointer;font:inherit;font-size:12px;font-weight:600;
+    padding:8px 15px;border-radius:10px;background:transparent;color:var(--ink-2);letter-spacing:.04em;transition:.18s}
+  .toolbar button.on{background:var(--accent);color:#03241A}
+
+  /* ---------------- 展板 ---------------- */
+  .board{padding:74px 56px 56px;display:grid;grid-template-columns:repeat(3,412px);gap:52px 44px;justify-content:center}
+  .slot{display:flex;flex-direction:column;gap:14px}
+  .cap{font-size:12px;letter-spacing:.16em;color:rgba(27,42,36,.45);padding-left:4px}
+  body.dark .cap{color:rgba(242,245,243,.4)}
+  .cap b{font-weight:700;letter-spacing:.04em}
+
+  /* ---------------- 手机 ---------------- */
+  .phone{width:412px;height:915px;border-radius:44px;position:relative;overflow:hidden;
+    background:linear-gradient(168deg,var(--paper) 0%,var(--paper-2) 100%);
+    box-shadow:0 0 0 1px rgba(30,50,40,.10),0 44px 80px -34px rgba(30,50,40,.5);
+    display:flex;flex-direction:column}
+  body.dark .phone{box-shadow:0 0 0 1px rgba(255,255,255,.07),0 44px 80px -34px rgba(0,0,0,.9)}
+
+  /* 水彩纸纹理 */
+  .paper-grain{position:absolute;inset:0;pointer-events:none;opacity:.28;mix-blend-mode:multiply;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='4'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23p)' opacity='.16'/%3E%3C/svg%3E")}
+  body.dark .paper-grain{mix-blend-mode:screen;opacity:.10}
+  /* 水彩晕染 */
+  .wash{position:absolute;inset:0;pointer-events:none;opacity:1;
+    background:
+      radial-gradient(58% 34% at 84% 4%,rgba(57,206,143,.13),transparent 66%),
+      radial-gradient(64% 36% at 40% 102%,rgba(57,206,143,.07),transparent 70%)}
+  body.dark .wash{
+    background:
+      radial-gradient(58% 34% at 84% 4%,rgba(57,206,143,.11),transparent 66%),
+      radial-gradient(64% 36% at 40% 102%,rgba(57,206,143,.05),transparent 70%)}
+
+  .status{height:50px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 28px 7px;
+    font-size:14px;font-weight:600;flex:0 0 auto;position:relative;z-index:5}
+  .status .icons{display:flex;gap:6px;align-items:center}
+  .sig{display:flex;gap:2.5px;align-items:flex-end}
+  .sig i{display:block;width:3px;background:currentColor;border-radius:1px}
+  .sig i:nth-child(1){height:5px}.sig i:nth-child(2){height:8px}.sig i:nth-child(3){height:11px}.sig i:nth-child(4){height:14px}
+  .batt{width:23px;height:11.5px;border:1.5px solid currentColor;border-radius:3.5px;position:relative;opacity:.85}
+  .batt::after{content:"";position:absolute;inset:2px;width:72%;background:currentColor;border-radius:1.5px}
+
+  .screen{flex:1;display:flex;flex-direction:column;position:relative;z-index:3;min-height:0;padding-bottom:104px}
+
+  /* ---------------- 玻璃 ---------------- */
+  .glass{background:var(--glass);backdrop-filter:blur(30px) saturate(170%);-webkit-backdrop-filter:blur(30px) saturate(170%);
+    border:1px solid var(--glass-line);box-shadow:0 12px 34px -16px rgba(30,50,40,.26),inset 0 1px 0 rgba(255,255,255,.6)}
+  body.dark .glass{box-shadow:0 14px 36px -18px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.06)}
+
+  /* ---------------- 大标题 ---------------- */
+  .hdr{padding:10px 26px 0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .h1{font-size:38px;font-weight:800;letter-spacing:-.035em;line-height:1.06;display:flex;align-items:center;gap:9px;white-space:nowrap}
+  .h1 .badge{width:26px;height:26px;border-radius:50%;background:var(--accent);display:grid;place-items:center;
+    color:#03241A;font-size:13px;font-weight:900;box-shadow:0 6px 16px -6px rgba(18,164,111,.9)}
+  .hsub{font-size:13px;color:var(--ink-2);margin-top:9px;letter-spacing:.02em;line-height:1.5}
+  .hstat{font-size:17px;font-weight:700;margin-top:12px;letter-spacing:-.01em}
+  .hstat span{color:var(--ink-3);font-weight:500;margin:0 5px}
+
+  /* 分段控件（玻璃） */
+  .switch{display:flex;padding:4px;border-radius:16px;background:rgba(255,255,255,.5);backdrop-filter:blur(24px);
+    border:1px solid rgba(255,255,255,.85);box-shadow:0 8px 22px -12px rgba(30,50,40,.4);height:44px}
+  body.dark .switch{background:rgba(60,66,64,.45);border-color:rgba(255,255,255,.12)}
+  .switch div{flex:1;display:grid;place-items:center;font-size:13px;font-weight:600;color:var(--ink-2);border-radius:12px;padding:0 14px;white-space:nowrap}
+  .switch div.on{background:#1B2A24;color:#fff;font-weight:700;box-shadow:0 4px 12px -4px rgba(0,0,0,.5)}
+  body.dark .switch div.on{background:var(--accent);color:#03241A}
+
+  /* 年份芯片 */
+  .chips{display:flex;gap:8px;padding:16px 26px 0;overflow:hidden}
+  .chip{height:34px;padding:0 15px;border-radius:99px;display:grid;place-items:center;font-size:13px;font-weight:600;
+    background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.9);color:var(--ink-2);white-space:nowrap;
+    backdrop-filter:blur(20px);box-shadow:0 6px 18px -10px rgba(30,50,40,.35)}
+  body.dark .chip{background:rgba(60,66,64,.5);border-color:rgba(255,255,255,.12)}
+  .chip.on,body.dark .chip.on{background:var(--accent);border-color:rgba(255,255,255,.6);color:#03241A;
+    font-weight:700;box-shadow:0 8px 20px -8px rgba(18,164,111,.8)}
+
+  /* ---------------- 底部玻璃导航 ---------------- */
+  .tabbar{position:absolute;left:16px;right:16px;bottom:22px;height:72px;border-radius:24px;z-index:20;
+    display:flex;align-items:center;justify-content:space-around;padding:0 8px}
+  .tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+    font-size:10.5px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;transition:.2s;
+    flex:1;height:100%;padding-bottom:3px}
+  .tab .ic{font-size:17px;line-height:1;opacity:.62}
+  .tab.on{color:var(--ink);font-weight:800}
+  .tab.on .ic{opacity:1}
+  .tab .lbl{position:relative;padding-bottom:1px}
+  .tab.on .lbl::after{content:"";position:absolute;left:50%;bottom:-6px;transform:translateX(-50%);
+    width:13px;height:2.5px;border-radius:2px;background:var(--accent)}
+  body.dark .tab{color:rgba(242,245,243,.62)}
+  body.dark .tab.on{color:var(--ink)}
+  body.dark .tab.on .lbl::after{background:var(--accent)}
+
+  /* ================= 1 整理 ================= */
+  .stack{position:relative;height:436px;margin:30px 26px 0;flex:0 0 auto}
+  .pcard{position:absolute;inset:0;border-radius:28px;overflow:hidden;
+    box-shadow:0 26px 54px -22px rgba(30,50,40,.55),0 0 0 1px rgba(255,255,255,.7)}
+  body.dark .pcard{box-shadow:0 26px 54px -22px rgba(0,0,0,.9),0 0 0 1px rgba(255,255,255,.1)}
+  .pcard .im{position:absolute;inset:0}
+  .ph1{background:radial-gradient(88% 58% at 72% 14%,#FFF0D8,transparent 62%),
+      radial-gradient(72% 56% at 18% 34%,#F2A279,transparent 68%),
+      linear-gradient(176deg,#F6C48C 0%,#D98A63 40%,#7B5470 76%,#33243F 100%)}
+  .ph2{background:radial-gradient(80% 50% at 22% 20%,rgba(200,232,255,.95),transparent 60%),
+      radial-gradient(90% 60% at 78% 62%,rgba(120,150,230,.8),transparent 62%),
+      linear-gradient(180deg,#AECBEE 0%,#5D73B8 48%,#262C52 100%)}
+  .ph3{background:radial-gradient(70% 60% at 70% 26%,rgba(255,250,240,.95),transparent 62%),
+      radial-gradient(110% 80% at 26% 92%,#6E5240,transparent 64%),
+      linear-gradient(170deg,#EFDFC8 0%,#BF9F82 46%,#4E3B30 100%)}
+  .pcard .shd{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.22),transparent 26% 58%,rgba(0,0,0,.62))}
+  .pcard .mt{position:absolute;left:20px;bottom:20px;color:#fff;text-shadow:0 2px 14px rgba(0,0,0,.65)}
+  .pcard .mt .a{font-size:15px;font-weight:700;letter-spacing:.01em}
+  .pcard .mt .b{font-size:11px;opacity:.78;margin-top:5px;letter-spacing:.06em}
+
+  .qc{display:flex;align-items:center;justify-content:center;gap:20px;margin-top:auto;padding:0 26px}
+  .qc .b{width:60px;height:60px;border-radius:50%;display:grid;place-items:center;font-size:20px;
+    background:rgba(255,255,255,.62);backdrop-filter:blur(24px);border:1px solid rgba(255,255,255,.9);
+    box-shadow:0 12px 28px -12px rgba(30,50,40,.42);color:var(--ink-2)}
+  .qc .b.big{width:72px;height:72px;font-size:25px}
+  .qc .b.del{background:linear-gradient(160deg,#FF8497,#E8536A);color:#fff;border-color:rgba(255,255,255,.35);
+    box-shadow:0 16px 34px -12px rgba(232,83,106,.75)}
+  .qc .b.keep{background:linear-gradient(160deg,#78EBBE,#12A46F);color:#03241A;border-color:rgba(255,255,255,.4);
+    box-shadow:0 16px 34px -12px rgba(18,164,111,.7)}
+
+  /* ================= 2 相似 ================= */
+  .sim-groups{padding:18px 26px 0;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+  .grp{border-radius:26px;padding:16px;position:relative}
+  .grp .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:11px}
+  .grp .top .n{font-size:13px;font-weight:700;letter-spacing:.01em}
+  .grp .top .sz{font-size:12px;font-weight:600;color:var(--accent-deep)}
+  body.dark .grp .top .sz{color:var(--accent)}
+  .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .trio.two{grid-template-columns:repeat(2,1fr)}
+  .t{aspect-ratio:1;border-radius:12px;position:relative;overflow:hidden;box-shadow:0 6px 16px -8px rgba(30,50,40,.5)}
+  .t.best{outline:2.5px solid var(--accent);outline-offset:-2.5px}
+  .t.pick{outline:2.5px solid var(--danger);outline-offset:-2.5px}
+  .t .tag{position:absolute;left:0;top:0;font-size:10px;font-weight:700;padding:4px 8px;border-radius:0 0 10px 0;
+    background:var(--accent);color:#03241A;letter-spacing:.02em}
+  .t .ck{position:absolute;right:6px;bottom:6px;width:22px;height:22px;border-radius:50%;
+    display:grid;place-items:center;font-size:11px;font-weight:700}
+  .t.best .ck{background:rgba(255,255,255,.92);color:var(--accent-deep);border:2px solid var(--accent)}
+  .t.pick .ck{background:var(--danger);color:#fff}
+  .grp .acts{display:flex;gap:8px;margin-top:11px}
+  .grp .acts .a{flex:1;height:40px;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:6px;
+    font-size:12.5px;font-weight:700;background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.9);color:var(--ink-2)}
+  body.dark .grp .acts .a{background:rgba(70,78,74,.45);border-color:rgba(255,255,255,.1)}
+  .grp .acts .a.dangerous{color:var(--danger);border-color:rgba(232,83,106,.3);background:rgba(232,83,106,.08)}
+
+  /* ================= 3 足迹 ================= */
+  .fp{padding:4px 26px 0;display:flex;flex-direction:column;gap:26px;overflow:hidden}
+  .region{position:relative}
+  .region .rn{font-size:36px;font-weight:800;letter-spacing:-.04em;line-height:1;color:var(--ink)}
+  .region .rs{font-size:13.5px;font-weight:600;margin-top:9px;letter-spacing:.01em}
+  .region .rs span{color:var(--ink-3);font-weight:500}
+  .region .iso{position:absolute;right:-8px;top:-26px;width:170px;height:150px;opacity:.96}
+  /* 等距地标插画 */
+  .land{width:150px;height:134px;position:absolute;right:-18px;top:-26px;pointer-events:none;
+    filter:drop-shadow(0 16px 22px rgba(30,60,40,.26));z-index:0}
+  .region .rn,.region .rs{position:relative;z-index:1}
+
+  /* 旅程轴线 */
+  .journey{position:relative;padding:2px 26px 0;display:flex;flex-direction:column;gap:20px;overflow:hidden}
+  .journey::before{content:"";position:absolute;left:44px;top:16px;bottom:-30px;width:2px;
+    background:repeating-linear-gradient(180deg,rgba(27,42,36,.22) 0 7px,transparent 7px 15px)}
+  body.dark .journey::before{background:repeating-linear-gradient(180deg,rgba(242,245,243,.22) 0 7px,transparent 7px 15px)}
+  .region{position:relative;padding-left:34px}
+  .region .dot{position:absolute;left:0;top:8px;width:15px;height:15px;border-radius:50%;
+    background:var(--accent);border:3px solid var(--paper);box-shadow:0 0 0 1px rgba(18,164,111,.35),0 4px 10px -3px rgba(18,164,111,.9);z-index:2}
+  body.dark .region .dot{border-color:var(--paper)}
+  .region .idx{font-size:10px;font-weight:800;letter-spacing:.14em;color:var(--ink-3);margin-bottom:6px}
+
+  .region .shots{display:flex;gap:9px;margin-top:14px;align-items:flex-start;position:relative;z-index:1}
+  .shot{width:96px;height:112px;flex:0 0 96px;border-radius:14px;overflow:hidden;position:relative;
+    border:3px solid #fff;box-shadow:0 14px 26px -14px rgba(30,50,40,.55);transform:rotate(-3.5deg)}
+  body.dark .shot{border-color:rgba(255,255,255,.9)}
+  .shot:nth-child(2){transform:rotate(2.5deg) translateY(7px)}
+  .shot .im{position:absolute;inset:0}
+  .shot .lb{position:absolute;left:7px;bottom:7px;font-size:10px;font-weight:700;color:#fff;
+    background:rgba(0,0,0,.42);backdrop-filter:blur(8px);padding:3px 7px;border-radius:6px;z-index:2}
+  .shot .pl{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:19px;color:#fff;
+    text-shadow:0 2px 10px rgba(0,0,0,.75);z-index:2}
+
+  /* ================= 4 地图 ================= */
+  .map{position:absolute;inset:0;overflow:hidden;
+    --map-ink:#1B2A24;
+    background:
+      radial-gradient(50% 40% at 20% 16%,rgba(214,235,200,.95),transparent 60%),
+      radial-gradient(60% 46% at 76% 30%,rgba(246,224,196,.9),transparent 62%),
+      radial-gradient(70% 50% at 40% 78%,rgba(196,224,236,.85),transparent 66%),
+      linear-gradient(170deg,#EFEAD9,#E3E7DA 45%,#DCE6E4 100%)}
+  body.dark .map{
+    --map-ink:#F0F6F2;
+    background:
+      radial-gradient(56% 42% at 16% 12%,rgba(30,66,52,.95),transparent 64%),
+      radial-gradient(60% 46% at 80% 26%,rgba(58,48,34,.9),transparent 66%),
+      radial-gradient(72% 52% at 38% 82%,rgba(24,44,56,.92),transparent 70%),
+      linear-gradient(170deg,#0E1513,#0B1110 48%,#090F0E 100%)}
+  .map .roads{position:absolute;inset:0;opacity:.5;
+    background-image:
+      linear-gradient(102deg,transparent 48.6%,rgba(200,120,110,.46) 48.6%,rgba(200,120,110,.46) 49.4%,transparent 49.4%),
+      linear-gradient(24deg,transparent 47.2%,rgba(150,175,150,.44) 47.2%,rgba(150,175,150,.44) 48%,transparent 48%)}
+  body.dark .map .roads{opacity:.7;
+    background-image:
+      linear-gradient(102deg,transparent 48.6%,rgba(255,150,130,.34) 48.6%,rgba(255,150,130,.34) 49.5%,transparent 49.5%),
+      linear-gradient(24deg,transparent 47.2%,rgba(150,210,175,.30) 47.2%,rgba(150,210,175,.30) 48.1%,transparent 48.1%)}
+  .pin{position:absolute;border-radius:10px;overflow:hidden;border:2.5px solid #fff;
+    box-shadow:0 10px 20px -10px rgba(30,50,40,.6)}
+  .pin .cnt{position:absolute;left:-6px;top:-10px;min-width:26px;height:20px;padding:0 7px;border-radius:11px;
+    background:#1B2A24;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;
+    box-shadow:0 4px 10px -3px rgba(0,0,0,.5)}
+  .city{position:absolute;font-size:11px;font-weight:700;color:var(--map-ink);opacity:.62;white-space:nowrap;
+    display:flex;flex-direction:column;align-items:center;gap:3px}
+  body.dark .city{opacity:.78}
+  .city::before{content:"";width:7px;height:7px;border-radius:50%;background:#E8536A;box-shadow:0 0 0 3px rgba(232,83,106,.22)}
+
+  /* ================= 5 相簿 ================= */
+  .albs{padding:18px 26px 0;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+  .alb{display:flex;align-items:center;gap:13px;padding:10px;border-radius:20px}
+  .alb .cv{width:52px;height:52px;border-radius:13px;flex:0 0 auto;box-shadow:0 6px 14px -8px rgba(30,50,40,.5)}
+  .alb .nm{flex:1;min-width:0}
+  .alb .nm .a{font-size:14.5px;font-weight:700;letter-spacing:.01em}
+  .alb .nm .b{font-size:11.5px;color:var(--ink-3);margin-top:3px}
+  .alb .ct{font-size:13px;font-weight:700;color:var(--ink-2);padding-right:8px}
+
+  /* ================= 6 设置/主题 ================= */
+  .set{padding:14px 26px 0;display:flex;flex-direction:column;gap:10px}
+  .row{border-radius:19px;padding:15px 17px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .row .l .a{font-size:14.5px;font-weight:600}
+  .row .l .b{font-size:11.5px;color:var(--ink-3);margin-top:4px;line-height:1.5}
+  .seg{display:flex;padding:3px;border-radius:12px;background:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.85)}
+  body.dark .seg{background:rgba(70,78,74,.5);border-color:rgba(255,255,255,.1)}
+  .seg span{font-size:11.5px;font-weight:700;padding:7px 12px;border-radius:9px;color:var(--ink-3);white-space:nowrap}
+  .seg span.on,body.dark .seg span.on{background:var(--accent);color:#03241A;font-weight:800}
+  .swatches{display:flex;gap:10px;margin-top:14px}
+  .sw{width:38px;height:38px;border-radius:13px;box-shadow:0 6px 14px -8px rgba(30,50,40,.6)}
+  .sw.on{outline:2.5px solid var(--ink);outline-offset:3px}
+
+  .ava{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;
+    font-size:15px;color:var(--ink-2);flex:0 0 auto;letter-spacing:0}
+  .backbtn{width:38px;height:38px;border-radius:13px;display:grid;place-items:center;
+    font-size:17px;font-weight:700;color:var(--ink-2);flex:0 0 auto}
+
+  /* 单屏 */
+  body.single .board{padding:0;display:flex;justify-content:center}
+  body.single .slot{display:none}
+  body.single .slot.active{display:flex}
+  body.single .cap{display:none}
+  body.single .phone{border-radius:0;box-shadow:none}
+  body.single .toolbar{top:auto;bottom:18px}
+</style>
+</head>
+<body>
+
+<div class="toolbar" id="toolbar">
+  <button data-theme="light">浅色</button>
+  <button data-theme="dark">深色</button>
+  <button data-theme="system">跟随系统</button>
+</div>
+
+<div class="board" id="board">
+
+  <!-- ========== 1 整理 ========== -->
+  <div class="slot" data-id="1">
+    <div class="phone">
+      <div class="wash"></div><div class="paper-grain"></div>
+      <div class="status"><span>9:41</span><span class="icons"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+      <div class="screen">
+        <div class="hdr">
+          <div>
+            <div class="h1">整理</div>
+            <div class="hsub">2024 年 5 月 · 随机顺序</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <div style="text-align:right">
+              <div style="font-size:13px;font-weight:800" class="num">23 <span style="color:var(--ink-3);font-weight:500">/ 300</span></div>
+              <div style="font-size:11px;color:var(--ink-3);margin-top:4px">已删 6 · 收藏 3</div>
+            </div>
+            <div class="ava glass" title="设置">⚙</div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="pcard" style="transform:translateY(38px) scale(.93);background:#2E2E36"><div class="im ph3" style="opacity:.28"></div></div>
+          <div class="pcard" style="transform:translateY(19px) scale(.965);background:#34343C"><div class="im ph2" style="opacity:.3"></div></div>
+          <div class="pcard">
+            <div class="im ph1"></div><div class="shd"></div>
+            <div class="mt"><div class="a">5 月 12 日</div><div class="b">周日 · 18:42</div></div>
+          </div>
+        </div>
+
+        <div class="qc">
+          <div class="b">↺</div>
+          <div class="b big del">✕</div>
+          <div class="b">♡</div>
+          <div class="b big keep">✓</div>
+        </div>
+      </div>
+      <div class="tabbar glass">
+        <div class="tab on"><span class="ic">▤</span><span class="lbl">整理</span></div>
+        <div class="tab"><span class="ic">◈</span><span class="lbl">相似</span></div>
+        <div class="tab"><span class="ic">◉</span><span class="lbl">足迹</span></div>
+        <div class="tab"><span class="ic">▦</span><span class="lbl">相簿</span></div>
+      </div>
+    </div>
+    <div class="cap"><b>01</b>　整理 · 滑动核心</div>
+  </div>
+
+  <!-- ========== 2 相似 ========== -->
+  <div class="slot" data-id="2">
+    <div class="phone">
+      <div class="wash"></div><div class="paper-grain"></div>
+      <div class="status"><span>9:41</span><span class="icons"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+      <div class="screen">
+        <div class="hdr">
+          <div>
+            <div class="h1">相似照片</div>
+            <div class="hsub">2014/10 – 2026/12 · 67 组 · 84 张可清理</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:9px">
+            <div class="glass" style="width:38px;height:38px;border-radius:13px;display:grid;place-items:center;font-size:14px">🗑</div>
+            <div class="ava glass" title="设置">⚙</div>
+          </div>
+        </div>
+
+        <div class="chips">
+          <span class="chip on">最近</span><span class="chip">2026</span><span class="chip">2025</span><span class="chip">2024</span><span class="chip">2023</span>
+        </div>
+
+        <div class="sim-groups">
+          <div class="grp glass">
+            <div class="top"><span class="n">3 张相似</span><span class="sz">可释放 18.2 MB</span></div>
+            <div class="trio">
+              <div class="t best ph1"><span class="tag">★ 最优</span><span class="ck">○</span></div>
+              <div class="t pick ph1"><span class="ck">✓</span></div>
+              <div class="t pick ph1"><span class="ck">✓</span></div>
+            </div>
+            <div class="acts">
+              <div class="a">忽略此项</div>
+              <div class="a dangerous">删除选中 2 张</div>
+            </div>
+          </div>
+
+          <div class="grp glass">
+            <div class="top"><span class="n">2 张相似</span><span class="sz">可释放 13.4 MB</span></div>
+            <div class="trio two">
+              <div class="t best ph2"><span class="tag">★ 最优</span><span class="ck">○</span></div>
+              <div class="t pick ph2"><span class="ck">✓</span></div>
+            </div>
+            <div class="acts">
+              <div class="a">忽略此项</div>
+              <div class="a dangerous">删除选中 1 张</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="tabbar glass">
+        <div class="tab"><span class="ic">▤</span><span class="lbl">整理</span></div>
+        <div class="tab on"><span class="ic">◈</span><span class="lbl">相似</span></div>
+        <div class="tab"><span class="ic">◉</span><span class="lbl">足迹</span></div>
+        <div class="tab"><span class="ic">▦</span><span class="lbl">相簿</span></div>
+      </div>
+    </div>
+    <div class="cap"><b>02</b>　相似照片 · 分组对比</div>
+  </div>
+
+  <!-- ========== 3 足迹 ========== -->
+  <div class="slot" data-id="3">
+    <div class="phone">
+      <div class="wash"></div><div class="paper-grain"></div>
+      <div class="status"><span>9:41</span><span class="icons"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+      <div class="screen">
+        <div class="hdr" style="align-items:center;padding-bottom:2px">
+          <div style="min-width:0">
+            <div class="h1">足迹 <span class="badge">✓</span></div>
+            <div class="hsub">11 个地区 · 4,681 个回忆</div>
+          </div>
+          <div class="ava glass" title="设置" style="flex:0 0 auto">⚙</div>
+        </div>
+        <div style="padding:13px 26px 0">
+          <div class="switch" style="width:148px;height:38px">
+            <div class="on">足迹</div><div>地图</div>
+          </div>
+        </div>
+        </div>
+
+        <div class="journey" style="margin-top:16px">
+          <div class="region">
+            <span class="dot"></span>
+            <div class="idx">01 · 最近</div>
+            <div class="rn">广东</div>
+            <div class="rs">2,544 张照片 <span>·</span> 207 个视频</div>
+            <svg class="land" viewBox="0 0 200 170">
+                <defs>
+                  <linearGradient id="gGrass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B4E4AE"/><stop offset="1" stop-color="#6FBE7C"/></linearGradient>
+                  <linearGradient id="gTower" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E8F5FF"/><stop offset=".45" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C6DCEB"/></linearGradient>
+                  <linearGradient id="gBldg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#CFE9F7"/><stop offset="1" stop-color="#8FBFD9"/></linearGradient>
+                </defs>
+                <ellipse cx="100" cy="142" rx="68" ry="22" fill="#5FA86B" opacity=".35"/>
+                <ellipse cx="100" cy="137" rx="68" ry="22" fill="url(#gGrass)"/>
+                <ellipse cx="100" cy="133" rx="68" ry="21" fill="#A6DD9F" opacity=".5"/>
+                <!-- 副楼 -->
+                <path d="M132 118 L132 92 L144 86 L144 114 Z" fill="url(#gBldg)"/>
+                <path d="M132 92 L144 86 L152 91 L140 97 Z" fill="#E4F3FB"/>
+                <path d="M144 114 L144 86 L152 91 L152 118 Z" fill="#7FB0CC"/>
+                <path d="M58 120 L58 100 L68 95 L68 116 Z" fill="url(#gBldg)"/>
+                <path d="M58 100 L68 95 L74 99 L64 104 Z" fill="#E4F3FB"/>
+                <!-- 广州塔 -->
+                <path d="M86 134 Q64 92 90 40 L110 40 Q136 92 114 134 Z" fill="url(#gTower)" stroke="#B7D2E3" stroke-width="1"/>
+                <path d="M90 40 Q100 33 110 40 L108 46 Q100 41 92 46 Z" fill="#E6F3FC"/>
+                <g stroke="#7FC3E8" stroke-width=".9" fill="none" opacity=".8">
+                  <path d="M88 120 Q100 126 112 120"/><path d="M84 102 Q100 109 116 102"/>
+                  <path d="M82 84 Q100 92 118 84"/><path d="M84 66 Q100 74 116 66"/>
+                  <path d="M87 50 Q100 57 113 50"/>
+                </g>
+                <line x1="100" y1="40" x2="100" y2="18" stroke="#C6DCEB" stroke-width="2"/>
+                <circle cx="100" cy="16" r="3" fill="#7FC3E8"/>
+              </svg>
+            <div class="shots" style="margin-top:18px">
+              <div class="shot ph1"><span class="pl">▶</span><span class="lb">清远</span></div>
+              <div class="shot ph2"><span class="lb">广州</span></div>
+            </div>
+          </div>
+
+          <div class="region">
+            <span class="dot"></span>
+            <div class="idx">02</div>
+            <div class="rn">北京</div>
+            <div class="rs">715 张照片 <span>·</span> 21 个视频</div>
+            <svg class="land" viewBox="0 0 200 170">
+                <defs>
+                  <linearGradient id="gGrass2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#BFE0C6"/><stop offset="1" stop-color="#7FB98D"/></linearGradient>
+                </defs>
+                <ellipse cx="100" cy="142" rx="68" ry="22" fill="#5C8F6A" opacity=".32"/>
+                <ellipse cx="100" cy="137" rx="68" ry="22" fill="url(#gGrass2)"/>
+                <!-- 台基 -->
+                <ellipse cx="100" cy="130" rx="52" ry="16" fill="#EFE8D8"/>
+                <rect x="62" y="116" width="76" height="14" fill="#E2D9C5"/>
+                <ellipse cx="100" cy="116" rx="38" ry="12" fill="#F6F1E4"/>
+                <!-- 三层伞顶 -->
+                <path d="M72 116 Q100 103 128 116 L119 106 Q100 98 81 106 Z" fill="#3E6DA6"/>
+                <rect x="84" y="96" width="32" height="10" fill="#BE5340"/>
+                <path d="M76 96 Q100 84 124 96 L115 86 Q100 79 85 86 Z" fill="#4B7EB8"/>
+                <rect x="88" y="84" width="24" height="9" fill="#BE5340"/>
+                <path d="M82 84 Q100 73 118 84 L110 75 Q100 69 90 75 Z" fill="#3E6DA6"/>
+                <circle cx="100" cy="68" r="4" fill="#EFC24C"/>
+                <line x1="100" y1="64" x2="100" y2="58" stroke="#EFC24C" stroke-width="2"/>
+              </svg>
+            <div class="shots" style="margin-top:18px">
+              <div class="shot ph3"><span class="lb">东城</span></div>
+              <div class="shot ph1"><span class="lb">海淀</span></div>
+            </div>
+          </div>
+
+          <div class="region">
+            <span class="dot"></span>
+            <div class="idx">03</div>
+            <div class="rn">广西</div>
+            <div class="rs">518 张照片 <span>·</span> 59 个视频</div>
+            <div class="shots" style="margin-top:18px">
+              <div class="shot ph2"><span class="lb">桂林</span></div>
+              <div class="shot ph3"><span class="lb">阳朔</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="tabbar glass">
+        <div class="tab"><span class="ic">▤</span><span class="lbl">整理</span></div>
+        <div class="tab"><span class="ic">◈</span><span class="lbl">相似</span></div>
+        <div class="tab on"><span class="ic">◉</span><span class="lbl">足迹</span></div>
+        <div class="tab"><span class="ic">▦</span><span class="lbl">相簿</span></div>
+      </div>
+    </div>
+    <div class="cap"><b>03</b>　足迹 · 旅程轴（可连续下滑）</div>
+  </div>
+
+  <!-- ========== 4 地图 ========== -->
+  <div class="slot" data-id="4">
+    <div class="phone">
+      <div class="status" style="color:var(--map-ink)"><span>9:41</span><span class="icons"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+      <div class="map">
+        <div class="roads"></div>
+        <div class="city" style="left:196px;top:150px">呼和浩特</div>
+        <div class="city" style="left:120px;top:250px">西宁</div>
+        <div class="city" style="left:158px;top:296px">兰州</div>
+        <div class="city" style="left:252px;top:270px">西安</div>
+        <div class="city" style="left:206px;top:414px">重庆</div>
+        <div class="city" style="left:326px;top:452px">长沙</div>
+        <div class="city" style="left:262px;top:508px">南宁</div>
+
+        <div class="pin" style="left:40px;top:352px;width:78px;height:60px"><div class="ph1" style="position:absolute;inset:0"></div><span class="cnt">66</span></div>
+        <div class="pin" style="left:128px;top:390px;width:84px;height:64px"><div class="ph2" style="position:absolute;inset:0"></div><span class="cnt">89</span></div>
+        <div class="pin" style="left:52px;top:470px;width:76px;height:60px"><div class="ph3" style="position:absolute;inset:0"></div><span class="cnt">31</span></div>
+        <div class="pin" style="left:196px;top:492px;width:56px;height:56px"><div class="ph1" style="position:absolute;inset:0"></div><span class="cnt">6</span></div>
+        <div class="pin" style="left:262px;top:566px;width:92px;height:64px"><div class="ph2" style="position:absolute;inset:0"></div><span class="cnt">715</span></div>
+        <div class="pin" style="left:326px;top:552px;width:86px;height:66px"><div class="ph1" style="position:absolute;inset:0"></div><span class="cnt">2408</span></div>
+
+        <div style="position:absolute;left:0;right:0;top:0;padding:22px 26px 0">
+          <div class="h1" style="color:var(--map-ink)">地图 <span class="badge">✓</span></div>
+          <div class="hsub" style="color:var(--map-ink);opacity:.6">去过 11 个地区 · 4,681 个回忆</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px">
+            <div class="switch" style="width:132px;height:38px">
+              <div>足迹</div><div class="on">地图</div>
+            </div>
+          </div>
+          <div class="chips" style="padding:14px 0 0">
+            <span class="chip on">全部</span><span class="chip">广东</span><span class="chip">北京</span><span class="chip">广西</span>
+          </div>
+        </div>
+      </div>
+      <div class="tabbar glass">
+        <div class="tab"><span class="ic">▤</span><span class="lbl">整理</span></div>
+        <div class="tab"><span class="ic">◈</span><span class="lbl">相似</span></div>
+        <div class="tab on"><span class="ic">◉</span><span class="lbl">足迹</span></div>
+        <div class="tab"><span class="ic">▦</span><span class="lbl">相簿</span></div>
+      </div>
+    </div>
+    <div class="cap"><b>04</b>　地图 · 照片落点</div>
+  </div>
+
+  <!-- ========== 5 相簿 ========== -->
+  <div class="slot" data-id="5">
+    <div class="phone">
+      <div class="wash"></div><div class="paper-grain"></div>
+      <div class="status"><span>9:41</span><span class="icons"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+      <div class="screen">
+        <div class="hdr" style="align-items:center">
+          <div><div class="h1">相簿</div><div class="hsub">从想整理的那一类开始</div></div>
+          <div class="ava glass" title="设置">⚙</div>
+        </div>
+        <div class="chips">
+          <span class="chip on">相簿</span><span class="chip">类型</span><span class="chip">时间</span>
+        </div>
+        <div class="albs" style="margin-top:14px">
+          <div class="alb glass"><div class="cv ph1"></div><div class="nm"><div class="a">相机胶卷</div><div class="b">最近一张 · 3 天前</div></div><div class="ct num">8,204</div></div>
+          <div class="alb glass"><div class="cv ph2"></div><div class="nm"><div class="a">截图</div><div class="b">最近一张 · 昨天</div></div><div class="ct num">1,876</div></div>
+          <div class="alb glass"><div class="cv ph3"></div><div class="nm"><div class="a">视频</div><div class="b">共 24.6 GB</div></div><div class="ct num">312</div></div>
+          <div class="alb glass"><div class="cv ph2"></div><div class="nm"><div class="a">下载</div><div class="b">最近一张 · 1 周前</div></div><div class="ct num">640</div></div>
+          <div class="alb glass"><div class="cv ph1"></div><div class="nm"><div class="a">微信</div><div class="b">最近一张 · 5 天前</div></div><div class="ct num">1,451</div></div>
+          <div class="alb glass"><div class="cv ph3"></div><div class="nm"><div class="a">自拍</div><div class="b">最近一张 · 2 周前</div></div><div class="ct num">203</div></div>
+          <div class="alb glass"><div class="cv ph2"></div><div class="nm"><div class="a">他人共享</div><div class="b">最近一张 · 3 周前</div></div><div class="ct num">96</div></div>
+        </div>
+      </div>
+      <div class="tabbar glass">
+        <div class="tab"><span class="ic">▤</span><span class="lbl">整理</span></div>
+        <div class="tab"><span class="ic">◈</span><span class="lbl">相似</span></div>
+        <div class="tab"><span class="ic">◉</span><span class="lbl">足迹</span></div>
+        <div class="tab on"><span class="ic">▦</span><span class="lbl">相簿</span></div>
+      </div>
+    </div>
+    <div class="cap"><b>05</b>　相簿 · 分类入口</div>
+  </div>
+
+  <!-- ========== 6 设置 / 主题 ========== -->
+  <div class="slot" data-id="6">
+    <div class="phone">
+      <div class="wash"></div><div class="paper-grain"></div>
+      <div class="status"><span>9:41</span><span class="icons"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+      <div class="screen">
+        <div class="hdr" style="align-items:center">
+          <div style="display:flex;align-items:center;gap:14px">
+            <div class="backbtn glass">‹</div>
+            <div>
+              <div class="h1" style="font-size:30px">设置</div>
+              <div class="hsub" style="margin-top:5px">外观 · 整理偏好 · 隐私</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="set" style="margin-top:18px">
+          <div class="row glass">
+            <div class="l"><div class="a">外观</div><div class="b">跟随系统时随系统深浅色自动切换</div></div>
+          </div>
+          <div class="row glass" style="padding-top:6px;padding-bottom:6px">
+            <div class="seg" style="width:100%">
+              <span style="flex:1;text-align:center">浅色</span>
+              <span style="flex:1;text-align:center" class="on">深色</span>
+              <span style="flex:1;text-align:center">跟随系统</span>
+            </div>
+          </div>
+
+          <div class="row glass">
+            <div class="l"><div class="a">主题色</div><div class="b">当前：薄荷绿</div></div>
+            <div class="swatches" style="margin:0">
+              <div class="sw on" style="background:#39CE8F"></div>
+              <div class="sw" style="background:#F2994A"></div>
+              <div class="sw" style="background:#6C8CFF"></div>
+              <div class="sw" style="background:#E8536A"></div>
+            </div>
+          </div>
+
+          <div class="row glass">
+            <div class="l"><div class="a">每次整理张数</div><div class="b">一轮看完自动结算</div></div>
+            <div style="font-size:14px;font-weight:700">300</div>
+          </div>
+
+          <div class="row glass">
+            <div class="l"><div class="a">待删箱保留</div><div class="b">到期后自动清理</div></div>
+            <div style="font-size:14px;font-weight:700">7 天</div>
+          </div>
+
+          <div class="row glass">
+            <div class="l"><div class="a">相册权限</div><div class="b">已允许访问全部照片</div></div>
+            <div style="font-size:12.5px;font-weight:700;color:var(--accent-deep)">已授权</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>06</b>　设置 · 主题（从头像进入的模态页）</div>
+  </div>
+
+</div>
+
+<script>
+  const mq = matchMedia('(prefers-color-scheme: dark)');
+  const btns = [...document.querySelectorAll('#toolbar button')];
+  let mode = new URLSearchParams(location.search).get('theme') || 'light';
+  function applyTheme(){
+    const dark = mode === 'dark' || (mode === 'system' && mq.matches);
+    document.body.classList.toggle('dark', dark);
+    btns.forEach(b => b.classList.toggle('on', b.dataset.theme === mode));
+  }
+  btns.forEach(b => b.onclick = () => { mode = b.dataset.theme; applyTheme(); });
+  mq.addEventListener('change', () => { if (mode === 'system') applyTheme(); });
+  applyTheme();
+
+  const id = location.hash.replace('#','');
+  if (id) {
+    document.body.classList.add('single');
+    document.querySelectorAll('.slot').forEach(s => { if (s.dataset.id === id) s.classList.add('active'); });
+  }
+</script>
+</body>
+</html>
