@@ -5,6 +5,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../widgets/glass.dart';
+import '../../trash/view/trash_bin_page.dart';
 import '../organize_controller.dart';
 import '../widgets/empty_states.dart';
 import '../widgets/report_sheet.dart';
@@ -83,8 +84,17 @@ class _OrganizePageState extends State<OrganizePage> {
     };
   }
 
-  void _openTrash() {
-    // 待删箱：后续模块接入完整页面
+  Future<void> _openTrash() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TrashBinPage(
+          trash: _c.trash,
+          onCommit: (ids) => _c.commitDelete(ids),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    // 回来后刷新队列（已删的会从相册消失）
     _c.nextRound();
   }
 

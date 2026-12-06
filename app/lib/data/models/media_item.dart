@@ -70,6 +70,12 @@ class MediaItem {
         title: a.title,
       );
 
+  /// 按 id 反查（待删箱里只存了 id）
+  static Future<MediaItem?> byId(String id) async {
+    final a = await AssetEntity.fromId(id);
+    return a == null ? null : MediaItem.fromAsset(a);
+  }
+
   @override
   bool operator ==(Object other) => other is MediaItem && other.id == id;
 
