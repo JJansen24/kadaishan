@@ -2,58 +2,41 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/media_item.dart';
+import '../../../data/repositories/footprint_repository.dart';
+import '../../../widgets/media_thumb.dart';
 
-/// 旅程轴 —— 左侧虚线 + 品牌色节点，每站含地区名/统计/地标/照片卡
-/// 整页连续滚动，末尾内容会被底部玻璃栏半遮（刻意，暗示可继续）
+/// 旅程轴 —— 左侧虚线 + 品牌色节点，每站一个地区
+/// 整页连续滚动，末尾内容被底部玻璃栏半遮（刻意，暗示可继续下滑）
 class JourneyTimeline extends StatelessWidget {
-  const JourneyTimeline({super.key});
+  const JourneyTimeline({super.key, required this.regions});
 
-  static const _regions = <_Region>[
-    _Region(
-      index: '01 · 最近',
-      name: '广东',
-      photos: 2544,
-      videos: 207,
-      shots: [('清远', true), ('广州', false)],
-    ),
-    _Region(
-      index: '02',
-      name: '北京',
-      photos: 715,
-      videos: 21,
-      shots: [('东城', false), ('海淀', false)],
-    ),
-    _Region(
-      index: '03',
-      name: '广西',
-      photos: 518,
-      videos: 59,
-      shots: [('桂林', false), ('阳朔', false)],
-    ),
-  ];
+  final List<FootprintRegion> regions;
 
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(left: AppSpace.pageH, right: AppSpace.pageH, bottom: 20),
+      padding: const EdgeInsets.only(left: AppSpace.pageH, right: AppSpace.pageH, bottom: 28),
       child: Stack(
         children: [
-          // 左侧虚线
           Positioned(
             left: 6.5,
             top: 14,
-            bottom: 40,
+            bottom: 48,
             child: CustomPaint(
               size: const Size(2, double.infinity),
-              painter: _DashPainter(color: context.c.ink3.withValues(alpha: 0.5)),
+              painter: _DashPainter(color: context.c.ink3.withValues(alpha: 0.45)),
             ),
           ),
           Column(
             children: [
-              for (final r in _regions)
+              for (var i = 0; i < regions.length; i++)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 22),
-                  child: _RegionBlock(region: r),
+                  child: _RegionBlock(
+                    region: regions[i],
+                    index: i,
+                  ),
                 ),
             ],
           ),
@@ -63,34 +46,21 @@ class JourneyTimeline extends StatelessWidget {
   }
 }
 
-class _Region {
-  const _Region({
-    required this.index,
-    required this.name,
-    required this.photos,
-    required this.videos,
-    required this.shots,
-  });
-  final String index;
-  final String name;
-  final int photos;
-  final int videos;
-  final List<(String, bool)> shots;
-}
-
 class _RegionBlock extends StatelessWidget {
-  const _RegionBlock({required this.region});
-  final _Region region;
+  const _RegionBlock({required this.region, required this.index});
+
+  final FootprintRegion region;
+  final int index;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+
     return Padding(
       padding: const EdgeInsets.only(left: 34),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // 节点 + 地标（右上角）
           Positioned(
             left: -34,
             top: 6,
@@ -105,7 +75,7 @@ class _RegionBlock extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                region.index,
+                index == 0 ? '01 · 最近' : (index + 1).toString().padLeft(2, '0'),
                 style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.4, color: c.ink3),
               ),
               const SizedBox(height: 6),
@@ -121,17 +91,22 @@ class _RegionBlock extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: 6),
+              Text(
+                '${_dateLabel(region.firstVisit)} — ${_dateLabel(region.lastVisit)}',
+                style: TextStyle(fontSize: 11, color: c.ink3, letterSpacing: 0.2),
+              ),
               const SizedBox(height: 14),
               SizedBox(
                 height: 118,
                 child: Row(
                   children: [
-                    for (var i = 0; i < region.shots.length; i++)
+                    for (var i = 0; i < region.coverItems.length; i++)
                       Padding(
                         padding: const EdgeInsets.only(right: 9),
                         child: _PhotoSticker(
-                          label: region.shots[i].$1,
-                          play: region.shots[i].$2,
+                          item: region.coverItems[i],
+                          label: region.name,
                           tiltRight: i.isOdd,
                         ),
                       ),
@@ -144,12 +119,14 @@ class _RegionBlock extends StatelessWidget {
       ),
     );
   }
-}
 
-String _fmt(int n) => n.toString().replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+$)'),
-      (m) => '${m[1]},',
-    );
+  String _dateLabel(DateTime d) => '${d.year}.${d.month.toString().padLeft(2, '0')}';
+
+  String _fmt(int n) => n.toString().replaceAllMapped(
+        RegExp(r'(\d)(?=(\d{3})+$)'),
+        (m) => '${m[1]},',
+      );
+}
 
 class _Node extends StatelessWidget {
   const _Node({required this.color, required this.ring});
@@ -175,9 +152,14 @@ class _Node extends StatelessWidget {
 
 /// 照片贴纸：白边 + 微倾斜，像拍立得
 class _PhotoSticker extends StatelessWidget {
-  const _PhotoSticker({required this.label, required this.play, required this.tiltRight});
+  const _PhotoSticker({
+    required this.item,
+    required this.label,
+    required this.tiltRight,
+  });
+
+  final MediaItem item;
   final String label;
-  final bool play;
   final bool tiltRight;
 
   @override
@@ -205,19 +187,7 @@ class _PhotoSticker extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment(-0.4, -1),
-                      end: Alignment(0.3, 1),
-                      colors: [Color(0xFFF6C48C), Color(0xFFD98A63), Color(0xFF7B5470)],
-                    ),
-                  ),
-                ),
-                if (play)
-                  const Center(
-                    child: Icon(Icons.play_arrow_rounded, size: 32, color: Colors.white70),
-                  ),
+                MediaThumb(item: item, thumbSize: 300),
                 Positioned(
                   left: 7,
                   bottom: 7,
@@ -242,18 +212,19 @@ class _PhotoSticker extends StatelessWidget {
   }
 }
 
-/// 等距地标插画占位（真实实现换成 SVG 资源）
+/// 等距地标插画 —— 用 CustomPainter 手绘，不用 emoji/纯色块
 class _Landmark extends StatelessWidget {
   const _Landmark({required this.name});
   final String name;
 
   @override
   Widget build(BuildContext context) {
-    final isGz = name == '广东';
+    // 塔形城市画塔，其余画传统屋顶，视觉上有区分
+    final isTower = const {'广州', '上海', '深圳', '东京', '纽约', '巴黎', '伦敦'}.contains(name);
     return SizedBox(
       width: 150,
       height: 134,
-      child: CustomPaint(painter: _LandmarkPainter(isTower: isGz)),
+      child: CustomPaint(painter: _LandmarkPainter(isTower: isTower)),
     );
   }
 }
@@ -268,18 +239,18 @@ class _LandmarkPainter extends CustomPainter {
     final baseY = size.height * 0.86;
 
     // 草地椭圆
+    final grassRect = Rect.fromCenter(center: Offset(cx, baseY), width: 116, height: 40);
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(cx, baseY), width: 116, height: 40),
+      grassRect,
       Paint()
         ..shader = const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [Color(0xFFB4E4AE), Color(0xFF6FBE7C)],
-        ).createShader(Rect.fromCenter(center: Offset(cx, baseY), width: 116, height: 40)),
+        ).createShader(grassRect),
     );
 
     if (isTower) {
-      // 广州塔：细长收腰
       final p = Path()
         ..moveTo(cx - 14, baseY - 6)
         ..quadraticBezierTo(cx - 26, baseY - 52, cx - 6, baseY - 82)
@@ -295,26 +266,27 @@ class _LandmarkPainter extends CustomPainter {
             colors: [Color(0xFFE8F5FF), Color(0xFFFFFFFF), Color(0xFFC6DCEB)],
           ).createShader(Rect.fromLTWH(cx - 26, baseY - 82, 52, 76)),
       );
-      // 光带
       final line = Paint()
         ..color = const Color(0xFF7FC3E8)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2;
       for (var i = 0; i < 4; i++) {
         final y = baseY - 18 - i * 16;
-        canvas.drawArc(Rect.fromCenter(center: Offset(cx, y), width: 26.0 - i, height: 10), 0, 3.14, false, line);
+        canvas.drawArc(
+          Rect.fromCenter(center: Offset(cx, y), width: 26.0 - i, height: 10),
+          0,
+          3.14,
+          false,
+          line,
+        );
       }
       canvas.drawLine(Offset(cx, baseY - 82), Offset(cx, baseY - 100), line..strokeWidth = 1.6);
     } else {
-      // 天坛：三层伞顶
       final blue = Paint()..color = const Color(0xFF3E6DA6);
       final red = Paint()..color = const Color(0xFFBE5340);
       final wall = Paint()..color = const Color(0xFFEFE8D8);
 
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset(cx, baseY - 4), width: 84, height: 28),
-        wall,
-      );
+      canvas.drawOval(Rect.fromCenter(center: Offset(cx, baseY - 4), width: 84, height: 28), wall);
       canvas.drawRect(Rect.fromLTWH(cx - 22, baseY - 46, 44, 42), wall);
 
       for (var i = 0; i < 3; i++) {
@@ -325,7 +297,7 @@ class _LandmarkPainter extends CustomPainter {
           ..quadraticBezierTo(cx, y - 18, cx + w / 2, y)
           ..lineTo(cx + w / 2, y)
           ..close();
-        canvas.drawPath(p, (i.isEven ? blue : red));
+        canvas.drawPath(p, i.isEven ? blue : red);
       }
       canvas.drawCircle(Offset(cx, baseY - 92), 3.5, Paint()..color = const Color(0xFFEFC24C));
     }
@@ -345,7 +317,7 @@ class _DashPainter extends CustomPainter {
       ..color = color
       ..strokeWidth = 2
       ..strokeCap = StrokeCap.round;
-    double y = 0;
+    var y = 0.0;
     while (y < size.height) {
       canvas.drawLine(Offset(1, y), Offset(1, y + 7), paint);
       y += 15;
