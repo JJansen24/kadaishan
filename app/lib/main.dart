@@ -54,14 +54,34 @@ class RootShell extends StatefulWidget {
 class _RootShellState extends State<RootShell> {
   int _index = 0;
 
-  late final List<Widget> _tabs = <Widget>[
-    OrganizePage(),
+  /// 当前整理范围：null = 所有照片
+  String? _albumId;
+  String? _albumName;
+
+  /// 整理页的 key，切换相簿时强制重建以重新加载队列
+  Key _organizeKey = UniqueKey();
+
+  late final List<Widget> _pages = <Widget>[
+    OrganizePage(
+      key: _organizeKey,
+      albumId: _albumId,
+      albumName: _albumName,
+    ),
     const SimilarPage(),
     const FootprintPage(),
     AlbumsPage(
       onStartOrganize: (albumId, albumName) {
-        // 从相簿进入整理：切到整理页
-        setState(() => _index = 0);
+        setState(() {
+          _albumId = (albumId.isEmpty) ? null : albumId;
+          _albumName = albumName;
+          _organizeKey = UniqueKey();
+          _pages[0] = OrganizePage(
+            key: _organizeKey,
+            albumId: _albumId,
+            albumName: _albumName,
+          );
+          _index = 0;
+        });
       },
     ),
   ];
@@ -96,7 +116,7 @@ class _RootShellState extends State<RootShell> {
               bottom: false,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: AppSpace.tabbarReserve),
-                child: IndexedStack(index: _index, children: _tabs),
+                child: IndexedStack(index: _index, children: _pages),
               ),
             ),
             GlassTabBar(index: _index, onChanged: (i) => setState(() => _index = i)),

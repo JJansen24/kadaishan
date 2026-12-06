@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../../data/models/media_item.dart';
 import '../../data/repositories/media_repository.dart';
@@ -22,6 +23,8 @@ class OrganizeController extends ChangeNotifier {
     MediaRepository? repo,
     TrashBin? trash,
     ProgressStore? progress,
+    this.albumId,
+    this.albumName,
   })  : _repo = repo ?? MediaRepository(),
         _trash = trash ?? TrashBin(),
         _progress = progress ?? const ProgressStore();
@@ -48,6 +51,13 @@ class OrganizeController extends ChangeNotifier {
 
   int roundLimit = 300;
 
+  /// 限定只整理某个相簿；为 null 表示「所有照片」
+  final String? albumId;
+  final String? albumName;
+
+  /// 供 UI 显示的整理范围标题
+  String get scopeLabel => albumName ?? '所有照片';
+
   MediaFilter _filter = MediaFilter.all;
   MediaFilter get filter => _filter;
 
@@ -63,6 +73,10 @@ class OrganizeController extends ChangeNotifier {
 
   int _deletedTotal = 0;
   int get deletedTotal => _deletedTotal;
+
+  /// 本轮是否因为"看过的都已筛完"而自动重置了 seen
+  bool _autoResetSeen = false;
+  bool get autoResetSeen => _autoResetSeen;
 
   /// 上次是否有可恢复的进度
   OrganizeProgress? _resumable;
@@ -130,7 +144,7 @@ class OrganizeController extends ChangeNotifier {
     _notify();
 
     try {
-      final path = await _repo.resolveAllPath(filter: _filter, sort: _sort);
+      final path = await _resolvePath();
       if (path == null) {
         _stage = OrganizeStage.empty;
         _notify();
@@ -206,7 +220,7 @@ class OrganizeController extends ChangeNotifier {
     _notify();
 
     try {
-      final path = await _repo.resolveAllPath(filter: _filter, sort: _sort);
+      final path = await _resolvePath();
       if (path == null) {
         _stage = OrganizeStage.empty;
         _notify();
@@ -219,16 +233,44 @@ class OrganizeController extends ChangeNotifier {
       _cursor = 0;
 
       var page = 0;
+      var pageSeenSkipped = 0; // 因 seen 而被跳过的数量
       while (_queue.length < roundLimit) {
         final batch = await _repo.page(path: path, page: page);
         if (batch.isEmpty) break;
         for (final m in batch) {
           if (_queue.length >= roundLimit) break;
           if (_trash.contains(m.id)) continue;
-          if (skipSeen && _seen.contains(m.id)) continue; // 看过的不再出现
+          if (skipSeen && _seen.contains(m.id)) {
+            pageSeenSkipped++;
+            continue; // 看过的不再出现
+          }
           _queue.add(m);
         }
         page++;
+      }
+
+      // 关键修复：如果因为"已看过"把相册全过滤空了，
+      // 说明用户已经整理过一整轮。此时自动清空 seen 重新开始，
+      // 否则相册会永远显示"很干净"，用户再也整理不了。
+      if (_queue.isEmpty && pageSeenSkipped > 0) {
+        _seen.clear();
+        await _progress.clearSeen();
+        pageSeenSkipped = 0;
+
+        page = 0;
+        while (_queue.length < roundLimit) {
+          final batch = await _repo.page(path: path, page: page);
+          if (batch.isEmpty) break;
+          for (final m in batch) {
+            if (_queue.length >= roundLimit) break;
+            if (_trash.contains(m.id)) continue;
+            _queue.add(m);
+          }
+          page++;
+        }
+        _autoResetSeen = true;
+      } else {
+        _autoResetSeen = false;
       }
 
       if (_sort == SortMode.random) _queue.shuffle();
@@ -243,7 +285,19 @@ class OrganizeController extends ChangeNotifier {
     _notify();
   }
 
-  // ---------------- 交互 ----------------
+  /// 按当前范围解析 AssetPathEntity：
+  /// 指定了相簿就取该相簿，否则取「所有照片」
+  Future<AssetPathEntity?> _resolvePath() async {
+    final id = albumId;
+    if (id != null && id.isNotEmpty) {
+      final p = await _repo.resolveAlbumPath(id, filter: _filter, sort: _sort);
+      if (p != null) return p;
+      // 相簿已不存在时回退到全部，避免白屏
+    }
+    return _repo.resolveAllPath(filter: _filter, sort: _sort);
+  }
+
+  // ---------------- 交互 ----------------'
 
   Future<void> markDelete() async {
     final m = currentItem;

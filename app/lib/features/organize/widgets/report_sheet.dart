@@ -251,7 +251,7 @@ class _RingPainter extends CustomPainter {
           ).createShader(rect)
           ..style = PaintingStyle.stroke
           ..strokeWidth = strokeWidth
-          ..strokeCap = StrokeCap.round,
+          ..strokeCap = progress >= 0.999 ? StrokeCap.butt : StrokeCap.round,
       );
     }
   }

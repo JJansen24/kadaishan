@@ -15,7 +15,15 @@ import '../widgets/swipe_card_stack.dart';
 
 /// 整理页 —— 卡片滑流（核心）
 class OrganizePage extends StatefulWidget {
-  const OrganizePage({super.key});
+  const OrganizePage({
+    super.key,
+    this.albumId,
+    this.albumName,
+  });
+
+  /// 限定只整理某个相簿；为 null 表示「所有照片」
+  final String? albumId;
+  final String? albumName;
 
   @override
   State<OrganizePage> createState() => _OrganizePageState();
@@ -29,7 +37,7 @@ class _OrganizePageState extends State<OrganizePage> {
   @override
   void initState() {
     super.initState();
-    _c = OrganizeController();
+    _c = OrganizeController(albumId: widget.albumId, albumName: widget.albumName);
     _c.addListener(_onChanged);
     _c.init();
   }
@@ -110,7 +118,7 @@ class _OrganizePageState extends State<OrganizePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 8),
+        const SizedBox(height: 14),
         if (resume != null) ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
@@ -132,13 +140,18 @@ class _OrganizePageState extends State<OrganizePage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      _c.currentItem?.monthLabel ?? '整理',
+                      widget.albumName ?? (_c.currentItem?.monthLabel ?? '整理'),
                       style: AppText.h1Small(c),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 6),
-                    Text(_c.sort.label, style: AppText.sub(c)),
+                    Text(
+                      widget.albumName != null
+                          ? '${_c.sort.label} · ${_c.currentItem?.monthLabel ?? ''}'
+                          : _c.sort.label,
+                      style: AppText.sub(c),
+                    ),
                   ],
                 ),
               ),
