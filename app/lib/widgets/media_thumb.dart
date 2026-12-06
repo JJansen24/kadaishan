@@ -1,15 +1,15 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:photo_manager/photo_manager.dart';
 
 import '../data/models/media_item.dart';
+import '../data/services/thumb_cache.dart';
 
 /// 媒体缩略图 —— 全 App 唯一读图入口
 ///
 /// 性能约束（来自技术方案）：
 /// - 只读系统缩略图，绝不读原图
-/// - thumbSize 控制在屏宽内（默认 720），不要传原图尺寸
+/// - 走全局 LRU 缓存，避免重复解码
 /// - 用 Image.memory + gaplessPlayback，避免重建时闪烁
 class MediaThumb extends StatefulWidget {
   const MediaThumb({
@@ -50,20 +50,24 @@ class _MediaThumbState extends State<MediaThumb> {
   }
 
   Future<void> _load() async {
-    try {
-      final data = await widget.item.asset.thumbnailDataWithSize(
-        ThumbnailSize.square(widget.thumbSize),
-        quality: 80,
-      );
-      if (!mounted) return;
-      setState(() {
-        _bytes = data;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loading = false);
+    // 先看缓存，命中即同步渲染，无闪烁
+    final cached = thumbCache.get(widget.item.id);
+    if (cached != null) {
+      if (mounted) {
+        setState(() {
+          _bytes = cached;
+          _loading = false;
+        });
+      }
+      return;
     }
+
+    final data = await CachedThumbLoader.load(widget.item, widget.thumbSize);
+    if (!mounted) return;
+    setState(() {
+      _bytes = data;
+      _loading = false;
+    });
   }
 
   @override
@@ -104,7 +108,10 @@ class _MediaThumbState extends State<MediaThumb> {
           children: [
             const Icon(Icons.play_arrow_rounded, size: 12, color: Colors.white),
             const SizedBox(width: 2),
-            Text(label, style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600)),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600),
+            ),
           ],
         ),
       ),
@@ -122,19 +129,11 @@ class _MediaThumbState extends State<MediaThumb> {
       ),
       child: _loading
           ? const SizedBox.shrink()
-          : Icon(Icons.image_not_supported_outlined, size: 28, color: Colors.black.withValues(alpha: 0.18)),
+          : Icon(
+              Icons.image_not_supported_outlined,
+              size: 28,
+              color: Colors.black.withValues(alpha: 0.18),
+            ),
     );
-  }
-}
-
-/// 小尺寸缩略图（网格用）
-class MediaThumbSmall extends StatelessWidget {
-  const MediaThumbSmall({super.key, required this.item, this.size = 240});
-  final MediaItem item;
-  final int size;
-
-  @override
-  Widget build(BuildContext context) {
-    return MediaThumb(item: item, thumbSize: size);
   }
 }

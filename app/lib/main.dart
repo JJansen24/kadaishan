@@ -54,11 +54,16 @@ class RootShell extends StatefulWidget {
 class _RootShellState extends State<RootShell> {
   int _index = 0;
 
-  static const _tabs = <Widget>[
+  late final List<Widget> _tabs = <Widget>[
     OrganizePage(),
-    SimilarPage(),
-    FootprintPage(),
-    AlbumsPage(),
+    const SimilarPage(),
+    const FootprintPage(),
+    AlbumsPage(
+      onStartOrganize: (albumId, albumName) {
+        // 从相簿进入整理：切到整理页
+        setState(() => _index = 0);
+      },
+    ),
   ];
 
   void _openSettings() {

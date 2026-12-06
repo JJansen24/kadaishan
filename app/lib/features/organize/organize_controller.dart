@@ -74,6 +74,9 @@ class OrganizeController extends ChangeNotifier {
   int get deletedThisRound => _marked.length;
   int get favThisRound => _favs.length;
 
+  /// 供预加载器读取的队列快照（只读）
+  List<MediaItem> get queueSnapshot => List.unmodifiable(_queue);
+
   MediaItem? get currentItem => _cursor < _queue.length ? _queue[_cursor] : null;
   MediaItem? get nextItem1 => _cursor + 1 < _queue.length ? _queue[_cursor + 1] : null;
   MediaItem? get nextItem2 => _cursor + 2 < _queue.length ? _queue[_cursor + 2] : null;

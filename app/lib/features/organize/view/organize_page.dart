@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../widgets/glass.dart';
 import '../../trash/view/trash_bin_page.dart';
+import '../../../data/services/thumb_cache.dart';
 import '../organize_controller.dart';
 import '../widgets/empty_states.dart';
 import '../widgets/report_sheet.dart';
@@ -22,6 +23,7 @@ class OrganizePage extends StatefulWidget {
 
 class _OrganizePageState extends State<OrganizePage> {
   late final OrganizeController _c;
+  final _preloader = ThumbPreloader(ahead: 3, behind: 1);
   final _stackKey = GlobalKey<SwipeCardStackState>();
 
   @override
@@ -33,7 +35,10 @@ class _OrganizePageState extends State<OrganizePage> {
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    // 游标变化时预热窗口内的缩略图（±3 张）
+    _preloader.warmAround(_c.queueSnapshot, _c.seen);
   }
 
   @override
