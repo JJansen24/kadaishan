@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/media_item.dart';
 import '../../../widgets/glass.dart';
+import '../organize_controller.dart';
+import '../widgets/empty_states.dart';
+import '../widgets/report_sheet.dart';
 import '../widgets/swipe_card_stack.dart';
 
 /// 整理页 —— 卡片滑流（核心）
@@ -14,67 +19,168 @@ class OrganizePage extends StatefulWidget {
 }
 
 class _OrganizePageState extends State<OrganizePage> {
-  int _index = 23;
-  int _deleted = 6;
-  int _fav = 3;
-  final _total = 300;
+  late final OrganizeController _c;
+  final _stackKey = GlobalKey<SwipeCardStackState>();
 
-  void _onDecision(SwipeDecision d) {
-    setState(() {
-      _index = (_index + 1).clamp(0, _total);
-      if (d == SwipeDecision.delete) _deleted++;
-      if (d == SwipeDecision.favorite) _fav++;
-    });
+  @override
+  void initState() {
+    super.initState();
+    _c = OrganizeController();
+    _c.addListener(_onChanged);
+    _c.init();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _c.removeListener(_onChanged);
+    _c.dispose();
+    super.dispose();
+  }
+
+  Future<void> _decide(SwipeDecision d) async {
+    HapticFeedback.lightImpact();
+    switch (d) {
+      case SwipeDecision.delete:
+        await _c.markDelete();
+      case SwipeDecision.keep:
+        _c.keep();
+      case SwipeDecision.favorite:
+        await _c.favorite();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    return switch (_c.stage) {
+      OrganizeStage.needPermission => PermissionStateView(
+          access: _c.access,
+          onRequest: () => _c.retryPermission(),
+          onOpenSettings: () => _c.repo.permission.openSettings(),
+          onSelectMore: () => _c.repo.permission.presentLimited(),
+        ),
+      OrganizeStage.loading => const LoadingStateView(),
+      OrganizeStage.empty => EmptyStateView(
+          onRefresh: () => _c.nextRound(),
+        ),
+      OrganizeStage.error => ErrorStateView(
+          message: _c.error ?? '未知错误',
+          onRetry: () => _c.init(),
+        ),
+      OrganizeStage.finished => ReportView(
+          total: _c.total,
+          deleted: _c.deletedThisRound,
+          favorites: _c.favThisRound,
+          approxMb: _c.markedMb,
+          duration: _c.roundDuration,
+          onNextRound: () => _c.nextRound(),
+          onViewTrash: () => _openTrash(),
+        ),
+      OrganizeStage.swiping => _buildSwiping(context),
+    };
+  }
+
+  void _openTrash() {
+    // 待删箱：后续模块接入完整页面
+    _c.nextRound();
+  }
+
+  Widget _buildSwiping(BuildContext context) {
     final c = context.c;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 8),
-        PageHeader(
-          title: '整理',
-          subtitle: '2024 年 5 月 · 随机顺序',
-          trailing: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
+          child: Row(
             children: [
-              RichText(
-                text: TextSpan(
-                  style: AppText.num(AppText.h1Small(c).copyWith(fontSize: 13, fontWeight: FontWeight.w800)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    TextSpan(text: '$_index'),
-                    TextSpan(
-                      text: ' / $_total',
-                      style: TextStyle(color: c.ink3, fontWeight: FontWeight.w500),
+                    Text(
+                      _c.currentItem?.monthLabel ?? '整理',
+                      style: AppText.h1Small(c),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                    const SizedBox(height: 6),
+                    Text(_c.sort.label, style: AppText.sub(c)),
                   ],
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                '已删 $_deleted · 收藏 $_fav',
-                style: TextStyle(fontSize: 11, color: c.ink3),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RichText(
+                    text: TextSpan(
+                      style: AppText.num(
+                        TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: c.ink),
+                      ),
+                      children: [
+                        TextSpan(text: '${_c.seen}'),
+                        TextSpan(
+                          text: ' / ${_c.total}',
+                          style: TextStyle(color: c.ink3, fontWeight: FontWeight.w500),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '已删 ${_c.deletedThisRound} · 收藏 ${_c.favThisRound}',
+                    style: TextStyle(fontSize: 11, color: c.ink3),
+                  ),
+                ],
               ),
-              const SizedBox(height: 44), // 给右上角设置按钮让位
+              const SizedBox(width: 46), // 给右上角设置按钮让位
             ],
           ),
         ),
-        const SizedBox(height: 24),
-        Expanded(child: SwipeCardStack(onDecision: _onDecision)),
-        const SizedBox(height: 18),
-        _QuickActions(onDecision: _onDecision),
-        const SizedBox(height: 12),
+        const SizedBox(height: 20),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
+            child: SwipeCardStack(
+              key: _stackKey,
+              current: _c.currentItem,
+              next1: _c.nextItem1,
+              next2: _c.nextItem2,
+              onDecision: _decide,
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        _QuickActions(
+          onDelete: () => _stackKey.currentState?.trigger(SwipeDecision.delete),
+          onKeep: () => _stackKey.currentState?.trigger(SwipeDecision.keep),
+          onFavorite: () => _stackKey.currentState?.trigger(SwipeDecision.favorite),
+          onUndo: _c.seen > 0 ? () => _c.undo() : null,
+        ),
+        const SizedBox(height: 14),
       ],
     );
   }
 }
 
 class _QuickActions extends StatelessWidget {
-  const _QuickActions({required this.onDecision});
-  final ValueChanged<SwipeDecision> onDecision;
+  const _QuickActions({
+    required this.onDelete,
+    required this.onKeep,
+    required this.onFavorite,
+    required this.onUndo,
+  });
+
+  final VoidCallback onDelete;
+  final VoidCallback onKeep;
+  final VoidCallback onFavorite;
+  final VoidCallback? onUndo;
 
   @override
   Widget build(BuildContext context) {
@@ -84,31 +190,39 @@ class _QuickActions extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          GlassIconButton(icon: Icons.undo_rounded, size: 60, iconSize: 22),
-          const SizedBox(width: 18),
+          Opacity(
+            opacity: onUndo == null ? 0.35 : 1,
+            child: GlassIconButton(
+              icon: Icons.undo_rounded,
+              size: 60,
+              iconSize: 22,
+              onTap: onUndo,
+            ),
+          ),
+          const SizedBox(width: 16),
           _BigAction(
             icon: Icons.close_rounded,
             size: 72,
             fg: Colors.white,
             bg: [const Color(0xFFFF8497), c.danger],
             glow: c.danger,
-            onTap: () => onDecision(SwipeDecision.delete),
+            onTap: onDelete,
           ),
-          const SizedBox(width: 18),
+          const SizedBox(width: 16),
           GlassIconButton(
             icon: Icons.favorite_border_rounded,
             size: 60,
             iconSize: 22,
-            onTap: () => onDecision(SwipeDecision.favorite),
+            onTap: onFavorite,
           ),
-          const SizedBox(width: 18),
+          const SizedBox(width: 16),
           _BigAction(
             icon: Icons.check_rounded,
             size: 72,
             fg: c.accentText,
             bg: [const Color(0xFF78EBBE), c.accentDeep],
             glow: c.accentDeep,
-            onTap: () => onDecision(SwipeDecision.keep),
+            onTap: onKeep,
           ),
         ],
       ),

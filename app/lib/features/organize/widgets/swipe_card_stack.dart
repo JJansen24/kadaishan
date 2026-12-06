@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/media_item.dart';
+import '../../../widgets/media_thumb.dart';
 
 enum SwipeDecision { delete, keep, favorite }
 
@@ -11,20 +12,30 @@ enum SwipeDecision { delete, keep, favorite }
 /// 设计要点（来自视觉规范）：
 /// - 前卡跟手，位移驱动旋转（±8°）
 /// - 位移超过 30% 屏宽才飞出，否则 spring 回弹
-/// - 后两张卡只露出底部一条，靠**提亮卡面**而非降透明度（深色背景下降透明度会消失）
+/// - 后两张卡只露出底部一条，靠**提亮卡面**而非降透明度
 /// - 每次决策触发轻触觉反馈
 class SwipeCardStack extends StatefulWidget {
-  const SwipeCardStack({super.key, required this.onDecision});
+  const SwipeCardStack({
+    super.key,
+    required this.onDecision,
+    this.current,
+    this.next1,
+    this.next2,
+    this.onUndo,
+  });
 
   final ValueChanged<SwipeDecision> onDecision;
+  final MediaItem? current;
+  final MediaItem? next1;
+  final MediaItem? next2;
+  final VoidCallback? onUndo;
 
   @override
-  State<SwipeCardStack> createState() => _SwipeCardStackState();
+  State<SwipeCardStack> createState() => SwipeCardStackState();
 }
 
-class _SwipeCardStackState extends State<SwipeCardStack> with SingleTickerProviderStateMixin {
+class SwipeCardStackState extends State<SwipeCardStack> with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
-  Animation<double> _anim = const AlwaysStoppedAnimation(0);
   Offset _drag = Offset.zero;
   bool _flying = false;
 
@@ -40,34 +51,59 @@ class _SwipeCardStackState extends State<SwipeCardStack> with SingleTickerProvid
     super.dispose();
   }
 
-  void _animateTo(Offset target, {required bool fly, SwipeDecision? decision}) {
-    _flying = fly;
+  /// 外部（底部大按钮）触发同一个飞出动画
+  Future<void> trigger(SwipeDecision d) async {
+    if (_flying || widget.current == null) return;
+    final w = context.sw;
+    switch (d) {
+      case SwipeDecision.delete:
+        await _fly(Offset(-w * 1.4, _drag.dy), d);
+      case SwipeDecision.keep:
+        await _fly(Offset(w * 1.4, _drag.dy), d);
+      case SwipeDecision.favorite:
+        await _fly(const Offset(0, -220), d);
+    }
+  }
+
+  Future<void> _fly(Offset target, SwipeDecision d) async {
+    _flying = true;
     final begin = _drag;
-    _anim = Tween(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _ctrl,
-        curve: fly ? Curves.easeOutCubic : Curves.elasticOut,
-      ),
-    );
+    final curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+
     void tick() {
-      setState(() => _drag = Offset.lerp(begin, target, _anim.value)!);
+      if (!mounted) return;
+      setState(() => _drag = Offset.lerp(begin, target, curve.value)!);
     }
 
+    curve.addListener(tick);
     _ctrl.reset();
-    _anim.addListener(tick);
-    _ctrl.forward().whenComplete(() {
-      _anim.removeListener(tick);
+    await _ctrl.forward();
+    curve.removeListener(tick);
+    if (!mounted) return;
+
+    _flying = false;
+    setState(() => _drag = Offset.zero);
+    widget.onDecision(d);
+  }
+
+  Future<void> _springBack() async {
+    _flying = true;
+    final begin = _drag;
+    final curve = CurvedAnimation(parent: _ctrl, curve: Curves.elasticOut);
+
+    void tick() {
       if (!mounted) return;
-      if (fly) {
-        HapticFeedback.lightImpact();
-        setState(() {
-          _drag = Offset.zero;
-          _flying = false;
-        });
-        widget.onDecision(decision!);
-      } else {
-        setState(() => _flying = false);
-      }
+      setState(() => _drag = Offset.lerp(begin, Offset.zero, curve.value)!);
+    }
+
+    curve.addListener(tick);
+    _ctrl.reset();
+    await _ctrl.forward();
+    curve.removeListener(tick);
+    if (!mounted) return;
+    setState(() {
+      _drag = Offset.zero;
+      _flying = false;
     });
   }
 
@@ -78,15 +114,12 @@ class _SwipeCardStackState extends State<SwipeCardStack> with SingleTickerProvid
 
     if (_drag.dx.abs() > threshold || vx.abs() > 900) {
       final goLeft = _drag.dx < 0 || vx < 0;
-      _animateTo(
-        Offset(goLeft ? -w * 1.4 : w * 1.4, _drag.dy),
-        fly: true,
-        decision: goLeft ? SwipeDecision.delete : SwipeDecision.keep,
-      );
+      _fly(Offset(goLeft ? -w * 1.4 : w * 1.4, _drag.dy),
+          goLeft ? SwipeDecision.delete : SwipeDecision.keep);
     } else if (_drag.dy < -w * 0.22) {
-      _animateTo(const Offset(0, -200), fly: true, decision: SwipeDecision.favorite);
+      _fly(const Offset(0, -220), SwipeDecision.favorite);
     } else {
-      _animateTo(Offset.zero, fly: false);
+      _springBack();
     }
   }
 
@@ -97,74 +130,87 @@ class _SwipeCardStackState extends State<SwipeCardStack> with SingleTickerProvid
     final swipeRatio = (_drag.dx / (w * 0.30)).clamp(-1.0, 1.0);
     final favRatio = ((-_drag.dy) / (w * 0.22)).clamp(0.0, 1.0);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          // 第三张（最底）
+    if (widget.current == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        // 第三张
+        if (widget.next2 != null)
           Positioned.fill(
             child: Transform.translate(
               offset: const Offset(0, 38),
               child: Transform.scale(
                 scale: 0.93,
-                child: const _CardSurface(tone: 2),
+                child: _CardSurface(item: widget.next2!, back: 2),
               ),
             ),
           ),
-          // 第二张
+        // 第二张
+        if (widget.next1 != null)
           Positioned.fill(
             child: Transform.translate(
               offset: const Offset(0, 19),
               child: Transform.scale(
                 scale: 0.965,
-                child: const _CardSurface(tone: 1),
+                child: _CardSurface(item: widget.next1!, back: 1),
               ),
             ),
           ),
-          // 前卡
-          Positioned.fill(
-            child: GestureDetector(
-              onPanUpdate: _flying
-                  ? null
-                  : (d) => setState(() => _drag += d.delta),
-              onPanEnd: _flying ? null : _onDragEnd,
-              child: Transform.translate(
-                offset: _drag,
-                child: Transform.rotate(
-                  angle: rot,
-                  child: _CardSurface(
-                    tone: 0,
-                    keepRatio: swipeRatio,
-                    favRatio: favRatio,
-                  ),
+        // 前卡
+        Positioned.fill(
+          child: GestureDetector(
+            onPanUpdate: _flying ? null : (d) => setState(() => _drag += d.delta),
+            onPanEnd: _flying ? null : _onDragEnd,
+            child: Transform.translate(
+              offset: _drag,
+              child: Transform.rotate(
+                angle: rot,
+                child: _CardSurface(
+                  item: widget.current!,
+                  swipeRatio: swipeRatio,
+                  favRatio: favRatio,
                 ),
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-/// 卡片本体：渐变照片占位 + 底部信息 + 左右滑动印章
 class _CardSurface extends StatelessWidget {
   const _CardSurface({
-    required this.tone,
-    this.keepRatio = 0,
+    required this.item,
+    this.back = 0,
+    this.swipeRatio = 0,
     this.favRatio = 0,
   });
 
+  final MediaItem item;
+
   /// 0=前卡 1=第二张 2=第三张
-  final int tone;
-  final double keepRatio;
+  final int back;
+  final double swipeRatio;
   final double favRatio;
+
+  String get _dateLabel => '${item.createdAt.month} 月 ${item.createdAt.day} 日';
+
+  String get _timeLabel {
+    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    final wd = weekdays[item.createdAt.weekday - 1];
+    final h = item.createdAt.hour.toString().padLeft(2, '0');
+    final m = item.createdAt.minute.toString().padLeft(2, '0');
+    return '$wd · $h:$m';
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final isBack = tone > 0;
+    final isBack = back > 0;
 
     return Container(
       decoration: BoxDecoration(
@@ -182,21 +228,20 @@ class _CardSurface extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // 照片占位：暖橙渐变（真实实现换成 AssetEntity 缩略图）
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: const Alignment(-0.4, -1),
-                  end: const Alignment(0.3, 1),
-                  colors: isBack
-                      ? const [Color(0xFF3A3A42), Color(0xFF2A2A31)]
-                      : const [Color(0xFFF6C48C), Color(0xFFD98A63), Color(0xFF7B5470), Color(0xFF33243F)],
-                  stops: isBack ? null : const [0, 0.4, 0.76, 1],
-                ),
+            // 后卡：提亮的实体卡面，而非降透明度
+            if (isBack)
+              ColoredBox(color: back == 1 ? const Color(0xFF34343C) : const Color(0xFF2E2E36))
+            else
+              MediaThumb(item: item, thumbSize: 1080, showVideoBadge: false),
+
+            if (isBack)
+              Opacity(
+                opacity: back == 1 ? 0.34 : 0.22,
+                child: MediaThumb(item: item, thumbSize: 240, showVideoBadge: false),
               ),
-            ),
+
             if (!isBack) ...[
-              // 底部压暗，保证白字可读
+              // 底部压暗保证白字可读
               DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -205,12 +250,33 @@ class _CardSurface extends StatelessWidget {
                     colors: [
                       Colors.black.withValues(alpha: 0.22),
                       Colors.transparent,
-                      Colors.black.withValues(alpha: 0.62),
+                      Colors.black.withValues(alpha: 0.66),
                     ],
                     stops: const [0, 0.45, 1],
                   ),
                 ),
               ),
+              // 视频角标
+              if (item.isVideo)
+                Positioned(
+                  left: 18,
+                  top: 18,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.videocam_rounded, size: 13, color: Colors.white),
+                        SizedBox(width: 4),
+                        Text('视频', style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ),
               // 底部信息
               Positioned(
                 left: 20,
@@ -219,70 +285,69 @@ class _CardSurface extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            '5 月 12 日',
-                            style: TextStyle(
+                            _dateLabel,
+                            style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
                               color: Colors.white,
                               shadows: [Shadow(blurRadius: 14, color: Colors.black54, offset: Offset(0, 2))],
                             ),
                           ),
-                          SizedBox(height: 5),
+                          const SizedBox(height: 5),
                           Text(
-                            '周日 · 18:42',
-                            style: TextStyle(fontSize: 11, color: Colors.white70, letterSpacing: 0.6),
+                            _timeLabel,
+                            style: const TextStyle(fontSize: 11, color: Colors.white70, letterSpacing: 0.6),
                           ),
                         ],
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.34),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: Colors.white24),
+                    if (item.width > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.34),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: Text(
+                          '${item.width}×${item.height}',
+                          style: const TextStyle(fontSize: 11, color: Colors.white),
+                        ),
                       ),
-                      child: const Text(
-                        '3.2 MB',
-                        style: TextStyle(fontSize: 11, color: Colors.white),
-                      ),
-                    ),
                   ],
                 ),
               ),
-              // 左滑：删除印章
-              if (keepRatio < -0.02)
+              // 印章
+              if (swipeRatio < -0.02)
                 Positioned(
                   left: 22,
                   top: 44,
                   child: Opacity(
-                    opacity: (-keepRatio).clamp(0.0, 1.0),
+                    opacity: (-swipeRatio).clamp(0.0, 1.0),
                     child: Transform.rotate(
                       angle: -0.24,
                       child: _Stamp(text: '删除', color: c.danger),
                     ),
                   ),
                 ),
-              // 右滑：保留印章
-              if (keepRatio > 0.02)
+              if (swipeRatio > 0.02)
                 Positioned(
                   right: 22,
                   top: 44,
                   child: Opacity(
-                    opacity: keepRatio.clamp(0.0, 1.0),
+                    opacity: swipeRatio.clamp(0.0, 1.0),
                     child: Transform.rotate(
                       angle: 0.24,
                       child: _Stamp(text: '保留', color: c.accent),
                     ),
                   ),
                 ),
-              // 上滑：收藏
               if (favRatio > 0.02)
                 Positioned.fill(
                   child: Opacity(
