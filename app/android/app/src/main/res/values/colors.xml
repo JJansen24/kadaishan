@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#F1EEE7</color>
+    <color name="paper_dark">#14171A</color>
+    <!-- Matches squircle bottom — margin ring stays quiet, not a light halo -->
+    <color name="icon_mint">#1A6145</color>
+</resources>
