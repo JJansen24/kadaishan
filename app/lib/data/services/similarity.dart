@@ -1,7 +1,18 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
+
+/// 顶层函数，供 compute() 在 isolate 里调用。
+///
+/// ⚠️ 必须整批算，不能一张图一个 compute()：
+/// 每次 compute 都要起一个 isolate，低端机上光是启动开销就几十毫秒，
+/// 实测逐张调用会让 42 张照片扫十几秒还卡在 1/42。
+List<int> _hashBatch(List<Uint8List> batch) {
+  const ph = PerceptualHash();
+  return [for (final b in batch) ph.hash(b)];
+}
 
 /// 感知哈希（pHash）—— 本地相似照片识别
 ///
@@ -117,17 +128,27 @@ class SimilarityCalculator {
     final total = inputs.length;
     var done = 0;
 
-    for (var i = 0; i < inputs.length; i += batchSize) {
-      final batch = inputs.skip(i).take(batchSize).toList();
-      final results = await Future.wait(batch.map((e) async {
-        final h = const PerceptualHash().hash(e.bytes);
-        return (e.id, h);
-      }));
-      for (final r in results) {
-        if (r.$2 != 0) out[r.$1] = r.$2;
+    // 一次 isolate 处理一整个 chunk，chunk 内再小批并发解码。
+    // decode + DCT 是纯 CPU 重活，放主线程会让扫描期间 UI 卡成幻灯片。
+    const chunk = 24;
+
+    for (var i = 0; i < inputs.length; i += chunk) {
+      final slice = inputs.sublist(
+        i,
+        (i + chunk).clamp(0, inputs.length),
+      );
+      final hashes = await compute(_hashBatch, [for (final e in slice) e.bytes]);
+
+      for (var j = 0; j < slice.length; j++) {
+        final h = hashes[j];
+        if (h != 0) out[slice[j].id] = h;
       }
-      done += batch.length;
+
+      done += slice.length;
       onProgress?.call(done, total);
+
+      // 让出一帧，保证进度条能动、点击有响应
+      await Future<void>.delayed(Duration.zero);
     }
     return out;
   }

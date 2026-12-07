@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/device_profile.dart';
+
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
@@ -363,7 +365,7 @@ class _TrashThumbState extends State<_TrashThumb> {
     if (_item == null) {
       return ColoredBox(color: c.ink.withValues(alpha: 0.06));
     }
-    return MediaThumb(item: _item!, thumbSize: 240);
+    return MediaThumb(item: _item!, size: DeviceProfile.thumbRow);
   }
 }
 

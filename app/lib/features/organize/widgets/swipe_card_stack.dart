@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
+import '../../../core/device_profile.dart';
 import '../../../widgets/media_thumb.dart';
 
 enum SwipeDecision { delete, keep, favorite }
@@ -22,6 +23,7 @@ class SwipeCardStack extends StatefulWidget {
     this.next1,
     this.next2,
     this.onUndo,
+    this.onTapCard,
   });
 
   final ValueChanged<SwipeDecision> onDecision;
@@ -29,6 +31,9 @@ class SwipeCardStack extends StatefulWidget {
   final MediaItem? next1;
   final MediaItem? next2;
   final VoidCallback? onUndo;
+
+  /// 点击当前卡片 —— 打开全屏查看器
+  final VoidCallback? onTapCard;
 
   @override
   State<SwipeCardStack> createState() => SwipeCardStackState();
@@ -162,6 +167,7 @@ class SwipeCardStackState extends State<SwipeCardStack> with SingleTickerProvide
         // 前卡
         Positioned.fill(
           child: GestureDetector(
+            onTap: widget.onTapCard,
             onPanUpdate: _flying ? null : (d) => setState(() => _drag += d.delta),
             onPanEnd: _flying ? null : _onDragEnd,
             child: Transform.translate(
@@ -172,6 +178,7 @@ class SwipeCardStackState extends State<SwipeCardStack> with SingleTickerProvide
                   item: widget.current!,
                   swipeRatio: swipeRatio,
                   favRatio: favRatio,
+                  heroTag: widget.current!.id,
                 ),
               ),
             ),
@@ -188,6 +195,7 @@ class _CardSurface extends StatelessWidget {
     this.back = 0,
     this.swipeRatio = 0,
     this.favRatio = 0,
+    this.heroTag,
   });
 
   final MediaItem item;
@@ -196,6 +204,7 @@ class _CardSurface extends StatelessWidget {
   final int back;
   final double swipeRatio;
   final double favRatio;
+  final Object? heroTag;
 
   String get _dateLabel => '${item.createdAt.month} 月 ${item.createdAt.day} 日';
 
@@ -232,12 +241,21 @@ class _CardSurface extends StatelessWidget {
             if (isBack)
               ColoredBox(color: back == 1 ? const Color(0xFF34343C) : const Color(0xFF2E2E36))
             else
-              MediaThumb(item: item, thumbSize: 1080, showVideoBadge: false),
+              MediaThumb(
+                item: item,
+                size: DeviceProfile.cardThumb(MediaQuery.sizeOf(context).width),
+                showVideoBadge: false,
+                heroTag: heroTag,
+              ),
 
             if (isBack)
               Opacity(
                 opacity: back == 1 ? 0.34 : 0.22,
-                child: MediaThumb(item: item, thumbSize: 240, showVideoBadge: false),
+                child: MediaThumb(
+                  item: item,
+                  size: DeviceProfile.cardThumbBack(MediaQuery.sizeOf(context).width),
+                  showVideoBadge: false,
+                ),
               ),
 
             if (!isBack) ...[

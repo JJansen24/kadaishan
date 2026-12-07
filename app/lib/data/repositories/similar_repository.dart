@@ -96,6 +96,8 @@ class SimilarRepository {
       done++;
       progress.value = 0.1 + 0.6 * (done / candidates.length);
       stageLabel.value = '计算指纹 $done/${candidates.length}';
+      // 每 8 张让出一次事件循环，让 UI 有机会刷新
+      if (done % 8 == 0) await Future<void>.delayed(Duration.zero);
     }
     if (_cancelled || inputs.isEmpty) return [];
 

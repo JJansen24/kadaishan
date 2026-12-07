@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/footprint_repository.dart';
 import '../../../widgets/media_thumb.dart';
+import '../../viewer/media_viewer_page.dart';
 
 /// 旅程轴 —— 左侧虚线 + 品牌色节点，每站一个地区
 /// 整页连续滚动，末尾内容被底部玻璃栏半遮（刻意，暗示可继续下滑）
@@ -164,46 +166,49 @@ class _PhotoSticker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Transform.rotate(
-      angle: tiltRight ? 0.045 : -0.06,
-      child: Transform.translate(
-        offset: Offset(0, tiltRight ? 6 : 0),
-        child: Container(
-          width: 96,
-          height: 112,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white, width: 3),
-            boxShadow: [
-              BoxShadow(
-                color: context.c.shadow.withValues(alpha: 0.4),
-                blurRadius: 22,
-                offset: const Offset(0, 12),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                MediaThumb(item: item, thumbSize: 300),
-                Positioned(
-                  left: 7,
-                  bottom: 7,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.42),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      label,
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
-                    ),
-                  ),
+    return GestureDetector(
+      onTap: () => openMediaViewer(context, item, heroTag: 'footprint-${item.id}'),
+      child: Transform.rotate(
+        angle: tiltRight ? 0.045 : -0.06,
+        child: Transform.translate(
+          offset: Offset(0, tiltRight ? 6 : 0),
+          child: Container(
+            width: 96,
+            height: 112,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white, width: 3),
+              boxShadow: [
+                BoxShadow(
+                  color: context.c.shadow.withValues(alpha: 0.4),
+                  blurRadius: 22,
+                  offset: const Offset(0, 12),
                 ),
               ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(11),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  MediaThumb(item: item, size: DeviceProfile.thumbCover),
+                  Positioned(
+                    left: 7,
+                    bottom: 7,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.42),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        label,
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

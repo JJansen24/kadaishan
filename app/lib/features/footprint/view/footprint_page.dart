@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/repositories/footprint_repository.dart';
@@ -9,7 +10,9 @@ import '../widgets/journey_timeline.dart';
 
 /// 足迹 —— 按地理位置聚合，可连续下滑的旅程轴 + 地图
 class FootprintPage extends StatefulWidget {
-  const FootprintPage({super.key});
+  const FootprintPage({super.key, this.visible = false});
+
+  final bool visible;
 
   @override
   State<FootprintPage> createState() => _FootprintPageState();
@@ -25,20 +28,31 @@ class _FootprintPageState extends State<FootprintPage> {
   int _scanDone = 0;
   int _scanTotal = 0;
 
+  bool _started = false;
+
   @override
   void initState() {
     super.initState();
-    _scan();
+    if (widget.visible) _scan();
+  }
+
+  @override
+  void didUpdateWidget(FootprintPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible && !oldWidget.visible && !_started) _scan();
   }
 
   Future<void> _scan() async {
+    if (_started) return;
+    _started = true;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
+      final limit = DeviceProfile.lowEnd ? 800 : 3000;
       final regions = await _repo.scan(
-        scanLimit: 3000,
+        scanLimit: limit,
         onProgress: (done, total) {
           if (mounted) {
             setState(() {
@@ -295,7 +309,7 @@ class _MapPin extends StatelessWidget {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: region.coverItems.isNotEmpty
-                ? MediaThumb(item: region.coverItems.first, thumbSize: 180)
+                ? MediaThumb(item: region.coverItems.first, size: DeviceProfile.thumbCover)
                 : ColoredBox(color: c.accent.withValues(alpha: 0.2)),
           ),
         ),

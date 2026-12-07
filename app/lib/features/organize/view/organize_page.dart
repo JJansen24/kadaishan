@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../widgets/glass.dart';
 import '../../trash/view/trash_bin_page.dart';
+import '../../viewer/media_viewer_page.dart';
 import '../../../data/services/thumb_cache.dart';
 import '../organize_controller.dart';
 import '../widgets/empty_states.dart';
@@ -31,8 +33,15 @@ class OrganizePage extends StatefulWidget {
 
 class _OrganizePageState extends State<OrganizePage> {
   late final OrganizeController _c;
-  final _preloader = ThumbPreloader(ahead: 3, behind: 1);
+  final _preloader = ThumbPreloader(ahead: DeviceProfile.preloadAhead, behind: 1);
   final _stackKey = GlobalKey<SwipeCardStackState>();
+
+  /// 缓存的屏幕宽度。
+  /// ⚠️ 不能在 _onChanged 里调 MediaQuery.sizeOf：
+  /// controller.init() 在 initState 中就会 notify，此时还没轮到 build，
+  /// 访问 InheritedWidget 会抛 "dependOnInheritedWidgetOfExactType was
+  /// called before initState() completed"。
+  double _screenW = 360;
 
   @override
   void initState() {
@@ -45,8 +54,13 @@ class _OrganizePageState extends State<OrganizePage> {
   void _onChanged() {
     if (!mounted) return;
     setState(() {});
-    // 游标变化时预热窗口内的缩略图（±3 张）
-    _preloader.warmAround(_c.queueSnapshot, _c.seen);
+    // 游标变化时预热窗口内的缩略图；尺寸必须与前台卡片一致，
+    // 否则预热出来的图在缓存里是另一档，等于白做。
+    _preloader.warmAround(
+      _c.queueSnapshot,
+      _c.seen,
+      size: DeviceProfile.cardThumb(_screenW),
+    );
   }
 
   @override
@@ -70,6 +84,8 @@ class _OrganizePageState extends State<OrganizePage> {
 
   @override
   Widget build(BuildContext context) {
+    // 在这里安全地取屏幕宽度（build 期间访问 InheritedWidget 是合法的）
+    _screenW = MediaQuery.sizeOf(context).width;
     return switch (_c.stage) {
       OrganizeStage.needPermission => PermissionStateView(
           access: _c.access,
@@ -194,17 +210,30 @@ class _OrganizePageState extends State<OrganizePage> {
               next1: _c.nextItem1,
               next2: _c.nextItem2,
               onDecision: _decide,
+              onTapCard: () {
+                final item = _c.currentItem;
+                if (item == null) return;
+                openMediaViewer(
+                  context,
+                  item,
+                  heroTag: item.id,
+                  onDelete: () => _stackKey.currentState?.trigger(SwipeDecision.delete),
+                  onKeep: () => _stackKey.currentState?.trigger(SwipeDecision.keep),
+                );
+              },
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         _QuickActions(
           onDelete: () => _stackKey.currentState?.trigger(SwipeDecision.delete),
           onKeep: () => _stackKey.currentState?.trigger(SwipeDecision.keep),
           onFavorite: () => _stackKey.currentState?.trigger(SwipeDecision.favorite),
           onUndo: _c.seen > 0 ? () => _c.undo() : null,
         ),
-        const SizedBox(height: 14),
+        // tabbar 是浮在内容之上的（距底 22 + 高 72），
+        // 这里必须让出完整高度，否则大按钮会被压到 tabbar 底下。
+        const SizedBox(height: AppSpace.tabbarGap),
       ],
     );
   }
@@ -226,46 +255,68 @@ class _QuickActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    // ⚠️ 必须自适应：四个按钮的理想总宽是
+    // 60+16+72+16+60+16+72 = 312，而 720p 窄屏扣掉左右内边距只剩 308，
+    // 固定尺寸会直接溢出（表现为右侧出现黄黑警示条 + 按钮被 tabbar 压住）。
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Opacity(
-            opacity: onUndo == null ? 0.35 : 1,
-            child: GlassIconButton(
-              icon: Icons.undo_rounded,
-              size: 60,
-              iconSize: 22,
-              onTap: onUndo,
-            ),
-          ),
-          const SizedBox(width: 16),
-          _BigAction(
-            icon: Icons.close_rounded,
-            size: 72,
-            fg: Colors.white,
-            bg: [const Color(0xFFFF8497), c.danger],
-            glow: c.danger,
-            onTap: onDelete,
-          ),
-          const SizedBox(width: 16),
-          GlassIconButton(
-            icon: Icons.favorite_border_rounded,
-            size: 60,
-            iconSize: 22,
-            onTap: onFavorite,
-          ),
-          const SizedBox(width: 16),
-          _BigAction(
-            icon: Icons.check_rounded,
-            size: 72,
-            fg: c.accentText,
-            bg: [const Color(0xFF78EBBE), c.accentDeep],
-            glow: c.accentDeep,
-            onTap: onKeep,
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const idealBig = 72.0;
+          const idealSmall = 60.0;
+          const idealGap = 16.0;
+          const gapCount = 3;
+          final idealTotal = idealBig * 2 + idealSmall * 2 + idealGap * gapCount;
+          // 留 2px 余量：等比缩放后各元素累加的浮点误差会刚好等于 maxWidth，
+          // 而 RenderFlex 判定是 > maxWidth，于是仍报 overflowed by 4.0 pixels。
+          final avail = constraints.maxWidth - 2;
+          final scale = idealTotal > avail ? (avail / idealTotal) : 1.0;
+
+          final big = (idealBig * scale).floorToDouble();
+          final small = (idealSmall * scale).floorToDouble();
+          // 间距吃掉剩余空间，避免按钮尺寸取整后再次累积超界
+          final gap = ((avail - big * 2 - small * 2) / gapCount).clamp(4.0, idealGap);
+
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Opacity(
+                opacity: onUndo == null ? 0.35 : 1,
+                child: GlassIconButton(
+                  icon: Icons.undo_rounded,
+                  size: small,
+                  iconSize: 22 * scale,
+                  onTap: onUndo,
+                ),
+              ),
+              SizedBox(width: gap),
+              _BigAction(
+                icon: Icons.close_rounded,
+                size: big,
+                fg: Colors.white,
+                bg: [const Color(0xFFFF8497), c.danger],
+                glow: c.danger,
+                onTap: onDelete,
+              ),
+              SizedBox(width: gap),
+              GlassIconButton(
+                icon: Icons.favorite_border_rounded,
+                size: small,
+                iconSize: 22 * scale,
+                onTap: onFavorite,
+              ),
+              SizedBox(width: gap),
+              _BigAction(
+                icon: Icons.check_rounded,
+                size: big,
+                fg: c.accentText,
+                bg: [const Color(0xFF78EBBE), c.accentDeep],
+                glow: c.accentDeep,
+                onTap: onKeep,
+              ),
+            ],
+          );
+        },
       ),
     );
   }

@@ -30,7 +30,15 @@ extension MediaAccessX on MediaAccess {
 class MediaPermissionService {
   const MediaPermissionService();
 
+  /// 缩略图/整理不需要 GPS；开启后部分 MIUI 机型会 REVOKED_COMPAT 导致读图异常。
   static const _option = PermissionRequestOption(
+    androidPermission: AndroidPermission(
+      type: RequestType.common,
+      mediaLocation: false,
+    ),
+  );
+
+  static const _optionWithLocation = PermissionRequestOption(
     androidPermission: AndroidPermission(
       type: RequestType.common,
       mediaLocation: true,
@@ -61,6 +69,17 @@ class MediaPermissionService {
   }
 
   Future<void> openSettings() => PhotoManager.openSetting();
+
+  /// 足迹页读取 EXIF 经纬度时再请求带 mediaLocation 的授权。
+  Future<MediaAccess> requestForFootprint() async {
+    final ps = await PhotoManager.requestPermissionExtend(requestOption: _optionWithLocation);
+    return _map(ps);
+  }
+
+  Future<MediaAccess> currentForFootprint() async {
+    final ps = await PhotoManager.getPermissionState(requestOption: _optionWithLocation);
+    return _map(ps);
+  }
 
   /// Android 12+：MANAGE_MEDIA 特殊权限
   Future<bool> canManageMedia() => PhotoManager.canManageMedia();

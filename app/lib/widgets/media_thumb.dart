@@ -1,5 +1,7 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../data/models/media_item.dart';
@@ -7,23 +9,33 @@ import '../data/services/thumb_cache.dart';
 
 /// 媒体缩略图 —— 全 App 唯一读图入口
 ///
-/// 性能约束（来自技术方案）：
-/// - 只读系统缩略图，绝不读原图
-/// - 走全局 LRU 缓存，避免重复解码
-/// - 用 Image.memory + gaplessPlayback，避免重建时闪烁
+/// 清晰度原则：请求尺寸 = 实际显示尺寸 × 设备像素比，
+/// 不再因为「低端机」而降低分辨率。性能由缓存与并发控制承担。
+///
+/// 加载顺序（先糊后清）：
+///   1. 缓存里有没有≤目标尺寸的任意一档 → 立即显示，避免白屏
+///   2. 后台按目标尺寸请求 → 拿到后替换（gaplessPlayback 不闪）
+///   3. 只有目标尺寸确实更大时才做第 2 步
 class MediaThumb extends StatefulWidget {
   const MediaThumb({
     super.key,
     required this.item,
-    this.thumbSize = 720,
+    required this.size,
     this.fit = BoxFit.cover,
     this.showVideoBadge = true,
+    this.heroTag,
   });
 
   final MediaItem item;
-  final int thumbSize;
+
+  /// 请求的缩略图物理像素边长。用 DeviceProfile.px(layoutSize) 计算。
+  final int size;
+
   final BoxFit fit;
   final bool showVideoBadge;
+
+  /// 传入后自动包一层 Hero，供点击放大时做共享元素转场
+  final Object? heroTag;
 
   @override
   State<MediaThumb> createState() => _MediaThumbState();
@@ -32,6 +44,7 @@ class MediaThumb extends StatefulWidget {
 class _MediaThumbState extends State<MediaThumb> {
   Uint8List? _bytes;
   bool _loading = true;
+  int _requestId = 0;
 
   @override
   void initState() {
@@ -42,38 +55,65 @@ class _MediaThumbState extends State<MediaThumb> {
   @override
   void didUpdateWidget(MediaThumb old) {
     super.didUpdateWidget(old);
-    if (old.item.id != widget.item.id) {
-      _bytes = null;
+    if (old.item.id != widget.item.id || old.size != widget.size) {
       _loading = true;
       _load();
     }
   }
 
   Future<void> _load() async {
-    // 先看缓存，命中即同步渲染，无闪烁
-    final cached = thumbCache.get(widget.item.id);
-    if (cached != null) {
+    final reqId = ++_requestId;
+
+    // 1. 精确命中，直接同步渲染
+    final exact = thumbCache.get(widget.item.id, widget.size);
+    if (exact != null) {
       if (mounted) {
         setState(() {
-          _bytes = cached;
+          _bytes = exact;
           _loading = false;
         });
       }
       return;
     }
 
-    final data = await CachedThumbLoader.load(widget.item, widget.thumbSize);
-    if (!mounted) return;
-    setState(() {
-      _bytes = data;
-      _loading = false;
-    });
+    // 2. 有更大的一档也能先用（不会糊，顶多浪费点内存）
+    final bigger = thumbCache.getAtLeast(widget.item.id, widget.size);
+    if (bigger != null) {
+      if (mounted) {
+        setState(() {
+          _bytes = bigger;
+          _loading = false;
+        });
+      }
+      return;
+    }
+
+    // 3. 有更小的一档 → 先顶上，同时继续请求目标尺寸
+    final smaller = thumbCache.getLargestBelow(widget.item.id, widget.size);
+    if (smaller != null && mounted) {
+      setState(() {
+        _bytes = smaller;
+        _loading = false;
+      });
+    }
+
+    final data = await CachedThumbLoader.load(widget.item, widget.size);
+    if (!mounted || reqId != _requestId) return;
+    if (data != null) {
+      setState(() {
+        _bytes = data;
+        _loading = false;
+      });
+    } else if (_bytes == null) {
+      setState(() => _loading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    Widget child;
     if (_bytes != null) {
-      return Stack(
+      child = Stack(
         fit: StackFit.expand,
         children: [
           Image.memory(
@@ -85,8 +125,14 @@ class _MediaThumbState extends State<MediaThumb> {
           if (widget.showVideoBadge && widget.item.isVideo) _videoBadge(),
         ],
       );
+    } else {
+      child = _placeholder(context);
     }
-    return _placeholder(context);
+
+    if (widget.heroTag != null) {
+      child = Hero(tag: widget.heroTag!, child: child);
+    }
+    return child;
   }
 
   Widget _videoBadge() {
@@ -135,5 +181,19 @@ class _MediaThumbState extends State<MediaThumb> {
               color: Colors.black.withValues(alpha: 0.18),
             ),
     );
+  }
+}
+
+/// 图片查看器的共享工具 —— 计算查看原图/大图的合适尺寸
+class MediaViewSize {
+  MediaViewSize._();
+
+  /// 全屏查看时请求的尺寸：屏幕短边 × dpr，封顶 2048。
+  /// 再大对肉眼没意义，只会吃内存。
+  static int fullscreen(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final shortSide = math.min(media.size.width, media.size.height);
+    final px = (shortSide * media.devicePixelRatio).round();
+    return px.clamp(720, 2048);
   }
 }

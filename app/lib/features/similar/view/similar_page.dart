@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/device_profile.dart';
+import '../../viewer/media_viewer_page.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
@@ -10,7 +12,10 @@ import '../../../widgets/media_thumb.dart';
 
 /// 相似照片 —— 分组对比，勾选后批量清理
 class SimilarPage extends StatefulWidget {
-  const SimilarPage({super.key});
+  const SimilarPage({super.key, this.visible = false});
+
+  /// 仅在用户切到「相似」Tab 时再扫描，避免后台占满 CPU。
+  final bool visible;
 
   @override
   State<SimilarPage> createState() => _SimilarPageState();
@@ -34,7 +39,13 @@ class _SimilarPageState extends State<SimilarPage> {
     _trash = TrashBin();
     _repo.progress.addListener(_onProgress);
     _repo.stageLabel.addListener(_onProgress);
-    _bootstrap();
+    if (widget.visible) _bootstrap();
+  }
+
+  @override
+  void didUpdateWidget(SimilarPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible && !oldWidget.visible) _bootstrap();
   }
 
   void _onProgress() {
@@ -47,6 +58,7 @@ class _SimilarPageState extends State<SimilarPage> {
   }
 
   Future<void> _bootstrap() async {
+    if (_scanning || _scanned) return;
     await _trash.load();
     await _scan();
   }
@@ -58,7 +70,8 @@ class _SimilarPageState extends State<SimilarPage> {
       _groups.clear();
     });
     try {
-      final groups = await _repo.scan(scanLimit: 2000, threshold: 10);
+      final limit = DeviceProfile.lowEnd ? 600 : 2000;
+      final groups = await _repo.scan(scanLimit: limit, threshold: 10);
       if (!mounted) return;
       setState(() {
         _groups
@@ -362,24 +375,20 @@ class _GroupCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             SizedBox(
-              height: 104,
-              child: Row(
-                children: [
-                  for (var i = 0; i < group.items.length; i++)
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(right: i == group.items.length - 1 ? 0 : 7),
-                        child: _Thumb(
-                          item: group.items[i],
-                          best: i == group.bestIndex,
-                          selected: group.selectedIds.contains(group.items[i].id),
-                          onTap: i == group.bestIndex
-                              ? null
-                              : () => onToggle(group.items[i].id),
-                        ),
-                      ),
-                    ),
-                ],
+              height: _SimilarThumb.height,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                itemCount: group.items.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, i) => _Thumb(
+                  item: group.items[i],
+                  best: i == group.bestIndex,
+                  selected: group.selectedIds.contains(group.items[i].id),
+                  onTap: i == group.bestIndex
+                      ? null
+                      : () => onToggle(group.items[i].id),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -408,6 +417,11 @@ class _GroupCard extends StatelessWidget {
   }
 }
 
+class _SimilarThumb {
+  static const width = 80.0;
+  static const height = 106.0;
+}
+
 class _Thumb extends StatelessWidget {
   const _Thumb({
     required this.item,
@@ -428,20 +442,29 @@ class _Thumb extends StatelessWidget {
 
     return GestureDetector(
       onTap: onTap,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: borderColor, width: 2.5),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: MediaThumb(item: item, thumbSize: 320),
+      // 点按=选中/取消，长按=看大图，两者不冲突
+      onLongPress: () => openMediaViewer(context, item, heroTag: 'similar-${item.id}'),
+      child: SizedBox(
+        width: _SimilarThumb.width,
+        height: _SimilarThumb.height,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: borderColor, width: 2.5),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(11),
+                  child: MediaThumb(
+                    item: item,
+                    size: DeviceProfile.thumbSmall,
+                    fit: BoxFit.cover,
+                  ),
+                ),
               ),
             ),
-          ),
           if (best)
             Positioned(
               left: 0,
@@ -476,7 +499,8 @@ class _Thumb extends StatelessWidget {
               ),
             ),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../../core/device_profile.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -32,20 +33,21 @@ class GlassCard extends StatelessWidget {
     final c = context.c;
     final r = BorderRadius.circular(radius);
 
+    final face = tint ?? c.glass;
+    final deco = BoxDecoration(
+      color: DeviceProfile.lightweightGlass ? face.withValues(alpha: 0.92) : face,
+      borderRadius: r,
+      border: border ? Border.all(color: c.glassLine, width: 1) : null,
+    );
+
     Widget content = ClipRRect(
       borderRadius: r,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: tint ?? c.glass,
-            borderRadius: r,
-            border: border ? Border.all(color: c.glassLine, width: 1) : null,
-          ),
-          child: child,
-        ),
-      ),
+      child: DeviceProfile.lightweightGlass
+          ? Container(padding: padding, decoration: deco, child: child)
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              child: Container(padding: padding, decoration: deco, child: child),
+            ),
     );
 
     if (onTap != null) {

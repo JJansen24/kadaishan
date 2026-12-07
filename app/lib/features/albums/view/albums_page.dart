@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
@@ -219,7 +220,7 @@ class _AlbumRow extends StatelessWidget {
               ),
               clipBehavior: Clip.antiAlias,
               child: album.cover != null
-                  ? MediaThumb(item: album.cover!, thumbSize: 200)
+                  ? MediaThumb(item: album.cover!, size: DeviceProfile.thumbRow)
                   : Icon(Icons.photo_outlined, size: 22, color: c.ink3),
             ),
             const SizedBox(width: 13),

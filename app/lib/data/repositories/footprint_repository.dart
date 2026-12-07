@@ -67,7 +67,12 @@ class FootprintRepository {
         if (latLng != null) {
           withLocation.add((item: MediaItem.fromAsset(a), lat: latLng.$1, lng: latLng.$2));
         }
-        if (scanned % 20 == 0) onProgress?.call(scanned, total);
+        if (scanned % 20 == 0) {
+          onProgress?.call(scanned, total);
+          // EXIF 读取是一串 IO await，但密集调用仍会饿死 UI 事件，
+          // 每 20 张主动让出一帧。
+          await Future<void>.delayed(Duration.zero);
+        }
         if (scanned >= scanLimit) break;
       }
       page++;

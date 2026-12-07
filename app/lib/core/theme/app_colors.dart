@@ -98,7 +98,13 @@ class AppSpace {
   static const pageH = 26.0;
   static const section = 24.0;
   static const item = 10.0;
+
+  /// 页面底部为浮动 tabbar 预留的空间（tabbar 高 72 + 距底 22 + 余量 10）
   static const tabbarReserve = 104.0;
+
+  /// 页面内容与 tabbar 之间的视觉间距。
+  /// ⚠️ 早期用 14，结果整理页的 72px 大按钮被 tabbar 压住一半。
+  static const tabbarGap = 96.0;
 }
 
 /// 动效时长
