@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -37,7 +37,11 @@ class PermissionStateView extends StatelessWidget {
               color: c.accent.withValues(alpha: 0.12),
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.photo_library_outlined, size: 40, color: c.accentDeep),
+            child: Icon(
+              Icons.photo_library_outlined,
+              size: 40,
+              color: c.accentDeep,
+            ),
           ),
           const SizedBox(height: 28),
           Text(
@@ -72,7 +76,11 @@ class PermissionStateView extends StatelessWidget {
                 child: Center(
                   child: Text(
                     '只授权了部分照片 · 点此选择更多',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink2),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: c.ink2,
+                    ),
                   ),
                 ),
               ),
@@ -86,7 +94,11 @@ class PermissionStateView extends StatelessWidget {
               const SizedBox(width: 6),
               Text(
                 '本地处理 · 不联网 · 无广告',
-                style: TextStyle(fontSize: 11.5, color: c.ink3, letterSpacing: 0.3),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: c.ink3,
+                  letterSpacing: 0.3,
+                ),
               ),
             ],
           ),
@@ -116,7 +128,12 @@ class LoadingStateView extends StatelessWidget {
             radius: 10,
           ),
           const SizedBox(height: 12),
-          _Shimmer(width: 200, height: 14, color: c.ink.withValues(alpha: 0.05), radius: 7),
+          _Shimmer(
+            width: 200,
+            height: 14,
+            color: c.ink.withValues(alpha: 0.05),
+            radius: 7,
+          ),
           const SizedBox(height: 34),
           Expanded(
             child: _Shimmer(
@@ -130,7 +147,11 @@ class LoadingStateView extends StatelessWidget {
           Center(
             child: Text(
               '正在读取相册…',
-              style: TextStyle(fontSize: 12.5, color: c.ink3, letterSpacing: 0.4),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: c.ink3,
+                letterSpacing: 0.4,
+              ),
             ),
           ),
           const SizedBox(height: 60),
@@ -157,9 +178,12 @@ class _Shimmer extends StatefulWidget {
   State<_Shimmer> createState() => _ShimmerState();
 }
 
-class _ShimmerState extends State<_Shimmer> with SingleTickerProviderStateMixin {
-  late final AnimationController _ac =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
+class _ShimmerState extends State<_Shimmer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ac = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  )..repeat();
 
   @override
   void dispose() {
@@ -216,18 +240,30 @@ class EmptyStateView extends StatelessWidget {
                 color: c.accent.withValues(alpha: 0.10),
                 shape: BoxShape.circle,
               ),
-              child: Icon(Icons.done_all_rounded, size: 38, color: c.accentDeep),
+              child: Icon(
+                Icons.done_all_rounded,
+                size: 38,
+                color: c.accentDeep,
+              ),
             ),
             const SizedBox(height: 26),
-            Text('相册很干净', style: AppText.h1Small(c)),
+            Text('当前范围已整理完', style: AppText.h1Small(c)),
             const SizedBox(height: 10),
-            Text('这一轮没有需要整理的照片\n去拍点什么吧', style: AppText.sub(c), textAlign: TextAlign.center),
+            Text(
+              '可以更改拍摄时间，或从相簿重新开始',
+              style: AppText.sub(c),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 30),
             GestureDetector(
               onTap: onRefresh,
               child: Text(
                 '重新扫描',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.accentDeep),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: c.accentDeep,
+                ),
               ),
             ),
           ],
@@ -239,7 +275,11 @@ class EmptyStateView extends StatelessWidget {
 
 /// 错误态
 class ErrorStateView extends StatelessWidget {
-  const ErrorStateView({super.key, required this.message, required this.onRetry});
+  const ErrorStateView({
+    super.key,
+    required this.message,
+    required this.onRetry,
+  });
 
   final String message;
   final VoidCallback onRetry;
@@ -269,7 +309,11 @@ class ErrorStateView extends StatelessWidget {
               onTap: onRetry,
               child: Text(
                 '重试',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.accentDeep),
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: c.accentDeep,
+                ),
               ),
             ),
           ],
@@ -309,7 +353,11 @@ class _PrimaryButton extends StatelessWidget {
         child: Center(
           child: Text(
             label,
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.accentText),
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: c.accentText,
+            ),
           ),
         ),
       ),

@@ -1,9 +1,11 @@
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../core/device_profile.dart';
 import '../models/media_item.dart';
+import '../services/fingerprint_index.dart';
 import '../services/similarity.dart';
 import 'media_repository.dart';
 
@@ -13,7 +15,6 @@ class SimilarGroupView {
     required this.items,
     required this.bestIndex,
     required this.selectedIds,
-    required this.releasableBytes,
   });
 
   final List<MediaItem> items;
@@ -24,116 +25,171 @@ class SimilarGroupView {
   /// 默认勾选删除的 id
   final Set<String> selectedIds;
 
-  final int releasableBytes;
-
   bool ignored = false;
 
   int get count => items.length;
-  double get releasableMb => releasableBytes / (1024 * 1024);
 }
 
-/// 相似照片扫描器
+Future<Uint8List?> _readSample(MediaItem item) =>
+    item.asset.thumbnailDataWithSize(
+      const ThumbnailSize.square(DeviceProfile.pHashSample),
+      quality: 70,
+    );
+
 class SimilarRepository {
-  SimilarRepository({MediaRepository? repo}) : _repo = repo ?? MediaRepository();
+  SimilarRepository({
+    MediaRepository? repo,
+    FingerprintIndex? index,
+    this.readSample = _readSample,
+    int? concurrency,
+  }) : _repo = repo ?? MediaRepository(pageSize: 160),
+       _index = index ?? FingerprintIndex(),
+       _concurrency = concurrency ?? DeviceProfile.thumbConcurrency;
 
   final MediaRepository _repo;
+  final FingerprintIndex _index;
+  final Future<Uint8List?> Function(MediaItem) readSample;
+  final int _concurrency;
+  final status = ValueNotifier((progress: 0.0, label: '准备中'));
+  int _generation = 0;
+  int indexed = 0;
+  int reused = 0;
+  int skipped = 0;
 
-  /// 扫描进度（0~1）与阶段描述
-  final ValueNotifier<double> progress = ValueNotifier(0);
-  final ValueNotifier<String> stageLabel = ValueNotifier('准备中');
+  void cancel() {
+    _generation++;
+    unawaited(_index.flush());
+  }
 
-  bool _cancelled = false;
+  void dispose() {
+    cancel();
+    status.dispose();
+  }
 
-  void cancel() => _cancelled = true;
-
-  /// 扫描全库，返回相似分组
-  ///
-  /// [scanLimit] 控制最多扫描多少张（避免几十万张相册卡死），
-  /// [threshold] 是 pHash 汉明距离阈值，越小越严格。
   Future<List<SimilarGroupView>> scan({
     int scanLimit = 2000,
-    int threshold = 10,
+    bool Function(String)? exclude,
   }) async {
-    _cancelled = false;
-    progress.value = 0;
-    stageLabel.value = '读取相册';
-
-    final path = await _repo.resolveAllPath();
-    if (path == null) return [];
-
-    // 1. 收集候选（只取图片，视频不参与相似识别）
-    stageLabel.value = '收集照片';
-    final candidates = <MediaItem>[];
-    var page = 0;
-    while (candidates.length < scanLimit) {
+    final clock = Stopwatch()..start();
+    final run = ++_generation;
+    bool active() => run == _generation;
+    indexed = reused = skipped = 0;
+    status.value = (progress: 0.0, label: '读取照片');
+    final path = await _repo.resolveAllPath(filter: MediaFilter.photo);
+    if (!active() || path == null) return [];
+    await _index.open();
+    final candidates = <String, MediaItem>{};
+    final pending = <MediaItem>[];
+    final hashes = <String, Fingerprint>{};
+    for (var page = 0; active() && candidates.length < scanLimit; page++) {
       final batch = await _repo.page(path: path, page: page);
+      if (!active()) return [];
       if (batch.isEmpty) break;
-      for (final m in batch) {
-        if (!m.isVideo) candidates.add(m);
-        if (candidates.length >= scanLimit) break;
+      for (final item in batch) {
+        if (item.isVideo || candidates.containsKey(item.id)) continue;
+        candidates[item.id] = item;
+        final hash = _index.lookup(item);
+        if (hash == null) {
+          pending.add(item);
+        } else {
+          hashes[item.id] = hash;
+        }
+        if (candidates.length == scanLimit) break;
       }
-      page++;
     }
-    if (_cancelled || candidates.isEmpty) return [];
+    if (!active()) return [];
+    reused = hashes.length;
+    final total = candidates.length;
+    const calculator = SimilarityCalculator();
+    void report(int done) {
+      status.value = (
+        progress: total == 0 ? 0.0 : 0.92 * done / total,
+        label: '建立指纹  $done / $total',
+      );
+    }
 
-    progress.value = 0.1;
+    report(reused);
 
-    // 2. 取缩略图字节 + 算 pHash
-    stageLabel.value = '计算指纹';
-    final inputs = <({String id, Uint8List bytes})>[];
-    var done = 0;
-    for (final m in candidates) {
-      if (_cancelled) return [];
-      try {
-        final bytes = await m.asset.thumbnailDataWithSize(
-          const ThumbnailSize.square(160),
-          quality: 70,
-        );
-        if (bytes != null) inputs.add((id: m.id, bytes: bytes));
-      } catch (_) {
-        // 单张失败不影响整体
+    // 上一批在 isolate 内解码时读取下一批，不在内存中堆积全库 JPEG。
+    Future<List<HashInput>>? reading;
+    for (var start = 0; start < pending.length; start += calculator.batchSize) {
+      final slice =
+          await (reading ??
+              _read(pending, start, calculator.batchSize, active));
+      if (!active()) return [];
+      final next = start + calculator.batchSize;
+      if (next < pending.length) {
+        reading = _read(pending, next, calculator.batchSize, active);
       }
-      done++;
-      progress.value = 0.1 + 0.6 * (done / candidates.length);
-      stageLabel.value = '计算指纹 $done/${candidates.length}';
-      // 每 8 张让出一次事件循环，让 UI 有机会刷新
-      if (done % 8 == 0) await Future<void>.delayed(Duration.zero);
+      final computed = await calculator.computePairs(slice);
+      if (!active()) return [];
+      for (final entry in computed.entries) {
+        _index.put(candidates[entry.key]!, entry.value);
+      }
+      hashes.addAll(computed);
+      report(reused + next.clamp(0, pending.length));
     }
-    if (_cancelled || inputs.isEmpty) return [];
-
-    final hashes = await const SimilarityCalculator().computeAll(inputs);
-    progress.value = 0.8;
-
-    // 3. 分组
-    stageLabel.value = '对比分组';
-    final groups = groupSimilar(hashes, threshold: threshold);
-    progress.value = 0.9;
-
-    // 4. 组装视图
-    stageLabel.value = '整理结果';
-    final byId = {for (final m in candidates) m.id: m};
-    final out = <SimilarGroupView>[];
-
-    for (final g in groups) {
-      final items = g.members.map((id) => byId[id]).whereType<MediaItem>().toList();
-      if (items.length < 2) continue;
-      // 按分辨率降序，最优 = 最大那张
-      items.sort((a, b) => (b.width * b.height).compareTo(a.width * a.height));
-      final best = items.first;
-      final others = items.skip(1).toList();
-      final releasable = others.fold<int>(0, (s, e) => s + 3 * 1024 * 1024);
-      out.add(SimilarGroupView(
+    _index.retain(candidates.values);
+    final writing = _index.flush();
+    indexed = hashes.length;
+    skipped = total - indexed;
+    status.value = (progress: 0.94, label: '比对相似照片');
+    // 保持相册顺序，避免并行完成顺序、缓存命中影响推荐保留项。
+    final ordered = <PhotoSignature>[
+      for (final item in candidates.values)
+        if (hashes.containsKey(item.id) && !(exclude?.call(item.id) ?? false))
+          (
+            id: item.id,
+            hash: hashes[item.id]!,
+            ratio: item.width > 0 && item.height > 0 ? item.aspectRatio : null,
+            time: item.createdAt.millisecondsSinceEpoch,
+          ),
+    ];
+    final groups = await compute(matchPhotos, ordered);
+    await writing;
+    if (!active()) return [];
+    if (kDebugMode) {
+      debugPrint(
+        'FanPian scan indexed=$indexed reused=$reused skipped=$skipped elapsedMs=${clock.elapsedMilliseconds}',
+      );
+    }
+    status.value = (progress: 1.0, label: '完成');
+    return groups.map((group) {
+      final items = group.members.map((id) => candidates[id]!).toList();
+      items.sort((a, b) {
+        final area = (b.width * b.height).compareTo(a.width * a.height);
+        return area != 0 ? area : a.id.compareTo(b.id);
+      });
+      return SimilarGroupView(
         items: items,
         bestIndex: 0,
-        selectedIds: others.map((e) => e.id).toSet(),
-        releasableBytes: releasable,
-      ));
-      // best 仅用于说明保留哪张
-      assert(best.id == items[0].id);
+        selectedIds: items.skip(1).map((item) => item.id).toSet(),
+      );
+    }).toList();
+  }
+
+  Future<List<HashInput>> _read(
+    List<MediaItem> items,
+    int start,
+    int size,
+    bool Function() active,
+  ) async {
+    final result = <HashInput>[];
+    final end = (start + size).clamp(0, items.length);
+    var cursor = start;
+    Future<void> worker() async {
+      while (active() && cursor < end) {
+        final item = items[cursor++];
+        try {
+          final bytes = await readSample(item);
+          if (bytes != null) result.add((id: item.id, bytes: bytes));
+        } catch (_) {
+          // 文件可能被移动或授权已变化，留给下次扫描重试。
+        }
+      }
     }
 
-    progress.value = 1;
-    stageLabel.value = '完成';
-    return out;
+    await Future.wait(List.generate(_concurrency, (_) => worker()));
+    return result;
   }
 }

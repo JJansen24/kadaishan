@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
 
@@ -14,11 +14,7 @@ import '../../../widgets/media_thumb.dart';
 /// 用户在这里最终确认要删哪些，可以逐张还原，
 /// 确认后才真正调用 deleteWithIds 物理删除。
 class TrashBinPage extends StatefulWidget {
-  const TrashBinPage({
-    super.key,
-    required this.trash,
-    required this.onCommit,
-  });
+  const TrashBinPage({super.key, required this.trash, required this.onCommit});
 
   final TrashBin trash;
 
@@ -44,40 +40,52 @@ class _TrashBinPageState extends State<TrashBinPage> {
   void _reload() {
     setState(() {
       _items = widget.trash.items;
-      _selected.removeWhere((id) => !_items.any((e) => e.id == id));
+      _selected.removeWhere((id) => !widget.trash.contains(id));
       if (_selected.isEmpty) _selecting = false;
     });
   }
 
   Future<void> _restore(String id) async {
     await widget.trash.restore(id);
+    if (!mounted) return;
     _reload();
   }
 
   Future<void> _restoreAll() async {
-    final ids = _items.map((e) => e.id).toList();
-    for (final id in ids) {
-      await widget.trash.restore(id);
-    }
+    await widget.trash.clear();
+    if (!mounted) return;
     _reload();
   }
 
   Future<void> _commit() async {
-    final ids = _selected.isEmpty ? _items.map((e) => e.id).toList() : _selected.toList();
+    if (_busy || (_selecting && _selected.isEmpty)) return;
+    final ids = !_selecting
+        ? _items.map((e) => e.id).toList()
+        : _selected.toList();
     if (ids.isEmpty) return;
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => _ConfirmDialog(count: ids.length),
     );
-    if (ok != true) return;
+    if (!mounted || ok != true) return;
 
     setState(() => _busy = true);
-    final deleted = await widget.onCommit(ids);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    _reload();
-
+    int deleted;
+    try {
+      deleted = await widget.onCommit(ids);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('未能完成删除，请稍后重试')));
+      }
+      return;
+    } finally {
+      if (mounted) {
+        _busy = false;
+        _reload();
+      }
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -119,7 +127,7 @@ class _TrashBinPageState extends State<TrashBinPage> {
                           Text(
                             _items.isEmpty
                                 ? '没有待删除的照片'
-                                : '${_items.length} 张 · ${totalMb.toStringAsFixed(1)} MB · ${widget.trash.retentionDays} 天内可还原',
+                                : '${_items.length} 张 · 约 ${totalMb.toStringAsFixed(1)} MB · ${widget.trash.retentionDays} 天内可还原',
                             style: AppText.sub(c),
                           ),
                         ],
@@ -127,11 +135,15 @@ class _TrashBinPageState extends State<TrashBinPage> {
                     ),
                     if (_items.isNotEmpty)
                       GlassIconButton(
-                        icon: _selecting ? Icons.close_rounded : Icons.checklist_rounded,
-                        onTap: () => setState(() {
-                          _selecting = !_selecting;
-                          if (!_selecting) _selected.clear();
-                        }),
+                        icon: _selecting
+                            ? Icons.close_rounded
+                            : Icons.checklist_rounded,
+                        onTap: _busy
+                            ? null
+                            : () => setState(() {
+                                _selecting = !_selecting;
+                                if (!_selecting) _selected.clear();
+                              }),
                       ),
                   ],
                 ),
@@ -141,23 +153,29 @@ class _TrashBinPageState extends State<TrashBinPage> {
                 child: _items.isEmpty
                     ? _buildEmpty(context)
                     : GridView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpace.pageH,
                         ),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 4,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                            ),
                         itemCount: _items.length,
                         itemBuilder: (context, i) {
                           final it = _items[i];
                           return _TrashTile(
+                            key: ValueKey(it.id),
                             pending: it,
                             selected: _selected.contains(it.id),
                             selecting: _selecting,
                             onTap: () {
                               if (_selecting) {
                                 setState(() {
-                                  if (!_selected.remove(it.id)) _selected.add(it.id);
+                                  if (!_selected.remove(it.id)) {
+                                    _selected.add(it.id);
+                                  }
                                 });
                               }
                             },
@@ -182,7 +200,14 @@ class _TrashBinPageState extends State<TrashBinPage> {
         children: [
           Icon(Icons.delete_outline_rounded, size: 44, color: c.ink3),
           const SizedBox(height: 18),
-          Text('待删箱是空的', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink2)),
+          Text(
+            '待删箱是空的',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: c.ink2,
+            ),
+          ),
           const SizedBox(height: 8),
           Text(
             '左滑移除的照片会先放到这里',
@@ -195,15 +220,27 @@ class _TrashBinPageState extends State<TrashBinPage> {
 
   Widget _buildFooter(BuildContext context) {
     final c = context.c;
-    final count = _selected.isEmpty ? _items.length : _selected.length;
+    final count = _selecting ? _selected.length : _items.length;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.pageH, 14, AppSpace.pageH, 22),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.pageH,
+        14,
+        AppSpace.pageH,
+        22,
+      ),
       child: Row(
         children: [
           Expanded(
             flex: 2,
             child: GestureDetector(
-              onTap: _busy ? null : _restoreAll,
+              onTap: _busy
+                  ? null
+                  : _selecting
+                  ? () => setState(() {
+                      _selected.clear();
+                      _selecting = false;
+                    })
+                  : _restoreAll,
               child: Container(
                 height: 56,
                 decoration: BoxDecoration(
@@ -214,7 +251,11 @@ class _TrashBinPageState extends State<TrashBinPage> {
                 child: Center(
                   child: Text(
                     _selecting ? '取消' : '全部还原',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.ink2),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: c.ink2,
+                    ),
                   ),
                 ),
               ),
@@ -224,34 +265,30 @@ class _TrashBinPageState extends State<TrashBinPage> {
           Expanded(
             flex: 3,
             child: GestureDetector(
-              onTap: _busy ? null : _commit,
+              onTap: _busy || count == 0 ? null : _commit,
               child: Container(
                 height: 56,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(18),
-                  gradient: LinearGradient(
-                    begin: const Alignment(-0.4, -1),
-                    end: const Alignment(0.4, 1),
-                    colors: [const Color(0xFFFF8497), c.danger],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: c.danger.withValues(alpha: 0.5),
-                      blurRadius: 28,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
+                  color: count == 0 ? c.ink3 : c.danger,
                 ),
                 child: Center(
                   child: _busy
                       ? const SizedBox(
                           width: 20,
                           height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
                         )
                       : Text(
                           '删除 $count 张',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
                         ),
                 ),
               ),
@@ -265,6 +302,7 @@ class _TrashBinPageState extends State<TrashBinPage> {
 
 class _TrashTile extends StatelessWidget {
   const _TrashTile({
+    super.key,
     required this.pending,
     required this.selected,
     required this.selecting,
@@ -315,7 +353,11 @@ class _TrashTile extends StatelessWidget {
                     color: Colors.black.withValues(alpha: 0.45),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.undo_rounded, size: 13, color: Colors.white),
+                  child: const Icon(
+                    Icons.undo_rounded,
+                    size: 13,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
@@ -326,8 +368,15 @@ class _TrashTile extends StatelessWidget {
               child: Container(
                 width: 22,
                 height: 22,
-                decoration: BoxDecoration(color: c.danger, shape: BoxShape.circle),
-                child: const Icon(Icons.check_rounded, size: 14, color: Colors.white),
+                decoration: BoxDecoration(
+                  color: c.danger,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.check_rounded,
+                  size: 14,
+                  color: Colors.white,
+                ),
               ),
             ),
         ],
@@ -384,7 +433,11 @@ class _ConfirmDialog extends StatelessWidget {
           color: c.paper,
           borderRadius: BorderRadius.circular(26),
           boxShadow: [
-            BoxShadow(color: c.shadow.withValues(alpha: 0.4), blurRadius: 40, offset: const Offset(0, 20)),
+            BoxShadow(
+              color: c.shadow.withValues(alpha: 0.4),
+              blurRadius: 40,
+              offset: const Offset(0, 20),
+            ),
           ],
         ),
         child: Column(
@@ -392,7 +445,10 @@ class _ConfirmDialog extends StatelessWidget {
           children: [
             Icon(Icons.warning_amber_rounded, size: 40, color: c.danger),
             const SizedBox(height: 18),
-            Text('删除 $count 张照片？', style: AppText.h1Small(c).copyWith(fontSize: 20)),
+            Text(
+              '删除 $count 张照片？',
+              style: AppText.h1Small(c).copyWith(fontSize: 20),
+            ),
             const SizedBox(height: 12),
             Text(
               '照片会从这台设备上永久移除，\n之后无法在翻篇里恢复。',
@@ -413,7 +469,14 @@ class _ConfirmDialog extends StatelessWidget {
                         border: Border.all(color: c.glassLine),
                       ),
                       child: Center(
-                        child: Text('再想想', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.ink2)),
+                        child: Text(
+                          '再想想',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: c.ink2,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -429,7 +492,14 @@ class _ConfirmDialog extends StatelessWidget {
                         color: c.danger,
                       ),
                       child: const Center(
-                        child: Text('永久删除', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+                        child: Text(
+                          '永久删除',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
                   ),

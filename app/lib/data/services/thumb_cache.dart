@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -14,7 +14,7 @@ import '../models/media_item.dart';
 ///   1. 只缓存缩略图字节，且限制总字节数（LRU 淘汰）
 ///   2. 按「尺寸档位」分别缓存，绝不让小图污染大图请求
 ///   3. 尺寸跟随真实显示尺寸 × 设备像素比，不再盲目降分辨率
-///   4. 滑动窗口之外主动释放
+///   4. 内存压力下主动释放
 ///
 /// ⚠️ 历史 bug：早期 key 只有 assetId，导致 180px 的小图被
 /// 720px 的卡片请求命中，画面糊成一片。现在 key = id@size。
@@ -25,7 +25,11 @@ class ThumbCache {
   final int maxBytes;
 
   final _map = <String, Uint8List>{};
-  final _lru = <String>[];
+  final _sizes = <String, Set<int>>{};
+  final _pending = <String, Future<Uint8List?>>{};
+  final _waiters = Queue<Completer<void>>();
+  int _active = 0;
+  int _epoch = 0;
   int _bytes = 0;
 
   int get size => _map.length;
@@ -37,100 +41,103 @@ class ThumbCache {
   /// 因为糊图比空白更糟——空白至少会触发重新加载。
   Uint8List? get(String id, int size) {
     final k = keyOf(id, size);
-    final v = _map[k];
-    if (v != null) {
-      _lru.remove(k);
-      _lru.add(k);
-    }
+    final v = _map.remove(k);
+    if (v != null) _map[k] = v;
     return v;
   }
 
-  /// 取「不小于 size 的任意一档」——用于先给个稍糊的占位再换高清，
-  /// 避免白屏闪烁。找不到则返回 null。
-  Uint8List? getAtLeast(String id, int size) {
-    Uint8List? best;
-    var bestSize = 1 << 30;
-    for (final k in _map.keys) {
-      if (!k.startsWith('$id@')) continue;
-      final s = int.tryParse(k.substring(id.length + 1));
-      if (s == null || s < size) continue;
-      if (s < bestSize) {
-        bestSize = s;
-        best = _map[k];
+  Uint8List? _closest(String id, int size, {required bool larger}) {
+    final sizes = _sizes[id];
+    if (sizes == null) return null;
+    int? best;
+    for (final s in sizes) {
+      if (larger
+          ? s >= size && (best == null || s < best)
+          : s < size && (best == null || s > best)) {
+        best = s;
       }
     }
-    return best;
+    return best == null ? null : get(id, best);
   }
 
-  /// 取「不超过 size 的最大一档」——用于先糊后清，避免白屏
-  Uint8List? getLargestBelow(String id, int size) {
-    Uint8List? best;
-    var bestSize = -1;
-    for (final k in _map.keys) {
-      if (!k.startsWith('$id@')) continue;
-      final s = int.tryParse(k.substring(id.length + 1));
-      if (s == null || s >= size) continue;
-      if (s > bestSize) {
-        bestSize = s;
-        best = _map[k];
-      }
-    }
-    return best;
-  }
+  Uint8List? getAtLeast(String id, int size) =>
+      _closest(id, size, larger: true);
+  Uint8List? getLargestBelow(String id, int size) =>
+      _closest(id, size, larger: false);
 
   void put(String id, int size, Uint8List bytes) {
-    final k = keyOf(id, size);
-    if (_map.containsKey(k)) {
-      _bytes -= _map[k]!.length;
-      _lru.remove(k);
-    }
-    _map[k] = bytes;
+    final key = keyOf(id, size);
+    _bytes -= _map.remove(key)?.length ?? 0;
+    _map[key] = bytes;
+    _sizes.putIfAbsent(id, () => <int>{}).add(size);
     _bytes += bytes.length;
-    _lru.add(k);
-    _evict();
-  }
-
-  void _evict() {
-    while (_bytes > maxBytes && _lru.isNotEmpty) {
-      final oldest = _lru.removeAt(0);
-      final v = _map.remove(oldest);
-      if (v != null) _bytes -= v.length;
+    while (_bytes > maxBytes && _map.isNotEmpty) {
+      final oldest = _map.keys.first;
+      final at = oldest.lastIndexOf('@');
+      final owner = oldest.substring(0, at);
+      _bytes -= _map.remove(oldest)!.length;
+      final sizes = _sizes[owner]!..remove(int.parse(oldest.substring(at + 1)));
+      if (sizes.isEmpty) _sizes.remove(owner);
     }
   }
 
   void clear() {
+    _epoch++;
     _map.clear();
-    _lru.clear();
+    _pending.clear();
+    _sizes.clear();
     _bytes = 0;
   }
 
-  /// 释放不在保留集合里的项（滑动窗口外）
-  void retainOnly(Set<String> keep) {
-    for (final k in _map.keys.toList()) {
-      final at = k.lastIndexOf('@');
-      final id = at < 0 ? k : k.substring(0, at);
-      if (!keep.contains(id)) {
-        _bytes -= _map[k]!.length;
-        _map.remove(k);
-        _lru.remove(k);
+  /// 前台与预取共用一个请求，同一档在途只读一次。
+  Future<Uint8List?> load(MediaItem item, int size) {
+    final cached = getAtLeast(item.id, size);
+    if (cached != null) return Future.value(cached);
+    final key = keyOf(item.id, size);
+    return _pending.putIfAbsent(key, () => _fetch(item, size, key, _epoch));
+  }
+
+  Future<Uint8List?> _fetch(
+    MediaItem item,
+    int size,
+    String key,
+    int epoch,
+  ) async {
+    if (_active >= DeviceProfile.thumbConcurrency) {
+      final ready = Completer<void>();
+      _waiters.add(ready);
+      await ready.future;
+    } else {
+      _active++;
+    }
+    try {
+      if (_epoch != epoch) return null;
+      final bytes = await item.asset.thumbnailDataWithSize(
+        ThumbnailSize.square(size),
+        quality: 85,
+      );
+      if (bytes != null && epoch == _epoch) put(item.id, size, bytes);
+      return bytes;
+    } catch (_) {
+      return null;
+    } finally {
+      if (epoch == _epoch) _pending.remove(key);
+      if (_waiters.isEmpty) {
+        _active--;
+      } else {
+        _waiters.removeFirst().complete();
       }
     }
   }
 }
 
-/// 预加载器 —— 只预取当前卡 ±N 张
-///
-/// 技术方案要求"预加载窗口 ±3 张，超出即释放"。
+/// 顺序预取当前和后续几张，窗口外由全局 LRU 按字节淘汰。
 class ThumbPreloader {
-  ThumbPreloader({
-    this.ahead = 3,
-    this.behind = 1,
-    this.size = 720,
-    ThumbCache? cache,
-  }) : cache = cache ?? ThumbCache();
+  ThumbPreloader({this.ahead = 3, this.size = 720, ThumbCache? cache})
+    : cache = cache ?? thumbCache;
 
   final int ahead;
-  final int behind;
+
   final ThumbCache cache;
   final int size;
 
@@ -140,44 +147,22 @@ class ThumbPreloader {
   ///
   /// [queue] 当前队列，[cursor] 当前位置。
   /// [size] 与前台卡片一致的请求尺寸，保证命中同一档缓存。
-  Future<void> warmAround(List<MediaItem> queue, int cursor, {int? size}) async {
+  Future<void> warmAround(
+    List<MediaItem> queue,
+    int cursor, {
+    int? size,
+  }) async {
     if (queue.isEmpty) return;
     final gen = ++_generation;
     final sz = size ?? this.size;
 
-    final start = (cursor - behind).clamp(0, queue.length - 1);
-    final end = (cursor + ahead).clamp(0, queue.length - 1);
-
-    // 先释放窗口外的
-    final keep = <String>{
-      for (var i = start; i <= end; i++) queue[i].id,
-    };
-    cache.retainOnly(keep);
-
-    // 再按优先级预取：当前 > 后一张 > 更远
-    for (var offset = 0; offset <= ahead + behind; offset++) {
-      if (gen != _generation) return; // 用户已滑走，放弃这批
-      final idx = cursor + offset;
-      if (idx < start || idx > end) continue;
-      if (idx >= queue.length) continue;
-      await _ensure(queue[idx], sz);
+    for (var i = cursor; i <= cursor + ahead && i < queue.length; i++) {
+      if (gen != _generation) return;
+      await cache.load(queue[i], sz);
     }
   }
 
-  Future<void> _ensure(MediaItem item, int size) async {
-    if (cache.get(item.id, size) != null) return;
-    try {
-      final bytes = await item.asset.thumbnailDataWithSize(
-        ThumbnailSize.square(size),
-        quality: 85,
-      );
-      if (bytes != null) cache.put(item.id, size, bytes);
-    } catch (_) {
-      // 单张失败忽略
-    }
-  }
-
-  void dispose() => cache.clear();
+  void dispose() => _generation++;
 }
 
 /// 全局缓存实例
@@ -190,28 +175,13 @@ final thumbCache = ThumbCache(
 
 /// 让 MediaThumb 能复用缓存
 class CachedThumbLoader {
-  static Future<Uint8List?> load(MediaItem item, int size) async {
-    final cached = thumbCache.get(item.id, size);
-    if (cached != null) return cached;
-    try {
-      final bytes = await item.asset.thumbnailDataWithSize(
-        ThumbnailSize.square(size),
-        quality: 85,
-      );
-      if (bytes != null) thumbCache.put(item.id, size, bytes);
-      return bytes;
-    } catch (_) {
-      return null;
-    }
-  }
+  static Future<Uint8List?> load(MediaItem item, int size) =>
+      thumbCache.load(item, size);
 }
 
 /// 分页加载器 —— 供列表/网格复用
 class PagedMediaLoader {
-  PagedMediaLoader({
-    required this.path,
-    this.pageSize = 60,
-  });
+  PagedMediaLoader({required this.path, this.pageSize = 60});
 
   final AssetPathEntity path;
   final int pageSize;

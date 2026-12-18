@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'app_colors.dart';
@@ -12,27 +12,27 @@ class AppTheme {
     return base.copyWith(
       scaffoldBackgroundColor: c.paper,
       canvasColor: c.paper,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: c.accent,
-        brightness: isDark ? Brightness.dark : Brightness.light,
-      ).copyWith(
-        primary: c.accent,
-        surface: c.paper,
-        error: c.danger,
-      ),
-      splashFactory: NoSplash.splashFactory,
-      highlightColor: Colors.transparent,
+      colorScheme:
+          ColorScheme.fromSeed(
+            seedColor: c.accent,
+            brightness: isDark ? Brightness.dark : Brightness.light,
+          ).copyWith(
+            primary: c.accentDeep,
+            onPrimary: isDark ? c.accentText : Colors.white,
+            surface: c.paper,
+            error: c.danger,
+          ),
+
       extensions: [AppThemeExt(c)],
-      textTheme: base.textTheme.apply(
-        bodyColor: c.ink,
-        displayColor: c.ink,
-      ),
+      textTheme: base.textTheme.apply(bodyColor: c.ink, displayColor: c.ink),
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         foregroundColor: c.ink,
-        systemOverlayStyle: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+        systemOverlayStyle: isDark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
       ),
     );
   }
@@ -52,39 +52,37 @@ class AppText {
   static const tnum = [FontFeature.tabularFigures()];
 
   static TextStyle h1(AppColors c) => TextStyle(
-        fontSize: 38,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -1.2,
-        height: 1.06,
-        color: c.ink,
-      );
+    fontSize: 38,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -1.2,
+    height: 1.06,
+    color: c.ink,
+  );
 
   static TextStyle h1Small(AppColors c) => TextStyle(
-        fontSize: 30,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.9,
-        height: 1.06,
-        color: c.ink,
-      );
+    fontSize: 27,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -0.65,
+    height: 1.06,
+    color: c.ink,
+  );
 
   static TextStyle region(AppColors c) => TextStyle(
-        fontSize: 36,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -1.3,
-        height: 1.0,
-        color: c.ink,
-      );
+    fontSize: 36,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -1.3,
+    height: 1.0,
+    color: c.ink,
+  );
 
   static TextStyle sub(AppColors c) => TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w400,
-        height: 1.5,
-        letterSpacing: 0.2,
-        color: c.ink2,
-      );
+    fontSize: 13,
+    fontWeight: FontWeight.w400,
+    height: 1.5,
+    letterSpacing: 0.2,
+    color: c.ink2,
+  );
 
-  static TextStyle num(TextStyle base) => base.copyWith(
-        fontFeatures: tnum,
-        letterSpacing: -0.4,
-      );
+  static TextStyle num(TextStyle base) =>
+      base.copyWith(fontFeatures: tnum, letterSpacing: -0.4);
 }

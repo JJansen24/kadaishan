@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/media_item.dart';
 import '../../data/services/thumb_cache.dart';
@@ -47,13 +47,23 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   void initState() {
     super.initState();
     _tc = TransformationController();
-    _zoomCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-    )..addListener(() {
-        if (_zoomAnim != null) _tc.value = _zoomAnim!.value;
-      });
-    _load();
+    _zoomCtrl =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 220),
+        )..addListener(() {
+          if (_zoomAnim != null) _tc.value = _zoomAnim!.value;
+        });
+  }
+
+  int? _target;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final size = MediaViewSize.fullscreen(context);
+    if (size == _target) return;
+    _target = size;
+    _load(size);
   }
 
   @override
@@ -63,7 +73,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load(int target) async {
     // 先用手边已有的最高档立即显示
     final cached = thumbCache.getLargestBelow(widget.item.id, 1 << 30);
     if (cached != null && mounted) {
@@ -73,9 +83,8 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       });
     }
 
-    final target = MediaViewSize.fullscreen(context);
     final data = await CachedThumbLoader.load(widget.item, target);
-    if (!mounted) return;
+    if (!mounted || target != _target) return;
     if (data != null) {
       setState(() {
         _bytes = data;
@@ -94,12 +103,13 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     } else {
       final pos = d.localPosition;
       target = Matrix4.identity()
-        ..translate(-pos.dx * 1.5, -pos.dy * 1.5)
-        ..scale(2.5);
+        ..translateByDouble(-pos.dx * 1.5, -pos.dy * 1.5, 0, 1)
+        ..scaleByDouble(2.5, 2.5, 2.5, 1);
     }
-    _zoomAnim = Matrix4Tween(begin: _tc.value, end: target).animate(
-      CurvedAnimation(parent: _zoomCtrl, curve: Curves.easeOutCubic),
-    );
+    _zoomAnim = Matrix4Tween(
+      begin: _tc.value,
+      end: target,
+    ).animate(CurvedAnimation(parent: _zoomCtrl, curve: Curves.easeOutCubic));
     _zoomCtrl.forward(from: 0);
   }
 
@@ -117,9 +127,16 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                 ? const SizedBox(
                     width: 28,
                     height: 28,
-                    child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white54),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: Colors.white54,
+                    ),
                   )
-                : const Icon(Icons.broken_image_outlined, color: Colors.white38, size: 40),
+                : const Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white38,
+                    size: 40,
+                  ),
           );
 
     if (widget.heroTag != null) {
@@ -143,136 +160,149 @@ class _MediaViewerPageState extends State<MediaViewerPage>
           }
         },
         child: Stack(
-            children: [
-              Positioned.fill(
-                child: Transform.translate(
-                  offset: Offset(0, _dragY),
-                  child: Transform.scale(
-                    scale: 1 - progress * 0.18,
-                    child: GestureDetector(
-                      onDoubleTapDown: _toggleZoom,
-                      onDoubleTap: () {},
-                      child: InteractiveViewer(
-                        transformationController: _tc,
-                        minScale: 1,
-                        maxScale: 4,
-                        child: Center(child: image),
-                      ),
+          children: [
+            Positioned.fill(
+              child: Transform.translate(
+                offset: Offset(0, _dragY),
+                child: Transform.scale(
+                  scale: 1 - progress * 0.18,
+                  child: GestureDetector(
+                    onDoubleTapDown: _toggleZoom,
+                    onDoubleTap: () {},
+                    child: InteractiveViewer(
+                      transformationController: _tc,
+                      minScale: 1,
+                      maxScale: 4,
+                      child: Center(child: image),
                     ),
                   ),
                 ),
               ),
-              // 顶部信息 + 关闭
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    8,
-                    4 + MediaQuery.paddingOf(context).top,
-                    8,
-                    4,
-                  ),
-                  child: Row(
-                    children: [
-                      _CircleBtn(
-                        icon: Icons.close_rounded,
-                        onTap: () => Navigator.of(context).maybePop(),
-                      ),
-                      const Spacer(),
-                      if (widget.item.width > 0)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '${widget.item.width}×${widget.item.height}',
-                            style: const TextStyle(fontSize: 11, color: Colors.white70),
-                          ),
-                        ),
-                    ],
-                  ),
+            ),
+            // 顶部信息 + 关闭
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  8,
+                  4 + MediaQuery.paddingOf(context).top,
+                  8,
+                  4,
                 ),
-              ),
-              // 底部时间 + 快捷操作
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  padding: EdgeInsets.fromLTRB(
-                    22,
-                    26,
-                    22,
-                    14 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Colors.black.withValues(alpha: 0.75)],
+                child: Row(
+                  children: [
+                    _CircleBtn(
+                      icon: Icons.close_rounded,
+                      onTap: () => Navigator.of(context).maybePop(),
                     ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _dateLine(widget.item.createdAt),
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                    const Spacer(),
+                    if (widget.item.width > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${widget.item.width}×${widget.item.height}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white70,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _timeLine(widget.item.createdAt),
-                        style: const TextStyle(fontSize: 11, color: Colors.white60, letterSpacing: 0.6),
-                      ),
-                      if (widget.onDelete != null || widget.onKeep != null) ...[
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            if (widget.onDelete != null)
-                              Expanded(
-                                child: _ActionBtn(
-                                  icon: Icons.close_rounded,
-                                  label: '删除',
-                                  color: const Color(0xFFE8536A),
-                                  onTap: () {
-                                    Navigator.of(context).maybePop();
-                                    widget.onDelete!();
-                                  },
-                                ),
-                              ),
-                            if (widget.onDelete != null && widget.onKeep != null)
-                              const SizedBox(width: 12),
-                            if (widget.onKeep != null)
-                              Expanded(
-                                child: _ActionBtn(
-                                  icon: Icons.check_rounded,
-                                  label: '保留',
-                                  color: const Color(0xFF39CE8F),
-                                  onTap: () {
-                                    Navigator.of(context).maybePop();
-                                    widget.onKeep!();
-                                  },
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
+                  ],
+                ),
+              ),
+            ),
+            // 底部时间 + 快捷操作
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: EdgeInsets.fromLTRB(
+                  22,
+                  26,
+                  22,
+                  14 + MediaQuery.paddingOf(context).bottom,
+                ),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.75),
                     ],
                   ),
                 ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _dateLine(widget.item.createdAt),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _timeLine(widget.item.createdAt),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Colors.white60,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                    if (widget.onDelete != null || widget.onKeep != null) ...[
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          if (widget.onDelete != null)
+                            Expanded(
+                              child: _ActionBtn(
+                                icon: Icons.close_rounded,
+                                label: '删除',
+                                color: const Color(0xFFE8536A),
+                                onTap: () {
+                                  Navigator.of(context).maybePop();
+                                  widget.onDelete!();
+                                },
+                              ),
+                            ),
+                          if (widget.onDelete != null && widget.onKeep != null)
+                            const SizedBox(width: 12),
+                          if (widget.onKeep != null)
+                            Expanded(
+                              child: _ActionBtn(
+                                icon: Icons.check_rounded,
+                                label: '保留',
+                                color: const Color(0xFF39CE8F),
+                                onTap: () {
+                                  Navigator.of(context).maybePop();
+                                  widget.onKeep!();
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
+      ),
     );
   }
 
@@ -339,7 +369,11 @@ class _ActionBtn extends StatelessWidget {
             const SizedBox(width: 7),
             Text(
               label,
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: color),
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
             ),
           ],
         ),
@@ -362,13 +396,13 @@ Future<void> openMediaViewer(
       barrierColor: Colors.black,
       transitionDuration: const Duration(milliseconds: 260),
       reverseTransitionDuration: const Duration(milliseconds: 220),
-      pageBuilder: (_, __, ___) => MediaViewerPage(
+      pageBuilder: (_, _, _) => MediaViewerPage(
         item: item,
         heroTag: heroTag,
         onDelete: onDelete,
         onKeep: onKeep,
       ),
-      transitionsBuilder: (_, anim, __, child) {
+      transitionsBuilder: (_, anim, _, child) {
         return FadeTransition(
           opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
           child: child,

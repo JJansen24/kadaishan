@@ -10,6 +10,7 @@ class OrganizeProgress {
   OrganizeProgress({
     required this.queueSignature,
     required this.cursor,
+    this.queueIds = const [],
     required this.markedIds,
     required this.favIds,
     required this.seenIds,
@@ -21,6 +22,7 @@ class OrganizeProgress {
   /// 队列指纹（相簿 id + 筛选 + 排序），变了就作废旧进度
   final String queueSignature;
   final int cursor;
+  final List<String> queueIds;
   final List<String> markedIds;
   final List<String> favIds;
 
@@ -31,27 +33,29 @@ class OrganizeProgress {
   final String sort;
   final DateTime updatedAt;
 
-  Map<String, dynamic> toJson() => {
-        'sig': queueSignature,
-        'cursor': cursor,
-        'marked': markedIds,
-        'fav': favIds,
-        'seen': seenIds.toList(),
-        'filter': filter,
-        'sort': sort,
-        'at': updatedAt.millisecondsSinceEpoch,
-      };
+  Map<String, dynamic> toJson({bool includeSeen = true}) => {
+    'sig': queueSignature,
+    'cursor': cursor,
+    'queue': queueIds,
+    'marked': markedIds,
+    'fav': favIds,
+    if (includeSeen) 'seen': seenIds.toList(),
+    'filter': filter,
+    'sort': sort,
+    'at': updatedAt.millisecondsSinceEpoch,
+  };
 
   factory OrganizeProgress.fromJson(Map<String, dynamic> j) => OrganizeProgress(
-        queueSignature: j['sig'] as String,
-        cursor: (j['cursor'] as num).toInt(),
-        markedIds: (j['marked'] as List).cast<String>(),
-        favIds: (j['fav'] as List).cast<String>(),
-        seenIds: (j['seen'] as List).cast<String>().toSet(),
-        filter: j['filter'] as String,
-        sort: j['sort'] as String,
-        updatedAt: DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()),
-      );
+    queueSignature: j['sig'] as String,
+    cursor: (j['cursor'] as num).toInt(),
+    queueIds: (j['queue'] as List?)?.cast<String>() ?? const [],
+    markedIds: (j['marked'] as List).cast<String>(),
+    favIds: (j['fav'] as List).cast<String>(),
+    seenIds: (j['seen'] as List).cast<String>().toSet(),
+    filter: j['filter'] as String,
+    sort: j['sort'] as String,
+    updatedAt: DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()),
+  );
 
   int get markedCount => markedIds.length;
   int get seenCount => seenIds.length;
@@ -83,15 +87,20 @@ class ProgressStore {
     final raw = sp.getString(_progressKey);
     if (raw == null || raw.isEmpty) return null;
     try {
-      return OrganizeProgress.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      data['seen'] ??= sp.getStringList(_seenKey) ?? const <String>[];
+      return OrganizeProgress.fromJson(data);
     } catch (_) {
       return null;
     }
   }
 
-  Future<void> save(OrganizeProgress p) async {
+  Future<void> save(OrganizeProgress p, {bool includeSeen = true}) async {
     final sp = await SharedPreferences.getInstance();
-    await sp.setString(_progressKey, jsonEncode(p.toJson()));
+    await sp.setString(
+      _progressKey,
+      jsonEncode(p.toJson(includeSeen: includeSeen)),
+    );
   }
 
   Future<void> clearProgress() async {
@@ -111,7 +120,9 @@ class ProgressStore {
     final sp = await SharedPreferences.getInstance();
     // 只保留最近 5000 条，避免无限膨胀
     final list = ids.toList();
-    final trimmed = list.length > 5000 ? list.sublist(list.length - 5000) : list;
+    final trimmed = list.length > 5000
+        ? list.sublist(list.length - 5000)
+        : list;
     await sp.setStringList(_seenKey, trimmed);
   }
 

@@ -1,9 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../widgets/glass.dart';
+import '../../../data/services/media_permission_service.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 设置 —— 模态页（不占 tabbar，带返回）
 class SettingsPage extends StatefulWidget {
@@ -15,6 +18,9 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final _permission = const MediaPermissionService().current();
+  final _preferences = SharedPreferences.getInstance();
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -33,7 +39,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   const SizedBox(height: 6),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.pageH,
+                    ),
                     child: Row(
                       children: [
                         GlassIconButton(
@@ -56,7 +64,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(height: 20),
                   Expanded(
                     child: ListView(
-                      padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpace.pageH,
+                      ),
                       children: [
                         // 外观
                         _Row(
@@ -98,7 +108,9 @@ class _SettingsPageState extends State<SettingsPage> {
                                         color: col,
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(
-                                          color: t.accent == col ? cc.ink : Colors.transparent,
+                                          color: t.accent == col
+                                              ? cc.ink
+                                              : Colors.transparent,
                                           width: 2.5,
                                         ),
                                       ),
@@ -109,15 +121,31 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        _Row(title: '每次整理张数', subtitle: '一轮看完自动结算', value: '300'),
-                        const SizedBox(height: 10),
-                        _Row(title: '待删箱保留', subtitle: '到期后自动清理', value: '7 天'),
+                        FutureBuilder(
+                          future: _preferences,
+                          builder: (context, snapshot) => _Row(
+                            title: '每次整理张数',
+                            subtitle: '点整理页顶部的月份调整',
+                            value: snapshot.hasData
+                                ? "${snapshot.data!.getInt('round_limit') ?? 16} 张"
+                                : '…',
+                          ),
+                        ),
                         const SizedBox(height: 10),
                         _Row(
-                          title: '相册权限',
-                          subtitle: '已允许访问全部照片',
-                          value: '已授权',
-                          valueColor: cc.accentDeep,
+                          title: '待删箱保留',
+                          subtitle: '到期移出清单，原文件仍保留',
+                          value: '7 天',
+                        ),
+                        const SizedBox(height: 10),
+                        FutureBuilder(
+                          future: _permission,
+                          builder: (context, snapshot) => _Row(
+                            title: '相册权限',
+                            subtitle: '可在系统设置中调整访问范围',
+                            value: snapshot.data?.label ?? '读取中',
+                            valueColor: cc.accentDeep,
+                          ),
                         ),
                       ],
                     ),
@@ -192,18 +220,32 @@ class _Row extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(title, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: c.ink)),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink,
+                  ),
+                ),
                 const SizedBox(height: 4),
-                Text(subtitle, style: TextStyle(fontSize: 11.5, height: 1.4, color: c.ink3)),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 11.5, height: 1.4, color: c.ink3),
+                ),
               ],
             ),
           ),
           if (value != null)
             Text(
               value!,
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: valueColor ?? c.ink),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: valueColor ?? c.ink,
+              ),
             ),
-          if (child != null) child!,
+          ?child,
         ],
       ),
     );

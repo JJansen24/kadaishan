@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 设计令牌 —— 与 design/视觉规范.md 一一对应
 /// 任何颜色/间距都不允许硬编码在页面里，必须从这里取。
@@ -36,75 +36,70 @@ class AppColors {
   final Color shadow;
 
   static const light = AppColors(
-    paper: Color(0xFFF1EEE7),
-    paper2: Color(0xFFE9E6DD),
-    ink: Color(0xFF1B2A24),
-    ink2: Color(0xA8_1B2A24),
-    ink3: Color(0x75_1B2A24),
-    glass: Color(0x9E_FFFFFF),
-    glass2: Color(0x6B_FFFFFF),
-    glassLine: Color(0xD9_FFFFFF),
-    accent: Color(0xFF39CE8F),
+    paper: Color(0xFFF7F8F4),
+    paper2: Color(0xFFEFF2EC),
+    ink: Color(0xFF172E29),
+    ink2: Color(0xBF_172E29),
+    ink3: Color(0x99_172E29),
+    glass: Color(0xFF_FFFFFF),
+    glass2: Color(0xE6_FFFFFF),
+    glassLine: Color(0x13_172E29),
+    accent: Color(0xFF6CE0B4),
     accentDeep: Color(0xFF12A46F),
     accentText: Color(0xFF03241A),
-    danger: Color(0xFFE8536A),
+    danger: Color(0xFFD34D55),
     shadow: Color(0x4D_1E3228),
   );
 
   static const dark = AppColors(
-    paper: Color(0xFF14171A),
-    paper2: Color(0xFF0D1012),
+    paper: Color(0xFF101A18),
+    paper2: Color(0xFF101A18),
     ink: Color(0xFFF2F5F3),
     ink2: Color(0xBD_F2F5F3),
-    ink3: Color(0x80_F2F5F3),
-    glass: Color(0x8C_282E2C),
-    glass2: Color(0x59_282E2C),
+    ink3: Color(0xAB_F2F5F3),
+    glass: Color(0xFF_1E2D29),
+    glass2: Color(0xFF_23342F),
     glassLine: Color(0x1F_FFFFFF),
-    accent: Color(0xFF39CE8F),
-    accentDeep: Color(0xFF39CE8F),
+    accent: Color(0xFF6CE0B4),
+    accentDeep: Color(0xFF6CE0B4),
     accentText: Color(0xFF03241A),
-    danger: Color(0xFFE8536A),
+    danger: Color(0xFFD34D55),
     shadow: Color(0xBF_000000),
   );
 
   AppColors copyWithAccent(Color accent) => AppColors(
-        paper: paper,
-        paper2: paper2,
-        ink: ink,
-        ink2: ink2,
-        ink3: ink3,
-        glass: glass,
-        glass2: glass2,
-        glassLine: glassLine,
-        accent: accent,
-        accentDeep: Color.lerp(accent, const Color(0xFF000000), 0.22)!,
-        accentText: accentText,
-        danger: danger,
-        shadow: shadow,
-      );
+    paper: paper,
+    paper2: paper2,
+    ink: ink,
+    ink2: ink2,
+    ink3: ink3,
+    glass: glass,
+    glass2: glass2,
+    glassLine: glassLine,
+    accent: accent,
+    accentDeep: paper.computeLuminance() < 0.3
+        ? accent
+        : Color.lerp(accent, const Color(0xFF002920), 0.60)!,
+    accentText: accentText,
+    danger: danger,
+    shadow: shadow,
+  );
 }
 
 /// 圆角
 class AppRadius {
-  static const card = 28.0;
-  static const group = 26.0;
-  static const row = 20.0;
+  static const card = 24.0;
+  static const group = 20.0;
+  static const row = 16.0;
   static const chip = 999.0;
   static const tabbar = 24.0;
 }
 
 /// 间距
 class AppSpace {
-  static const pageH = 26.0;
+  static const pageH = 18.0;
   static const section = 24.0;
   static const item = 10.0;
-
-  /// 页面底部为浮动 tabbar 预留的空间（tabbar 高 72 + 距底 22 + 余量 10）
-  static const tabbarReserve = 104.0;
-
-  /// 页面内容与 tabbar 之间的视觉间距。
-  /// ⚠️ 早期用 14，结果整理页的 72px 大按钮被 tabbar 压住一半。
-  static const tabbarGap = 96.0;
 }
 
 /// 动效时长
@@ -122,7 +117,8 @@ class AppThemeExt extends ThemeExtension<AppThemeExt> {
   final AppColors colors;
 
   @override
-  AppThemeExt copyWith({AppColors? colors}) => AppThemeExt(colors ?? this.colors);
+  AppThemeExt copyWith({AppColors? colors}) =>
+      AppThemeExt(colors ?? this.colors);
 
   @override
   AppThemeExt lerp(ThemeExtension<AppThemeExt>? other, double t) {

@@ -1,8 +1,7 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../data/models/media_item.dart';
 import '../data/services/thumb_cache.dart';
@@ -64,38 +63,10 @@ class _MediaThumbState extends State<MediaThumb> {
   Future<void> _load() async {
     final reqId = ++_requestId;
 
-    // 1. 精确命中，直接同步渲染
-    final exact = thumbCache.get(widget.item.id, widget.size);
-    if (exact != null) {
-      if (mounted) {
-        setState(() {
-          _bytes = exact;
-          _loading = false;
-        });
-      }
-      return;
-    }
-
-    // 2. 有更大的一档也能先用（不会糊，顶多浪费点内存）
-    final bigger = thumbCache.getAtLeast(widget.item.id, widget.size);
-    if (bigger != null) {
-      if (mounted) {
-        setState(() {
-          _bytes = bigger;
-          _loading = false;
-        });
-      }
-      return;
-    }
-
-    // 3. 有更小的一档 → 先顶上，同时继续请求目标尺寸
-    final smaller = thumbCache.getLargestBelow(widget.item.id, widget.size);
-    if (smaller != null && mounted) {
-      setState(() {
-        _bytes = smaller;
-        _loading = false;
-      });
-    }
+    _bytes = thumbCache.getAtLeast(widget.item.id, widget.size);
+    _loading = _bytes == null;
+    if (!_loading) return;
+    _bytes = thumbCache.getLargestBelow(widget.item.id, widget.size);
 
     final data = await CachedThumbLoader.load(widget.item, widget.size);
     if (!mounted || reqId != _requestId) return;
@@ -118,6 +89,7 @@ class _MediaThumbState extends State<MediaThumb> {
         children: [
           Image.memory(
             _bytes!,
+            key: ValueKey(widget.item.id),
             fit: widget.fit,
             gaplessPlayback: true,
             filterQuality: FilterQuality.medium,
@@ -156,7 +128,11 @@ class _MediaThumbState extends State<MediaThumb> {
             const SizedBox(width: 2),
             Text(
               label,
-              style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontSize: 10,
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),

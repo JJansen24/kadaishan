@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/theme/theme_controller.dart';
-import 'core/theme/app_colors.dart';
+import 'data/repositories/trash_bin.dart';
+import 'data/models/media_item.dart';
 import 'widgets/glass.dart';
 import 'widgets/glass_tab_bar.dart';
 import 'features/organize/view/organize_page.dart';
@@ -57,6 +58,9 @@ class _RootShellState extends State<RootShell> {
   /// 当前整理范围：null = 所有照片
   String? _albumId;
   String? _albumName;
+  MediaFilter _filter = MediaFilter.all;
+  final _trash = TrashBin();
+  int _trashRevision = 0;
 
   /// 整理页的 key，切换相簿时强制重建以重新加载队列
   Key _organizeKey = UniqueKey();
@@ -83,11 +87,21 @@ class _RootShellState extends State<RootShell> {
           key: _organizeKey,
           albumId: _albumId,
           albumName: _albumName,
+          filter: _filter,
+          trash: _trash,
+          trashRevision: _trashRevision,
+          visible: _index == 0,
         )
       else
         const SizedBox.shrink(),
       if (_visited.contains(1))
-        SimilarPage(visible: _index == 1)
+        SimilarPage(
+          visible: _index == 1,
+          trash: _trash,
+          onTrashChanged: () {
+            if (mounted) setState(() => _trashRevision++);
+          },
+        )
       else
         const SizedBox.shrink(),
       if (_visited.contains(2))
@@ -96,10 +110,11 @@ class _RootShellState extends State<RootShell> {
         const SizedBox.shrink(),
       if (_visited.contains(3))
         AlbumsPage(
-          onStartOrganize: (albumId, albumName) {
+          onStartOrganize: (albumId, albumName, filter) {
             setState(() {
               _albumId = (albumId.isEmpty) ? null : albumId;
-              _albumName = albumName;
+              _albumName = albumName.isEmpty ? null : albumName;
+              _filter = filter;
               _organizeKey = UniqueKey();
               _index = 0;
               _visited.add(0);
@@ -116,13 +131,19 @@ class _RootShellState extends State<RootShell> {
       PageRouteBuilder(
         opaque: false,
         transitionDuration: const Duration(milliseconds: 260),
-        pageBuilder: (_, __, ___) => SettingsPage(theme: widget.theme),
-        transitionsBuilder: (_, anim, __, child) {
-          final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        pageBuilder: (_, _, _) => SettingsPage(theme: widget.theme),
+        transitionsBuilder: (_, anim, _, child) {
+          final curved = CurvedAnimation(
+            parent: anim,
+            curve: Curves.easeOutCubic,
+          );
           return FadeTransition(
             opacity: curved,
             child: SlideTransition(
-              position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(curved),
+              position: Tween(
+                begin: const Offset(0, 0.04),
+                end: Offset.zero,
+              ).animate(curved),
               child: child,
             ),
           );
@@ -133,25 +154,50 @@ class _RootShellState extends State<RootShell> {
 
   @override
   Widget build(BuildContext context) {
+    final pages = _buildPages();
     return Scaffold(
       body: PaperBackground(
-        child: Stack(
-          children: [
-            SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: AppSpace.tabbarReserve),
-                child: IndexedStack(index: _index, children: _buildPages()),
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        IndexedStack(
+                          index: _index,
+                          sizing: StackFit.expand,
+                          children: [
+                            for (var i = 0; i < pages.length; i++)
+                              TickerMode(
+                                enabled: i == _index,
+                                child: HeroMode(
+                                  enabled: i == _index,
+                                  child: pages[i],
+                                ),
+                              ),
+                          ],
+                        ),
+                        Positioned(
+                          right: 18,
+                          top: 12,
+                          child: GlassIconButton(
+                            icon: Icons.settings_outlined,
+                            tooltip: '设置',
+                            onTap: _openSettings,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  GlassTabBar(index: _index, onChanged: _go),
+                ],
               ),
             ),
-            GlassTabBar(index: _index, onChanged: _go),
-            // 右上角设置入口（统一悬浮）
-            Positioned(
-              right: 16,
-              top: MediaQuery.paddingOf(context).top + 6,
-              child: GlassIconButton(icon: Icons.settings_outlined, onTap: _openSettings),
-            ),
-          ],
+          ),
         ),
       ),
     );

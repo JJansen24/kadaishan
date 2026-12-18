@@ -17,18 +17,18 @@ class PendingDelete {
   final String? title;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'at': addedAt.millisecondsSinceEpoch,
-        'size': sizeBytes,
-        if (title != null) 'title': title,
-      };
+    'id': id,
+    'at': addedAt.millisecondsSinceEpoch,
+    'size': sizeBytes,
+    if (title != null) 'title': title,
+  };
 
   factory PendingDelete.fromJson(Map<String, dynamic> j) => PendingDelete(
-        id: j['id'] as String,
-        addedAt: DateTime.fromMillisecondsSinceEpoch(j['at'] as int),
-        sizeBytes: (j['size'] as num?)?.toInt() ?? 0,
-        title: j['title'] as String?,
-      );
+    id: j['id'] as String,
+    addedAt: DateTime.fromMillisecondsSinceEpoch(j['at'] as int),
+    sizeBytes: (j['size'] as num?)?.toInt() ?? 0,
+    title: j['title'] as String?,
+  );
 }
 
 /// 待删箱 —— Android 没有 iOS 那种可靠的系统「最近删除」，
@@ -45,12 +45,16 @@ class TrashBin {
   final Map<String, PendingDelete> _items = {};
   final List<String> _order = [];
 
+  int _revision = 0;
+  int get revision => _revision;
   bool _loaded = false;
   bool get isLoaded => _loaded;
 
   /// 按加入顺序返回（最新在前）
-  List<PendingDelete> get items =>
-      _order.reversed.map((id) => _items[id]!).whereType<PendingDelete>().toList();
+  List<PendingDelete> get items => _order.reversed
+      .map((id) => _items[id]!)
+      .whereType<PendingDelete>()
+      .toList();
 
   int get count => _items.length;
 
@@ -150,6 +154,7 @@ class TrashBin {
   }
 
   Future<void> _persist() async {
+    _revision++;
     final sp = await SharedPreferences.getInstance();
     final list = _order.map((id) => _items[id]!.toJson()).toList();
     await sp.setString(_key, jsonEncode(list));

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -32,7 +32,7 @@ class ReportView extends StatelessWidget {
     final c = context.c;
     final kept = total - deleted;
 
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
       child: Column(
         children: [
@@ -46,16 +46,30 @@ class ReportView extends StatelessWidget {
           Text('这一轮，清爽了', style: AppText.h1Small(c)),
           const SizedBox(height: 12),
           Text(
-            '你过完了 $total 张，删掉 ${deleted} 张，留下 $kept 张',
+            '已整理 $total 张，保留 $kept 张，其中收藏 $favorites 张',
             style: AppText.sub(c),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 30),
           Row(
             children: [
-              Expanded(child: _Stat(label: '整理', value: '$total', unit: '张', color: c.ink)),
+              Expanded(
+                child: _Stat(
+                  label: '整理',
+                  value: '$total',
+                  unit: '张',
+                  color: c.ink,
+                ),
+              ),
               const SizedBox(width: 10),
-              Expanded(child: _Stat(label: '删除', value: '$deleted', unit: '张', color: c.danger)),
+              Expanded(
+                child: _Stat(
+                  label: '待删',
+                  value: '$deleted',
+                  unit: '张',
+                  color: c.danger,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -63,7 +77,7 @@ class ReportView extends StatelessWidget {
             children: [
               Expanded(
                 child: _Stat(
-                  label: '可释放',
+                  label: '预计可释放',
                   value: approxMb >= 1024
                       ? (approxMb / 1024).toStringAsFixed(1)
                       : approxMb.toStringAsFixed(1),
@@ -82,7 +96,7 @@ class ReportView extends StatelessWidget {
               ),
             ],
           ),
-          const Spacer(),
+          const SizedBox(height: 24),
           // 进待删箱确认
           SizedBox(
             width: double.infinity,
@@ -98,11 +112,19 @@ class ReportView extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.delete_outline_rounded, size: 18, color: c.danger),
+                    Icon(
+                      Icons.delete_outline_rounded,
+                      size: 18,
+                      color: c.danger,
+                    ),
                     const SizedBox(width: 8),
                     Text(
-                      '确认删除 $deleted 张',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.danger),
+                      '查看待删箱',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: c.danger,
+                      ),
                     ),
                   ],
                 ),
@@ -118,23 +140,16 @@ class ReportView extends StatelessWidget {
                 height: 58,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(20),
-                  gradient: LinearGradient(
-                    begin: const Alignment(-0.4, -1),
-                    end: const Alignment(0.4, 1),
-                    colors: [const Color(0xFF78EBBE), c.accentDeep],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: c.accentDeep.withValues(alpha: 0.45),
-                      blurRadius: 28,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
+                  color: c.accent,
                 ),
                 child: Center(
                   child: Text(
                     '再来一轮',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.accentText),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: c.accentText,
+                    ),
                   ),
                 ),
               ),
@@ -153,7 +168,11 @@ class ReportView extends StatelessWidget {
 }
 
 class _Ring extends StatelessWidget {
-  const _Ring({required this.progress, required this.value, required this.label});
+  const _Ring({
+    required this.progress,
+    required this.value,
+    required this.label,
+  });
 
   final double progress;
   final String value;
@@ -184,13 +203,22 @@ class _Ring extends StatelessWidget {
                   Text(
                     value,
                     style: AppText.num(
-                      TextStyle(fontSize: 44, fontWeight: FontWeight.w800, color: c.ink, letterSpacing: -2),
+                      TextStyle(
+                        fontSize: 44,
+                        fontWeight: FontWeight.w800,
+                        color: c.ink,
+                        letterSpacing: -2,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
                     label,
-                    style: TextStyle(fontSize: 11, color: c.ink3, letterSpacing: 2),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: c.ink3,
+                      letterSpacing: 2,
+                    ),
                   ),
                 ],
               ),
@@ -258,7 +286,10 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RingPainter old) =>
-      old.progress != progress || old.track != track || old.start != start || old.end != end;
+      old.progress != progress ||
+      old.track != track ||
+      old.start != start ||
+      old.end != end;
 }
 
 class _Stat extends StatelessWidget {
@@ -292,14 +323,22 @@ class _Stat extends StatelessWidget {
           RichText(
             text: TextSpan(
               style: AppText.num(
-                TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: color),
+                TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
               ),
               children: [
                 TextSpan(text: value),
                 if (unit.isNotEmpty)
                   TextSpan(
                     text: ' $unit',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: c.ink3),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: c.ink3,
+                    ),
                   ),
               ],
             ),

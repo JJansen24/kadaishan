@@ -1,17 +1,14 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
-/// 顶层函数，供 compute() 在 isolate 里调用。
-///
-/// ⚠️ 必须整批算，不能一张图一个 compute()：
-/// 每次 compute 都要起一个 isolate，低端机上光是启动开销就几十毫秒，
-/// 实测逐张调用会让 42 张照片扫十几秒还卡在 1/42。
-List<int> _hashBatch(List<Uint8List> batch) {
+typedef Fingerprint = ({int pHash, int dHash});
+typedef HashInput = ({String id, Uint8List bytes});
+
+List<Fingerprint?> _hashBatch(List<Uint8List> batch) {
   const ph = PerceptualHash();
-  return [for (final b in batch) ph.hash(b)];
+  return [for (final b in batch) ph.fingerprint(b)];
 }
 
 /// 感知哈希（pHash）—— 本地相似照片识别
@@ -44,9 +41,20 @@ class PerceptualHash {
   }
 
   /// 生成 64 bit 指纹。解码失败返回 0（调用方应跳过）。
-  int hash(Uint8List imageBytes) {
+  int hash(Uint8List imageBytes) => fingerprint(imageBytes)?.pHash ?? 0;
+
+  Fingerprint? fingerprint(Uint8List imageBytes) {
+    try {
+      return _hash(imageBytes);
+    } catch (_) {
+      // 部分截断的 JPEG 会在解码时抛异常，不能让整批指纹丢失。
+      return null;
+    }
+  }
+
+  Fingerprint? _hash(Uint8List imageBytes) {
     final decoded = img.decodeImage(imageBytes);
-    if (decoded == null) return 0;
+    if (decoded == null) return null;
 
     final small = img.copyResize(
       decoded,
@@ -55,28 +63,25 @@ class PerceptualHash {
       interpolation: img.Interpolation.average,
     );
 
-    // 灰度矩阵
-    final gray = Float64List(_size * _size);
+    // 可分离 DCT，只保留 8 个水平频率，再做垂直变换。
+    final rows = Float64List(_size * _lowFreq);
     for (var y = 0; y < _size; y++) {
+      final row = y * _lowFreq;
       for (var x = 0; x < _size; x++) {
         final p = small.getPixel(x, y);
-        gray[y * _size + x] = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        final gray = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        for (var u = 0; u < _lowFreq; u++) {
+          rows[row + u] += gray * _cosTable[x * _lowFreq + u];
+        }
       }
     }
-
-    // 2D DCT，只取左上 8×8
     final dct = Float64List(_lowFreq * _lowFreq);
     for (var v = 0; v < _lowFreq; v++) {
-      for (var u = 0; u < _lowFreq; u++) {
-        var sum = 0.0;
-        for (var y = 0; y < _size; y++) {
-          final cy = _cosTable[y * _lowFreq + v];
-          final rowBase = y * _size;
-          for (var x = 0; x < _size; x++) {
-            sum += gray[rowBase + x] * _cosTable[x * _lowFreq + u] * cy;
-          }
+      for (var y = 0; y < _size; y++) {
+        final cy = _cosTable[y * _lowFreq + v];
+        for (var u = 0; u < _lowFreq; u++) {
+          dct[v * _lowFreq + u] += rows[y * _lowFreq + u] * cy;
         }
-        dct[v * _lowFreq + u] = sum;
       }
     }
 
@@ -88,18 +93,33 @@ class PerceptualHash {
     for (var i = 1; i < 64; i++) {
       if (dct[i] > median) bits |= (1 << i);
     }
-    return bits;
+    // 同一张 32×32 灰度缩图生成水平差分指纹，避免第二次 JPEG 解码。
+    final tiny = img.copyResize(
+      small,
+      width: 9,
+      height: 8,
+      interpolation: img.Interpolation.average,
+    );
+    var edges = 0;
+    for (var y = 0; y < 8; y++) {
+      var left = tiny.getPixel(0, y).luminance;
+      for (var x = 0; x < 8; x++) {
+        final right = tiny.getPixel(x + 1, y).luminance;
+        if (left > right) edges |= 1 << (y * 8 + x);
+        left = right;
+      }
+    }
+    return (pHash: bits, dHash: edges);
   }
 
   /// 汉明距离（0~64）
   static int distance(int a, int b) {
     var x = a ^ b;
-    var count = 0;
-    while (x != 0) {
-      x &= x - 1;
-      count++;
-    }
-    return count;
+    // 64 位并行位计数。无符号右移保留指纹的最高位。
+    x -= (x >>> 1) & 0x5555555555555555;
+    x = (x & 0x3333333333333333) + ((x >>> 2) & 0x3333333333333333);
+    x = (x + (x >>> 4)) & 0x0f0f0f0f0f0f0f0f;
+    return (x * 0x0101010101010101) >>> 56;
   }
 
   /// 默认阈值：10/64（约 84% 相同）
@@ -116,39 +136,39 @@ class SimilarGroup {
 
 /// 计算器 —— 分批并发，避免一次解压太多图占满内存
 class SimilarityCalculator {
-  const SimilarityCalculator({this.batchSize = 4});
+  const SimilarityCalculator({this.batchSize = 32}) : assert(batchSize > 0);
 
   final int batchSize;
 
   Future<Map<String, int>> computeAll(
-    List<({String id, Uint8List bytes})> inputs, {
+    List<HashInput> inputs, {
     void Function(int done, int total)? onProgress,
   }) async {
-    final out = <String, int>{};
+    final pairs = await computePairs(inputs, onProgress: onProgress);
+    return pairs.map((id, pair) => MapEntry(id, pair.pHash));
+  }
+
+  Future<Map<String, Fingerprint>> computePairs(
+    List<HashInput> inputs, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final out = <String, Fingerprint>{};
     final total = inputs.length;
     var done = 0;
 
-    // 一次 isolate 处理一整个 chunk，chunk 内再小批并发解码。
-    // decode + DCT 是纯 CPU 重活，放主线程会让扫描期间 UI 卡成幻灯片。
-    const chunk = 24;
-
-    for (var i = 0; i < inputs.length; i += chunk) {
-      final slice = inputs.sublist(
-        i,
-        (i + chunk).clamp(0, inputs.length),
-      );
-      final hashes = await compute(_hashBatch, [for (final e in slice) e.bytes]);
+    for (var i = 0; i < inputs.length; i += batchSize) {
+      final slice = inputs.sublist(i, (i + batchSize).clamp(0, inputs.length));
+      final hashes = await compute(_hashBatch, [
+        for (final e in slice) e.bytes,
+      ]);
 
       for (var j = 0; j < slice.length; j++) {
         final h = hashes[j];
-        if (h != 0) out[slice[j].id] = h;
+        if (h != null && h.pHash != 0) out[slice[j].id] = h;
       }
 
       done += slice.length;
       onProgress?.call(done, total);
-
-      // 让出一帧，保证进度条能动、点击有响应
-      await Future<void>.delayed(Duration.zero);
     }
     return out;
   }
@@ -158,47 +178,103 @@ class SimilarityCalculator {
 ///
 /// 复杂度 O(n²)，对几千张是可接受的；
 /// 相册特别大时调用方应先按时间窗口预筛。
-List<SimilarGroup> groupSimilar(
-  Map<String, int> hashes, {
-  int threshold = 10,
-}) {
+List<SimilarGroup> groupSimilar(Map<String, int> hashes, {int threshold = 10}) {
   final ids = hashes.keys.toList();
-  final parent = <String, String>{for (final id in ids) id: id};
-
-  String find(String x) {
-    var r = x;
-    while (parent[r] != r) {
-      r = parent[r]!;
+  final values = hashes.values.toList(growable: false);
+  final parent = List.generate(ids.length, (i) => i);
+  int root(int i) {
+    while (i != parent[i]) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
     }
-    var cur = x;
-    while (parent[cur] != r) {
-      final next = parent[cur]!;
-      parent[cur] = r;
-      cur = next;
-    }
-    return r;
+    return i;
   }
 
-  void union(String a, String b) {
-    final ra = find(a);
-    final rb = find(b);
-    if (ra != rb) parent[ra] = rb;
+  // 完全相同的指纹直接合并，只比较不同的代表项。
+  final unique = <int, int>{};
+  for (var i = 0; i < values.length; i++) {
+    parent[i] = unique.putIfAbsent(values[i], () => i);
   }
-
-  for (var i = 0; i < ids.length; i++) {
-    final hi = hashes[ids[i]]!;
-    for (var j = i + 1; j < ids.length; j++) {
-      if (PerceptualHash.distance(hi, hashes[ids[j]]!) <= threshold) {
-        union(ids[i], ids[j]);
+  final indices = unique.values.toList(growable: false);
+  for (var i = 0; i < indices.length; i++) {
+    final a = indices[i];
+    for (var j = i + 1; j < indices.length; j++) {
+      final b = indices[j];
+      if (PerceptualHash.distance(values[a], values[b]) <= threshold) {
+        parent[root(b)] = root(a);
       }
     }
   }
-
-  final buckets = <String, List<String>>{};
-  for (final id in ids) {
-    buckets.putIfAbsent(find(id), () => []).add(id);
+  final buckets = <int, List<String>>{};
+  for (var i = 0; i < ids.length; i++) {
+    buckets.putIfAbsent(root(i), () => []).add(ids[i]);
   }
-
-  return buckets.values.where((g) => g.length > 1).map(SimilarGroup.new).toList()
+  return buckets.values
+      .where((g) => g.length > 1)
+      .map(SimilarGroup.new)
+      .toList()
     ..sort((a, b) => b.size.compareTo(a.size));
+}
+
+typedef PhotoSignature = ({
+  String id,
+  Fingerprint hash,
+  double? ratio,
+  int time,
+});
+
+/// 参考 photoo SimilarPhotoManager 的候选检索与排序。
+/// 每组只收与首张直接匹配的照片，避免通过中间图把不相似的两端连起来。
+List<SimilarGroup> matchPhotos(List<PhotoSignature> photos) {
+  final bands = <int, List<int>>{};
+  int bucket(int hash, int band) =>
+      (band << 16) | ((hash >>> (band * 16)) & 0xffff);
+  for (var i = 0; i < photos.length; i++) {
+    for (var band = 0; band < 4; band++) {
+      final key = bucket(photos[i].hash.pHash, band);
+      (bands[key] ??= []).add(i);
+    }
+  }
+  final assigned = <int>{};
+  final groups = <SimilarGroup>[];
+  for (var i = 0; i < photos.length; i++) {
+    if (assigned.contains(i)) continue;
+    final seed = photos[i];
+    final candidates = <int>{};
+    for (var band = 0; band < 4; band++) {
+      candidates.addAll(bands[bucket(seed.hash.pHash, band)]!);
+    }
+    final matches = <({int index, int score, int p, int delta})>[];
+    for (final j in candidates) {
+      if (j <= i || assigned.contains(j)) continue;
+      final other = photos[j];
+      if (seed.ratio != null &&
+          other.ratio != null &&
+          (seed.ratio! - other.ratio!).abs() > 0.12) {
+        continue;
+      }
+      final p = PerceptualHash.distance(seed.hash.pHash, other.hash.pHash);
+      if (p > 14) continue;
+      final d = PerceptualHash.distance(seed.hash.dHash, other.hash.dHash);
+      final score = 7 * p + 3 * d;
+      if (d > 10 || score > 115) continue;
+      matches.add((
+        index: j,
+        score: score,
+        p: p,
+        delta: (seed.time - other.time).abs(),
+      ));
+    }
+    if (matches.isEmpty) continue;
+    matches.sort((a, b) {
+      if (a.score != b.score) return a.score.compareTo(b.score);
+      if (a.p != b.p) return a.p.compareTo(b.p);
+      if (a.delta != b.delta) return a.delta.compareTo(b.delta);
+      return photos[a.index].id.compareTo(photos[b.index].id);
+    });
+    final indices = [i, ...matches.take(8).map((m) => m.index)];
+    assigned.addAll(indices);
+    groups.add(SimilarGroup([for (final j in indices) photos[j].id]));
+  }
+  return groups;
 }

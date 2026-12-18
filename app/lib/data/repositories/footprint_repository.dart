@@ -34,7 +34,10 @@ class FootprintRegion {
 /// Android 上读取照片 GPS 需要 ACCESS_MEDIA_LOCATION 权限，
 /// 且仅 Android 10+ 支持。取不到位置的照片不参与聚合。
 class FootprintRepository {
-  const FootprintRepository();
+  int _generation = 0;
+  void cancel() => _generation++;
+  // 仅在本次扫描中保留进度，坐标不写入磁盘。
+  final _locations = <String, (double, double)?>{};
 
   /// 聚合半径（度）。约 0.5° ≈ 55km，够用来把同一城市的照片归到一起。
   static const _clusterRadius = 0.5;
@@ -46,8 +49,9 @@ class FootprintRepository {
     int scanLimit = 3000,
     void Function(int done, int total)? onProgress,
   }) async {
+    final run = ++_generation;
     final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.common,
+      type: RequestType.image,
       onlyAll: true,
     );
     if (paths.isEmpty) return [];
@@ -58,33 +62,46 @@ class FootprintRepository {
     var scanned = 0;
     final total = math.min(await path.assetCountAsync, scanLimit);
 
-    while (scanned < scanLimit) {
-      final batch = await path.getAssetListPaged(page: page, size: 200);
+    while (scanned < total && run == _generation) {
+      final batch = await path.getAssetListPaged(page: page++, size: 120);
       if (batch.isEmpty) break;
-      for (final a in batch) {
-        scanned++;
-        final latLng = await _readLatLng(a);
-        if (latLng != null) {
-          withLocation.add((item: MediaItem.fromAsset(a), lat: latLng.$1, lng: latLng.$2));
-        }
-        if (scanned % 20 == 0) {
-          onProgress?.call(scanned, total);
-          // EXIF 读取是一串 IO await，但密集调用仍会饿死 UI 事件，
-          // 每 20 张主动让出一帧。
-          await Future<void>.delayed(Duration.zero);
-        }
-        if (scanned >= scanLimit) break;
+      for (var i = 0; i < batch.length && scanned < total; i += 3) {
+        if (run != _generation) return [];
+        final slice = batch.skip(i).take(math.min(3, total - scanned));
+        await Future.wait(
+          slice.map((a) async {
+            final key = '${a.id}:${a.modifiedDateSecond}';
+            final point = _locations.containsKey(key)
+                ? _locations[key]
+                : await _readLatLng(a);
+            if (run != _generation) return;
+            _locations[key] = point;
+            if (point != null) {
+              withLocation.add((
+                item: MediaItem.fromAsset(a),
+                lat: point.$1,
+                lng: point.$2,
+              ));
+            }
+          }),
+        );
+        if (run != _generation) return [];
+        scanned += slice.length;
+        if (scanned % 24 == 0) onProgress?.call(scanned, total);
       }
-      page++;
     }
-    onProgress?.call(total, total);
+    if (run != _generation) return [];
+    _locations.clear();
+    onProgress?.call(scanned, total);
 
     if (withLocation.isEmpty) return [];
 
     // 简单网格聚类：按 0.5° 取整分组
-    final buckets = <String, List<({MediaItem item, double lat, double lng})>>{};
+    final buckets =
+        <String, List<({MediaItem item, double lat, double lng})>>{};
     for (final e in withLocation) {
-      final key = '${(e.lat / _clusterRadius).round()}_${(e.lng / _clusterRadius).round()}';
+      final key =
+          '${(e.lat / _clusterRadius).round()}_${(e.lng / _clusterRadius).round()}';
       buckets.putIfAbsent(key, () => []).add(e);
     }
 
@@ -114,19 +131,22 @@ class FootprintRepository {
       }
 
       // 封面：取最近 3 张
-      final sorted = List.of(list)..sort((a, b) => b.item.createdAt.compareTo(a.item.createdAt));
+      final sorted = List.of(list)
+        ..sort((a, b) => b.item.createdAt.compareTo(a.item.createdAt));
       final covers = sorted.take(3).map((e) => e.item).toList();
 
-      regions.add(FootprintRegion(
-        name: _nameFor(latSum / list.length, lngSum / list.length),
-        lat: latSum / list.length,
-        lng: lngSum / list.length,
-        photos: photos,
-        videos: videos,
-        coverItems: covers,
-        firstVisit: first ?? DateTime.now(),
-        lastVisit: last ?? DateTime.now(),
-      ));
+      regions.add(
+        FootprintRegion(
+          name: _nameFor(latSum / list.length, lngSum / list.length),
+          lat: latSum / list.length,
+          lng: lngSum / list.length,
+          photos: photos,
+          videos: videos,
+          coverItems: covers,
+          firstVisit: first ?? DateTime.now(),
+          lastVisit: last ?? DateTime.now(),
+        ),
+      );
     }
 
     // 按最近访问时间倒序

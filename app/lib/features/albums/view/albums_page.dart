@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
@@ -13,7 +13,8 @@ class AlbumsPage extends StatefulWidget {
   const AlbumsPage({super.key, this.onStartOrganize});
 
   /// 选中某个相簿后回调（由外层跳到整理页）
-  final void Function(String albumId, String albumName)? onStartOrganize;
+  final void Function(String albumId, String albumName, MediaFilter filter)?
+  onStartOrganize;
 
   @override
   State<AlbumsPage> createState() => _AlbumsPageState();
@@ -55,12 +56,11 @@ class _AlbumsPageState extends State<AlbumsPage> {
   }
 
   /// 「类型」页签下的固定分类（走 filter 而非相簿）
-  static const _typeEntries = <({String name, String hint, MediaFilter filter})>[
-    (name: '照片', hint: '所有静态图片', filter: MediaFilter.photo),
-    (name: '视频', hint: '所有视频', filter: MediaFilter.video),
-    (name: '截图', hint: '按相簿名识别', filter: MediaFilter.screenshot),
-    (name: '自拍', hint: '按相簿名识别', filter: MediaFilter.selfie),
-  ];
+  static const _typeEntries =
+      <({String name, String hint, MediaFilter filter})>[
+        (name: '照片', hint: '所有静态图片', filter: MediaFilter.photo),
+        (name: '视频', hint: '所有视频', filter: MediaFilter.video),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -70,10 +70,7 @@ class _AlbumsPageState extends State<AlbumsPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 8),
-        PageHeader(
-          title: '相簿',
-          subtitle: _loading ? '正在读取' : '从想整理的那一类开始',
-        ),
+        PageHeader(title: '相簿', subtitle: _loading ? '正在读取' : '从想整理的那一类开始'),
         const SizedBox(height: 16),
         SizedBox(
           height: 34,
@@ -83,7 +80,11 @@ class _AlbumsPageState extends State<AlbumsPage> {
             children: [
               _Chip('相簿', on: _tab == 0, onTap: () => setState(() => _tab = 0)),
               _Chip('类型', on: _tab == 1, onTap: () => setState(() => _tab = 1)),
-              _Chip('时间', on: _tab == 2, onTap: () => setState(() => _tab = 2)),
+              _Chip(
+                '最近更新',
+                on: _tab == 2,
+                onTap: () => setState(() => _tab = 2),
+              ),
             ],
           ),
         ),
@@ -104,11 +105,25 @@ class _AlbumsPageState extends State<AlbumsPage> {
           children: [
             Icon(Icons.folder_off_outlined, size: 38, color: c.danger),
             const SizedBox(height: 14),
-            Text('读取相簿失败', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink2)),
+            Text(
+              '读取相簿失败',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: c.ink2,
+              ),
+            ),
             const SizedBox(height: 16),
             GestureDetector(
               onTap: _load,
-              child: Text('重试', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.accentDeep)),
+              child: Text(
+                '重试',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: c.accentDeep,
+                ),
+              ),
             ),
           ],
         ),
@@ -124,37 +139,82 @@ class _AlbumsPageState extends State<AlbumsPage> {
           children: [
             Icon(Icons.inbox_outlined, size: 40, color: c.ink3),
             const SizedBox(height: 16),
-            Text('没有相簿', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink2)),
+            Text(
+              '没有相簿',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: c.ink2,
+              ),
+            ),
           ],
         ),
       );
     }
 
+    final albums = List.of(_albums);
+    if (_tab == 2) {
+      albums.sort(
+        (a, b) => (b.lastModified?.millisecondsSinceEpoch ?? 0).compareTo(
+          a.lastModified?.millisecondsSinceEpoch ?? 0,
+        ),
+      );
+    }
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-      itemCount: _albums.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemCount: albums.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, i) {
-        final a = _albums[i];
+        if (i == 0) {
+          return _TypeRow(
+            name: '所有照片与视频',
+            hint: '在全部相簿中整理',
+            onTap: () => widget.onStartOrganize?.call('', '', MediaFilter.all),
+          );
+        }
+        final a = albums[i - 1];
         return _AlbumRow(
           album: a,
-          onTap: () => widget.onStartOrganize?.call(a.id, a.displayName),
+          onTap: () => widget.onStartOrganize?.call(
+            a.id,
+            a.displayName,
+            MediaFilter.all,
+          ),
         );
       },
     );
   }
 
   Widget _buildTypes() {
+    final special = _albums
+        .where(
+          (a) => RegExp(
+            r'截图|截屏|自拍|screenshots?|selfies?',
+            caseSensitive: false,
+          ).hasMatch(a.name),
+        )
+        .toList();
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-      itemCount: _typeEntries.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemCount: _typeEntries.length + special.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, i) {
+        if (i >= _typeEntries.length) {
+          final album = special[i - _typeEntries.length];
+          return _AlbumRow(
+            album: album,
+            onTap: () => widget.onStartOrganize?.call(
+              album.id,
+              album.displayName,
+              MediaFilter.photo,
+            ),
+          );
+        }
         final t = _typeEntries[i];
         return _TypeRow(
           name: t.name,
           hint: t.hint,
-          onTap: () => widget.onStartOrganize?.call('', t.name),
+          onTap: () => widget.onStartOrganize?.call('', t.name, t.filter),
         );
       },
     );
@@ -231,7 +291,11 @@ class _AlbumRow extends StatelessWidget {
                 children: [
                   Text(
                     album.displayName,
-                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: c.ink),
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.ink,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -250,7 +314,11 @@ class _AlbumRow extends StatelessWidget {
               child: Text(
                 _fmt(album.count),
                 style: AppText.num(
-                  TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.ink2),
+                  TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: c.ink2,
+                  ),
                 ),
               ),
             ),
@@ -271,9 +339,9 @@ class _AlbumRow extends StatelessWidget {
   }
 
   String _fmt(int n) => n.toString().replaceAllMapped(
-        RegExp(r'(\d)(?=(\d{3})+$)'),
-        (m) => '${m[1]},',
-      );
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (m) => '${m[1]},',
+  );
 }
 
 class _TypeRow extends StatelessWidget {
@@ -297,7 +365,14 @@ class _TypeRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(name, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: c.ink)),
+                  Text(
+                    name,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.ink,
+                    ),
+                  ),
                   const SizedBox(height: 3),
                   Text(hint, style: TextStyle(fontSize: 11.5, color: c.ink3)),
                 ],

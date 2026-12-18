@@ -1,10 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/repositories/footprint_repository.dart';
 import '../../../widgets/glass.dart';
+import '../../../widgets/index_progress.dart';
+import '../../../data/services/media_permission_service.dart';
 import '../../../widgets/media_thumb.dart';
 import '../widgets/journey_timeline.dart';
 
@@ -19,16 +21,22 @@ class FootprintPage extends StatefulWidget {
 }
 
 class _FootprintPageState extends State<FootprintPage> {
-  final _repo = const FootprintRepository();
+  final _repo = FootprintRepository();
 
   List<FootprintRegion> _regions = [];
   bool _loading = true;
   bool _mapMode = false;
   String? _error;
-  int _scanDone = 0;
-  int _scanTotal = 0;
-
+  final _counts = ValueNotifier((done: 0, total: 0));
   bool _started = false;
+  int _run = 0;
+
+  @override
+  void dispose() {
+    _repo.cancel();
+    _counts.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -39,36 +47,46 @@ class _FootprintPageState extends State<FootprintPage> {
   @override
   void didUpdateWidget(FootprintPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.visible && _loading) {
+      _run++;
+      _repo.cancel();
+      _started = false;
+    }
     if (widget.visible && !oldWidget.visible && !_started) _scan();
   }
 
   Future<void> _scan() async {
-    if (_started) return;
+    if (_started && _loading) return;
+    final run = ++_run;
+    _counts.value = (done: 0, total: 0);
     _started = true;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
+      const permission = MediaPermissionService();
+      var access = await permission.currentForFootprint();
+      if (!mounted || run != _run) return;
+      if (!access.canRead) access = await permission.requestForFootprint();
+      if (!mounted || run != _run) return;
+      if (!access.canRead) throw Exception('请在系统设置中允许读取照片位置');
       final limit = DeviceProfile.lowEnd ? 800 : 3000;
       final regions = await _repo.scan(
         scanLimit: limit,
         onProgress: (done, total) {
-          if (mounted) {
-            setState(() {
-              _scanDone = done;
-              _scanTotal = total;
-            });
+          if (mounted && run == _run) {
+            _counts.value = (done: done, total: total);
           }
         },
       );
-      if (!mounted) return;
+      if (!mounted || run != _run) return;
       setState(() {
         _regions = regions;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || run != _run) return;
       setState(() {
         _error = e.toString();
         _loading = false;
@@ -113,35 +131,21 @@ class _FootprintPageState extends State<FootprintPage> {
   }
 
   String _fmt(int n) => n.toString().replaceAllMapped(
-        RegExp(r'(\d)(?=(\d{3})+$)'),
-        (m) => '${m[1]},',
-      );
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (m) => '${m[1]},',
+  );
 
   Widget _buildBody(AppColors c) {
     if (_loading) {
-      final p = _scanTotal == 0 ? null : _scanDone / _scanTotal;
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: 60,
-              height: 60,
-              child: CircularProgressIndicator(
-                value: p,
-                strokeWidth: 4.5,
-                color: c.accentDeep,
-                backgroundColor: c.ink.withValues(alpha: 0.07),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text('正在读取照片位置信息', style: TextStyle(fontSize: 13, color: c.ink2)),
-            const SizedBox(height: 8),
-            Text(
-              _scanTotal == 0 ? '' : '$_scanDone / $_scanTotal',
-              style: TextStyle(fontSize: 11.5, color: c.ink3),
-            ),
-          ],
+      return ValueListenableBuilder(
+        valueListenable: _counts,
+        builder: (context, counts, _) => IndexProgress(
+          icon: Icons.place_outlined,
+          progress: counts.total == 0 ? 0.0 : counts.done / counts.total,
+          label: counts.total == 0
+              ? '读取照片位置'
+              : '已查看 ${counts.done} / ${counts.total}',
+          hint: '根据照片中的位置信息整理旅程',
         ),
       );
     }
@@ -157,11 +161,22 @@ class _FootprintPageState extends State<FootprintPage> {
               const SizedBox(height: 16),
               Text('读取位置失败', style: AppText.h1Small(c).copyWith(fontSize: 20)),
               const SizedBox(height: 10),
-              Text(_error!, style: TextStyle(fontSize: 11.5, color: c.ink3), textAlign: TextAlign.center),
+              Text(
+                _error!,
+                style: TextStyle(fontSize: 11.5, color: c.ink3),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 22),
               GestureDetector(
                 onTap: _scan,
-                child: Text('重试', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.accentDeep)),
+                child: Text(
+                  '重试',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: c.accentDeep,
+                  ),
+                ),
               ),
             ],
           ),
@@ -183,7 +198,11 @@ class _FootprintPageState extends State<FootprintPage> {
                   color: c.accent.withValues(alpha: 0.10),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.place_outlined, size: 36, color: c.accentDeep),
+                child: Icon(
+                  Icons.place_outlined,
+                  size: 36,
+                  color: c.accentDeep,
+                ),
               ),
               const SizedBox(height: 24),
               Text('还没有足迹', style: AppText.h1Small(c).copyWith(fontSize: 22)),
@@ -196,7 +215,14 @@ class _FootprintPageState extends State<FootprintPage> {
               const SizedBox(height: 24),
               GestureDetector(
                 onTap: _scan,
-                child: Text('重新扫描', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.accentDeep)),
+                child: Text(
+                  '重新扫描',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: c.accentDeep,
+                  ),
+                ),
               ),
             ],
           ),
@@ -242,7 +268,9 @@ class _FootprintPageState extends State<FootprintPage> {
             ),
             // 网格线
             Positioned.fill(
-              child: CustomPaint(painter: _GridPainter(color: c.ink.withValues(alpha: 0.06))),
+              child: CustomPaint(
+                painter: _GridPainter(color: c.ink.withValues(alpha: 0.06)),
+              ),
             ),
             // 点位
             for (final r in _regions)
@@ -257,10 +285,17 @@ class _FootprintPageState extends State<FootprintPage> {
               bottom: 16,
               child: GlassCard(
                 radius: 12,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 child: Text(
                   '共 ${_regions.length} 个地区',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.ink2),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink2,
+                  ),
                 ),
               ),
             ),
@@ -287,12 +322,20 @@ class _MapPin extends StatelessWidget {
             color: c.ink,
             borderRadius: BorderRadius.circular(9),
             boxShadow: [
-              BoxShadow(color: c.shadow.withValues(alpha: 0.4), blurRadius: 12, offset: const Offset(0, 5)),
+              BoxShadow(
+                color: c.shadow.withValues(alpha: 0.4),
+                blurRadius: 12,
+                offset: const Offset(0, 5),
+              ),
             ],
           ),
           child: Text(
             '${region.total}',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: c.paper),
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: c.paper,
+            ),
           ),
         ),
         const SizedBox(height: 3),
@@ -303,20 +346,31 @@ class _MapPin extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: Colors.white, width: 2.5),
             boxShadow: [
-              BoxShadow(color: c.shadow.withValues(alpha: 0.35), blurRadius: 14, offset: const Offset(0, 6)),
+              BoxShadow(
+                color: c.shadow.withValues(alpha: 0.35),
+                blurRadius: 14,
+                offset: const Offset(0, 6),
+              ),
             ],
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: region.coverItems.isNotEmpty
-                ? MediaThumb(item: region.coverItems.first, size: DeviceProfile.thumbCover)
+                ? MediaThumb(
+                    item: region.coverItems.first,
+                    size: DeviceProfile.thumbCover,
+                  )
                 : ColoredBox(color: c.accent.withValues(alpha: 0.2)),
           ),
         ),
         const SizedBox(height: 3),
         Text(
           region.name,
-          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: c.ink2),
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: c.ink2,
+          ),
         ),
       ],
     );
@@ -368,7 +422,12 @@ class _Segmented extends StatelessWidget {
     );
   }
 
-  Widget _seg(BuildContext context, String label, bool active, VoidCallback tap) {
+  Widget _seg(
+    BuildContext context,
+    String label,
+    bool active,
+    VoidCallback tap,
+  ) {
     final c = context.c;
     return Expanded(
       child: GestureDetector(

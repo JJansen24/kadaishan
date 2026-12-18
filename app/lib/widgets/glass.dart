@@ -1,20 +1,16 @@
-import 'dart:ui';
+import 'package:material_ui/material_ui.dart';
 
-import 'package:flutter/material.dart';
-
-import '../../core/device_profile.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 
-/// 玻璃浮层 —— 全 App 质感的核心
-/// 用 BackdropFilter 做真实模糊 + 半透明面 + 1px 高光边。
+/// 统一的轻量表面，无需为列表中每一项重复采样背景。
 class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
     required this.child,
     this.radius = AppRadius.group,
     this.padding = EdgeInsets.zero,
-    this.blur = 30,
+
     this.tint,
     this.border = true,
     this.onTap,
@@ -23,7 +19,7 @@ class GlassCard extends StatelessWidget {
   final Widget child;
   final double radius;
   final EdgeInsetsGeometry padding;
-  final double blur;
+
   final Color? tint;
   final bool border;
   final VoidCallback? onTap;
@@ -33,35 +29,28 @@ class GlassCard extends StatelessWidget {
     final c = context.c;
     final r = BorderRadius.circular(radius);
 
-    final face = tint ?? c.glass;
-    final deco = BoxDecoration(
-      color: DeviceProfile.lightweightGlass ? face.withValues(alpha: 0.92) : face,
+    final content = Padding(padding: padding, child: child);
+    final shape = RoundedRectangleBorder(
       borderRadius: r,
-      border: border ? Border.all(color: c.glassLine, width: 1) : null,
+      side: border ? BorderSide(color: c.glassLine) : BorderSide.none,
     );
-
-    Widget content = ClipRRect(
-      borderRadius: r,
-      child: DeviceProfile.lightweightGlass
-          ? Container(padding: padding, decoration: deco, child: child)
-          : BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-              child: Container(padding: padding, decoration: deco, child: child),
-            ),
-    );
-
-    if (onTap != null) {
-      content = GestureDetector(onTap: onTap, behavior: HitTestBehavior.opaque, child: content);
+    if (onTap == null) {
+      return DecoratedBox(
+        decoration: ShapeDecoration(color: tint ?? c.glass, shape: shape),
+        child: content,
+      );
     }
-    return content;
+    return Material(
+      color: tint ?? c.glass,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: onTap, child: content),
+    );
   }
 }
 
-/// 页面背景：暖纸底 + 极淡品牌色晕染 + 细噪点
-/// 注意浓度控制在 0.07~0.13，过重会显脏。
 class PaperBackground extends StatelessWidget {
   const PaperBackground({super.key, required this.child});
-
   final Widget child;
 
   @override
@@ -70,51 +59,17 @@ class PaperBackground extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          begin: const Alignment(-0.3, -1),
-          end: const Alignment(0.2, 1),
-          colors: [c.paper, c.paper2],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(c.accent.withValues(alpha: 0.09), c.paper),
+            c.paper,
+            c.paper2,
+          ],
+          stops: const [0, 0.40, 1],
         ),
       ),
-      child: Stack(
-        children: [
-          // 右上品牌色晕
-          Positioned(
-            right: -context.sw * 0.35,
-            top: -context.sw * 0.28,
-            child: _Glow(color: c.accent, size: context.sw * 0.95, opacity: 0.13),
-          ),
-          // 底部弱晕
-          Positioned(
-            left: -context.sw * 0.2,
-            bottom: -context.sw * 0.4,
-            child: _Glow(color: c.accent, size: context.sw * 0.8, opacity: 0.07),
-          ),
-          Positioned.fill(child: child),
-        ],
-      ),
-    );
-  }
-}
-
-class _Glow extends StatelessWidget {
-  const _Glow({required this.color, required this.size, required this.opacity});
-  final Color color;
-  final double size;
-  final double opacity;
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            colors: [color.withValues(alpha: opacity), color.withValues(alpha: 0)],
-          ),
-        ),
-      ),
+      child: child,
     );
   }
 }
@@ -175,7 +130,11 @@ class PageHeader extends StatelessWidget {
                             ),
                           ],
                         ),
-                        child: Icon(Icons.check_rounded, size: 15, color: c.accentText),
+                        child: Icon(
+                          Icons.check_rounded,
+                          size: 15,
+                          color: c.accentText,
+                        ),
                       ),
                     ],
                   ],
@@ -199,26 +158,33 @@ class GlassIconButton extends StatelessWidget {
   const GlassIconButton({
     super.key,
     required this.icon,
-    this.size = 38,
-    this.iconSize = 17,
+    this.size = 42,
+    this.tooltip,
+    this.iconSize = 20,
     this.onTap,
   });
 
   final IconData icon;
   final double size;
   final double iconSize;
+  final String? tooltip;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return GlassCard(
-      radius: size / 2,
-      onTap: onTap,
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: Icon(icon, size: iconSize, color: c.ink2),
+    return IconButton(
+      onPressed: onTap,
+      tooltip: tooltip,
+      icon: Icon(icon, size: iconSize),
+      style: IconButton.styleFrom(
+        minimumSize: Size.square(size),
+        fixedSize: Size.square(size),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: c.glass,
+        foregroundColor: c.ink,
+        disabledBackgroundColor: c.glass2,
+        side: BorderSide(color: c.glassLine),
       ),
     );
   }

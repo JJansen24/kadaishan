@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -35,7 +35,11 @@ class ResumeBanner extends StatelessWidget {
               color: c.accent.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(Icons.play_arrow_rounded, size: 20, color: c.accentDeep),
+            child: Icon(
+              Icons.play_arrow_rounded,
+              size: 20,
+              color: c.accentDeep,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -45,7 +49,11 @@ class ResumeBanner extends StatelessWidget {
               children: [
                 Text(
                   '上次还有没整理完的',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.ink),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.ink,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 Text(
@@ -65,7 +73,11 @@ class ResumeBanner extends StatelessWidget {
               ),
               child: Text(
                 '接着来',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: c.accentText),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: c.accentText,
+                ),
               ),
             ),
           ),

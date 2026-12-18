@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
 import '../../viewer/media_viewer_page.dart';
@@ -9,19 +9,27 @@ import '../../../data/repositories/similar_repository.dart';
 import '../../../data/repositories/trash_bin.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
+import '../../../widgets/index_progress.dart';
 
 /// 相似照片 —— 分组对比，勾选后批量清理
 class SimilarPage extends StatefulWidget {
-  const SimilarPage({super.key, this.visible = false});
+  const SimilarPage({
+    super.key,
+    this.visible = false,
+    this.trash,
+    this.onTrashChanged,
+  });
 
   /// 仅在用户切到「相似」Tab 时再扫描，避免后台占满 CPU。
   final bool visible;
+  final TrashBin? trash;
+  final VoidCallback? onTrashChanged;
 
   @override
   State<SimilarPage> createState() => _SimilarPageState();
 }
 
-class _SimilarPageState extends State<SimilarPage> {
+class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
   late final SimilarRepository _repo;
   late final TrashBin _trash;
 
@@ -29,59 +37,71 @@ class _SimilarPageState extends State<SimilarPage> {
   bool _scanning = false;
   bool _scanned = false;
   String? _error;
-  String _stage = '';
-  double _progress = 0;
+  int _run = 0;
+  int _lastRevision = 0;
+  bool _paused = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _repo = SimilarRepository();
-    _trash = TrashBin();
-    _repo.progress.addListener(_onProgress);
-    _repo.stageLabel.addListener(_onProgress);
-    if (widget.visible) _bootstrap();
+    _trash = widget.trash ?? TrashBin();
+    if (widget.visible) _scan();
   }
 
   @override
   void didUpdateWidget(SimilarPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.visible && !oldWidget.visible) _bootstrap();
-  }
-
-  void _onProgress() {
-    if (mounted) {
-      setState(() {
-        _progress = _repo.progress.value;
-        _stage = _repo.stageLabel.value;
-      });
+    if (!widget.visible && _scanning) {
+      _cancel();
+    } else if (widget.visible &&
+        !oldWidget.visible &&
+        (!_scanned || _lastRevision != _trash.revision)) {
+      _scan();
     }
   }
 
-  Future<void> _bootstrap() async {
-    if (_scanning || _scanned) return;
-    await _trash.load();
-    await _scan();
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && _scanning) _cancel();
+  }
+
+  void _cancel() {
+    _run++;
+    _repo.cancel();
+    setState(() {
+      _scanning = false;
+      _paused = true;
+    });
   }
 
   Future<void> _scan() async {
+    if (_scanning) return;
+    final run = ++_run;
     setState(() {
       _scanning = true;
+      _scanned = _paused = false;
       _error = null;
       _groups.clear();
     });
     try {
+      if (!_trash.isLoaded) await _trash.load();
+      if (!mounted || run != _run) return;
       final limit = DeviceProfile.lowEnd ? 600 : 2000;
-      final groups = await _repo.scan(scanLimit: limit, threshold: 10);
-      if (!mounted) return;
+      final groups = await _repo.scan(
+        scanLimit: limit,
+        exclude: _trash.contains,
+      );
+      if (!mounted || run != _run) return;
       setState(() {
-        _groups
-          ..clear()
-          ..addAll(groups);
+        _lastRevision = _trash.revision;
+        _groups.addAll(groups);
         _scanning = false;
         _scanned = true;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || run != _run) return;
       setState(() {
         _error = e.toString();
         _scanning = false;
@@ -90,11 +110,11 @@ class _SimilarPageState extends State<SimilarPage> {
     }
   }
 
-  int get _totalDeletable =>
-      _groups.where((g) => !g.ignored).fold(0, (s, g) => s + g.selectedIds.length);
+  int get _totalDeletable => _groups
+      .where((g) => !g.ignored)
+      .fold(0, (s, g) => s + g.selectedIds.length);
 
-  double get _totalMb =>
-      _groups.where((g) => !g.ignored).fold(0.0, (s, g) => s + g.releasableMb);
+  double get _totalMb => _totalDeletable * 3.0;
 
   Future<void> _deleteSelected() async {
     final ids = <String>[];
@@ -107,11 +127,16 @@ class _SimilarPageState extends State<SimilarPage> {
       context: context,
       builder: (_) => _ConfirmDialog(count: ids.length, mb: _totalMb),
     );
-    if (ok != true) return;
+    if (!mounted || ok != true) return;
 
-    for (final id in ids) {
-      await _trash.add(id, sizeBytes: 3 * 1024 * 1024);
-    }
+    final now = DateTime.now();
+    await _trash.addAll(
+      ids.map(
+        (id) => PendingDelete(id: id, addedAt: now, sizeBytes: 3 * 1024 * 1024),
+      ),
+    );
+    _lastRevision = _trash.revision;
+    widget.onTrashChanged?.call();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -120,14 +145,18 @@ class _SimilarPageState extends State<SimilarPage> {
       ),
     );
     setState(() {
-      _groups.removeWhere((g) => !g.ignored && g.selectedIds.length == g.count - 1);
+      for (final group in _groups.where((g) => !g.ignored)) {
+        group.items.removeWhere((item) => group.selectedIds.contains(item.id));
+        group.selectedIds.clear();
+      }
+      _groups.removeWhere((group) => group.items.length < 2);
     });
   }
 
   @override
   void dispose() {
-    _repo.progress.removeListener(_onProgress);
-    _repo.stageLabel.removeListener(_onProgress);
+    WidgetsBinding.instance.removeObserver(this);
+    _repo.dispose();
     super.dispose();
   }
 
@@ -151,22 +180,22 @@ class _SimilarPageState extends State<SimilarPage> {
                     Text('相似照片', style: AppText.h1Small(c)),
                     const SizedBox(height: 6),
                     Text(
-                      _scanned && !_scanning
-                          ? '${_groups.length} 组 · $_totalDeletable 张可清理 · ${_totalMb.toStringAsFixed(1)} MB'
-                          : '正在扫描相似照片',
+                      _scanning
+                          ? '只在本机比对照片'
+                          : _paused
+                          ? '扫描已暂停'
+                          : _error != null
+                          ? '未完成扫描'
+                          : '${_groups.length} 组 · 已比对 ${_repo.indexed} 张 · 复用 ${_repo.reused} 张',
                       style: AppText.sub(c),
                     ),
                   ],
                 ),
               ),
               GlassIconButton(
-                icon: _scanning ? Icons.close_rounded : Icons.refresh_rounded,
-                onTap: _scanning
-                    ? () {
-                        _repo.cancel();
-                        setState(() => _scanning = false);
-                      }
-                    : _scan,
+                tooltip: _scanning ? '暂停扫描' : '重新扫描',
+                icon: _scanning ? Icons.pause_rounded : Icons.refresh_rounded,
+                onTap: _scanning ? _cancel : _scan,
               ),
               const SizedBox(width: 44),
             ],
@@ -183,35 +212,24 @@ class _SimilarPageState extends State<SimilarPage> {
     final c = context.c;
 
     if (_scanning) {
+      return ValueListenableBuilder(
+        valueListenable: _repo.status,
+        builder: (context, status, _) => IndexProgress(
+          icon: Icons.photo_library_outlined,
+          progress: status.progress,
+          label: status.label,
+          hint: _repo.reused > 0
+              ? '已复用 ${_repo.reused} 张照片的指纹'
+              : '首次扫描后，只需处理新增或修改的照片',
+        ),
+      );
+    }
+    if (_paused) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              SizedBox(
-                width: 64,
-                height: 64,
-                child: CircularProgressIndicator(
-                  value: _progress == 0 ? null : _progress,
-                  strokeWidth: 5,
-                  color: c.accentDeep,
-                  backgroundColor: c.ink.withValues(alpha: 0.07),
-                ),
-              ),
-              const SizedBox(height: 22),
-              Text(
-                _stage,
-                style: TextStyle(fontSize: 13, color: c.ink2),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '首次扫描需要给每张照片算指纹，请稍候',
-                style: TextStyle(fontSize: 11.5, color: c.ink3),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
+        child: FilledButton.icon(
+          onPressed: _scan,
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: const Text('继续扫描'),
         ),
       );
     }
@@ -237,7 +255,14 @@ class _SimilarPageState extends State<SimilarPage> {
               const SizedBox(height: 22),
               GestureDetector(
                 onTap: _scan,
-                child: Text('重试', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.accentDeep)),
+                child: Text(
+                  '重试',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: c.accentDeep,
+                  ),
+                ),
               ),
             ],
           ),
@@ -245,6 +270,15 @@ class _SimilarPageState extends State<SimilarPage> {
       );
     }
 
+    if (_repo.indexed == 0 && _repo.skipped > 0) {
+      return Center(
+        child: TextButton.icon(
+          onPressed: _scan,
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text('照片读取失败，点击重试'),
+        ),
+      );
+    }
     if (_groups.isEmpty) {
       return Center(
         child: Column(
@@ -257,13 +291,19 @@ class _SimilarPageState extends State<SimilarPage> {
                 color: c.accent.withValues(alpha: 0.10),
                 shape: BoxShape.circle,
               ),
-              child: Icon(Icons.auto_awesome_rounded, size: 36, color: c.accentDeep),
+              child: Icon(
+                Icons.auto_awesome_rounded,
+                size: 36,
+                color: c.accentDeep,
+              ),
             ),
             const SizedBox(height: 24),
             Text('没有找到相似照片', style: AppText.h1Small(c).copyWith(fontSize: 22)),
             const SizedBox(height: 10),
             Text(
-              '已扫描最近的 2000 张\n相册很干净',
+              _repo.skipped > 0
+                  ? '有 ${_repo.skipped} 张读取失败，可稍后重试'
+                  : '已比对 ${_repo.indexed} 张照片',
               style: AppText.sub(c),
               textAlign: TextAlign.center,
             ),
@@ -275,7 +315,7 @@ class _SimilarPageState extends State<SimilarPage> {
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
       itemCount: _groups.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 14),
+      separatorBuilder: (_, _) => const SizedBox(height: 14),
       itemBuilder: (context, i) {
         final g = _groups[i];
         return _GroupCard(
@@ -285,6 +325,13 @@ class _SimilarPageState extends State<SimilarPage> {
               if (!g.selectedIds.remove(id)) g.selectedIds.add(id);
             });
           },
+          onToggleOthers: () => setState(() {
+            if (g.selectedIds.isEmpty) {
+              g.selectedIds.addAll(g.items.skip(1).map((item) => item.id));
+            } else {
+              g.selectedIds.clear();
+            }
+          }),
           onIgnore: () => setState(() => g.ignored = !g.ignored),
         );
       },
@@ -294,36 +341,27 @@ class _SimilarPageState extends State<SimilarPage> {
   Widget _buildFooter(BuildContext context) {
     final c = context.c;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.pageH, 12, AppSpace.pageH, 18),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.pageH,
+        12,
+        AppSpace.pageH,
+        18,
+      ),
       child: GestureDetector(
         onTap: _totalDeletable == 0 ? null : _deleteSelected,
         child: Container(
           height: 56,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            gradient: _totalDeletable == 0
-                ? null
-                : LinearGradient(
-                    begin: const Alignment(-0.4, -1),
-                    end: const Alignment(0.4, 1),
-                    colors: [const Color(0xFFFF8497), c.danger],
-                  ),
-            color: _totalDeletable == 0 ? c.ink.withValues(alpha: 0.06) : null,
-            boxShadow: _totalDeletable == 0
-                ? null
-                : [
-                    BoxShadow(
-                      color: c.danger.withValues(alpha: 0.45),
-                      blurRadius: 26,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
+            color: _totalDeletable == 0
+                ? c.ink.withValues(alpha: 0.06)
+                : c.danger,
           ),
           child: Center(
             child: Text(
               _totalDeletable == 0
                   ? '已全部保留'
-                  : '清理 $_totalDeletable 张 · ${_totalMb.toStringAsFixed(1)} MB',
+                  : '移入待删箱 $_totalDeletable 张 · 约 ${_totalMb.toStringAsFixed(1)} MB',
               style: TextStyle(
                 fontSize: 15.5,
                 fontWeight: FontWeight.w800,
@@ -342,16 +380,22 @@ class _GroupCard extends StatelessWidget {
     required this.group,
     required this.onToggle,
     required this.onIgnore,
+    required this.onToggleOthers,
   });
 
   final SimilarGroupView group;
   final ValueChanged<String> onToggle;
   final VoidCallback onIgnore;
+  final VoidCallback onToggleOthers;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     final ignored = group.ignored;
+    final width =
+        ((context.sw.clamp(300.0, 640.0) - 80) / (group.count == 2 ? 2 : 2.65))
+            .clamp(88.0, 174.0);
+    final date = group.items.first.createdAt;
 
     return Opacity(
       opacity: ignored ? 0.45 : 1,
@@ -363,29 +407,38 @@ class _GroupCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '${group.count} 张相似',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.ink),
+                  '${date.month} 月 ${date.day} 日  ·  ${group.count} 张相似',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: c.ink,
+                  ),
                 ),
                 const Spacer(),
                 Text(
-                  '可释放 ${group.releasableMb.toStringAsFixed(1)} MB',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.accentDeep),
+                  '已选 ${group.selectedIds.length} 张',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.accentDeep,
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
             SizedBox(
-              height: _SimilarThumb.height,
+              height: width * 1.25,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                clipBehavior: Clip.none,
+                clipBehavior: Clip.hardEdge,
                 itemCount: group.items.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (context, i) => _Thumb(
+                  width: width,
                   item: group.items[i],
                   best: i == group.bestIndex,
                   selected: group.selectedIds.contains(group.items[i].id),
-                  onTap: i == group.bestIndex
+                  onTap: ignored || i == group.bestIndex
                       ? null
                       : () => onToggle(group.items[i].id),
                 ),
@@ -403,9 +456,8 @@ class _GroupCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: _Action(
-                    label: '删除选中 ${group.selectedIds.length} 张',
-                    danger: true,
-                    onTap: group.selectedIds.isEmpty ? null : () => onToggle(group.selectedIds.first),
+                    label: group.selectedIds.isEmpty ? '选择其余照片' : '取消选择',
+                    onTap: ignored ? null : onToggleOthers,
                   ),
                 ),
               ],
@@ -417,13 +469,10 @@ class _GroupCard extends StatelessWidget {
   }
 }
 
-class _SimilarThumb {
-  static const width = 80.0;
-  static const height = 106.0;
-}
-
 class _Thumb extends StatelessWidget {
+  final double width;
   const _Thumb({
+    required this.width,
     required this.item,
     required this.best,
     required this.selected,
@@ -438,15 +487,18 @@ class _Thumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final borderColor = best ? c.accent : (selected ? c.danger : Colors.transparent);
+    final borderColor = best
+        ? c.accent
+        : (selected ? c.danger : Colors.transparent);
 
     return GestureDetector(
       onTap: onTap,
       // 点按=选中/取消，长按=看大图，两者不冲突
-      onLongPress: () => openMediaViewer(context, item, heroTag: 'similar-${item.id}'),
+      onLongPress: () =>
+          openMediaViewer(context, item, heroTag: 'similar-${item.id}'),
       child: SizedBox(
-        width: _SimilarThumb.width,
-        height: _SimilarThumb.height,
+        width: width,
+        height: width * 1.25,
         child: Stack(
           children: [
             Positioned.fill(
@@ -459,46 +511,60 @@ class _Thumb extends StatelessWidget {
                   borderRadius: BorderRadius.circular(11),
                   child: MediaThumb(
                     item: item,
-                    size: DeviceProfile.thumbSmall,
+                    size: DeviceProfile.px(width, cap: 540),
+                    heroTag: 'similar-${item.id}',
                     fit: BoxFit.cover,
                   ),
                 ),
               ),
             ),
-          if (best)
+            if (best)
+              Positioned(
+                left: 0,
+                top: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.accent,
+                    borderRadius: const BorderRadius.only(
+                      bottomRight: Radius.circular(10),
+                    ),
+                  ),
+                  child: Text(
+                    '建议保留',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: c.accentText,
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
-              left: 0,
-              top: 0,
+              right: 6,
+              bottom: 6,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                width: 22,
+                height: 22,
                 decoration: BoxDecoration(
-                  color: c.accent,
-                  borderRadius: const BorderRadius.only(bottomRight: Radius.circular(10)),
+                  shape: BoxShape.circle,
+                  color: best
+                      ? Colors.white
+                      : (selected ? c.danger : Colors.black26),
+                  border: best ? Border.all(color: c.accent, width: 2) : null,
                 ),
-                child: Text(
-                  '★ 最优',
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: c.accentText),
+                child: Icon(
+                  best
+                      ? Icons.lock_outline_rounded
+                      : (selected ? Icons.check_rounded : Icons.remove_rounded),
+                  size: best ? 12 : 14,
+                  color: best ? c.accentDeep : Colors.white,
                 ),
               ),
             ),
-          Positioned(
-            right: 6,
-            bottom: 6,
-            child: Container(
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: best ? Colors.white : (selected ? c.danger : Colors.black26),
-                border: best ? Border.all(color: c.accent, width: 2) : null,
-              ),
-              child: Icon(
-                best ? Icons.circle_outlined : (selected ? Icons.check_rounded : Icons.remove_rounded),
-                size: best ? 12 : 14,
-                color: best ? c.accentDeep : Colors.white,
-              ),
-            ),
-          ),
           ],
         ),
       ),
@@ -507,9 +573,9 @@ class _Thumb extends StatelessWidget {
 }
 
 class _Action extends StatelessWidget {
-  const _Action({required this.label, this.danger = false, required this.onTap});
+  const _Action({required this.label, required this.onTap});
   final String label;
-  final bool danger;
+
   final VoidCallback? onTap;
 
   @override
@@ -524,10 +590,8 @@ class _Action extends StatelessWidget {
           height: 40,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            color: danger ? c.danger.withValues(alpha: 0.08) : c.glass2,
-            border: Border.all(
-              color: danger ? c.danger.withValues(alpha: 0.30) : c.glassLine,
-            ),
+            color: c.paper,
+            border: Border.all(color: c.glassLine),
           ),
           child: Center(
             child: Text(
@@ -535,7 +599,7 @@ class _Action extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: danger ? c.danger : c.ink2,
+                color: c.ink2,
               ),
             ),
           ),
@@ -566,7 +630,10 @@ class _ConfirmDialog extends StatelessWidget {
           children: [
             Icon(Icons.auto_awesome_rounded, size: 38, color: c.accentDeep),
             const SizedBox(height: 16),
-            Text('清理 $count 张相似照片？', style: AppText.h1Small(c).copyWith(fontSize: 19)),
+            Text(
+              '清理 $count 张相似照片？',
+              style: AppText.h1Small(c).copyWith(fontSize: 19),
+            ),
             const SizedBox(height: 10),
             Text(
               '约可释放 ${mb.toStringAsFixed(1)} MB\n它们会先进入待删箱，7 天内可还原',
@@ -587,7 +654,14 @@ class _ConfirmDialog extends StatelessWidget {
                         border: Border.all(color: c.glassLine),
                       ),
                       child: Center(
-                        child: Text('取消', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.ink2)),
+                        child: Text(
+                          '取消',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: c.ink2,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -605,7 +679,14 @@ class _ConfirmDialog extends StatelessWidget {
                         ),
                       ),
                       child: const Center(
-                        child: Text('清理', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+                        child: Text(
+                          '清理',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
                   ),

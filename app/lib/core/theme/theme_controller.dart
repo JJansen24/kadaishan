@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_colors.dart';
 import 'app_theme.dart';
@@ -47,7 +47,7 @@ class ThemeController extends ChangeNotifier {
 
 /// 可选主题色（设置页色卡）
 class AppThemePresets {
-  static const mint = Color(0xFF39CE8F);
+  static const mint = Color(0xFF6CE0B4);
   static const orange = Color(0xFFF2994A);
   static const blue = Color(0xFF6C8CFF);
   static const rose = Color(0xFFE8536A);

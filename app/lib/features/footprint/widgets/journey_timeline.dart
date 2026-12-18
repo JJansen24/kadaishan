@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
@@ -18,7 +18,11 @@ class JourneyTimeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(left: AppSpace.pageH, right: AppSpace.pageH, bottom: 28),
+      padding: const EdgeInsets.only(
+        left: AppSpace.pageH,
+        right: AppSpace.pageH,
+        bottom: 28,
+      ),
       child: Stack(
         children: [
           Positioned(
@@ -27,7 +31,9 @@ class JourneyTimeline extends StatelessWidget {
             bottom: 48,
             child: CustomPaint(
               size: const Size(2, double.infinity),
-              painter: _DashPainter(color: context.c.ink3.withValues(alpha: 0.45)),
+              painter: _DashPainter(
+                color: context.c.ink3.withValues(alpha: 0.45),
+              ),
             ),
           ),
           Column(
@@ -35,10 +41,7 @@ class JourneyTimeline extends StatelessWidget {
               for (var i = 0; i < regions.length; i++)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 22),
-                  child: _RegionBlock(
-                    region: regions[i],
-                    index: i,
-                  ),
+                  child: _RegionBlock(region: regions[i], index: i),
                 ),
             ],
           ),
@@ -78,17 +81,29 @@ class _RegionBlock extends StatelessWidget {
             children: [
               Text(
                 index == 0 ? '01 · 最近' : (index + 1).toString().padLeft(2, '0'),
-                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.4, color: c.ink3),
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.4,
+                  color: c.ink3,
+                ),
               ),
               const SizedBox(height: 6),
               Text(region.name, style: AppText.region(c)),
               const SizedBox(height: 8),
               RichText(
                 text: TextSpan(
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.ink),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink,
+                  ),
                   children: [
-                    TextSpan(text: _fmt(region.photos) + ' 张照片'),
-                    TextSpan(text: '  ·  ', style: TextStyle(color: c.ink3)),
+                    TextSpan(text: '${_fmt(region.photos)} 张照片'),
+                    TextSpan(
+                      text: '  ·  ',
+                      style: TextStyle(color: c.ink3),
+                    ),
                     TextSpan(text: '${region.videos} 个视频'),
                   ],
                 ),
@@ -96,7 +111,11 @@ class _RegionBlock extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 '${_dateLabel(region.firstVisit)} — ${_dateLabel(region.lastVisit)}',
-                style: TextStyle(fontSize: 11, color: c.ink3, letterSpacing: 0.2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: c.ink3,
+                  letterSpacing: 0.2,
+                ),
               ),
               const SizedBox(height: 14),
               SizedBox(
@@ -122,12 +141,13 @@ class _RegionBlock extends StatelessWidget {
     );
   }
 
-  String _dateLabel(DateTime d) => '${d.year}.${d.month.toString().padLeft(2, '0')}';
+  String _dateLabel(DateTime d) =>
+      '${d.year}.${d.month.toString().padLeft(2, '0')}';
 
   String _fmt(int n) => n.toString().replaceAllMapped(
-        RegExp(r'(\d)(?=(\d{3})+$)'),
-        (m) => '${m[1]},',
-      );
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (m) => '${m[1]},',
+  );
 }
 
 class _Node extends StatelessWidget {
@@ -145,7 +165,11 @@ class _Node extends StatelessWidget {
         shape: BoxShape.circle,
         border: Border.all(color: ring, width: 3),
         boxShadow: [
-          BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 10, offset: const Offset(0, 3)),
+          BoxShadow(
+            color: color.withValues(alpha: 0.5),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
         ],
       ),
     );
@@ -167,7 +191,8 @@ class _PhotoSticker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () => openMediaViewer(context, item, heroTag: 'footprint-${item.id}'),
+      onTap: () =>
+          openMediaViewer(context, item, heroTag: 'footprint-${item.id}'),
       child: Transform.rotate(
         angle: tiltRight ? 0.045 : -0.06,
         child: Transform.translate(
@@ -196,14 +221,21 @@ class _PhotoSticker extends StatelessWidget {
                     left: 7,
                     bottom: 7,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.42),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
                         label,
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ),
@@ -225,7 +257,15 @@ class _Landmark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 塔形城市画塔，其余画传统屋顶，视觉上有区分
-    final isTower = const {'广州', '上海', '深圳', '东京', '纽约', '巴黎', '伦敦'}.contains(name);
+    final isTower = const {
+      '广州',
+      '上海',
+      '深圳',
+      '东京',
+      '纽约',
+      '巴黎',
+      '伦敦',
+    }.contains(name);
     return SizedBox(
       width: 150,
       height: 134,
@@ -244,7 +284,11 @@ class _LandmarkPainter extends CustomPainter {
     final baseY = size.height * 0.86;
 
     // 草地椭圆
-    final grassRect = Rect.fromCenter(center: Offset(cx, baseY), width: 116, height: 40);
+    final grassRect = Rect.fromCenter(
+      center: Offset(cx, baseY),
+      width: 116,
+      height: 40,
+    );
     canvas.drawOval(
       grassRect,
       Paint()
@@ -285,13 +329,20 @@ class _LandmarkPainter extends CustomPainter {
           line,
         );
       }
-      canvas.drawLine(Offset(cx, baseY - 82), Offset(cx, baseY - 100), line..strokeWidth = 1.6);
+      canvas.drawLine(
+        Offset(cx, baseY - 82),
+        Offset(cx, baseY - 100),
+        line..strokeWidth = 1.6,
+      );
     } else {
       final blue = Paint()..color = const Color(0xFF3E6DA6);
       final red = Paint()..color = const Color(0xFFBE5340);
       final wall = Paint()..color = const Color(0xFFEFE8D8);
 
-      canvas.drawOval(Rect.fromCenter(center: Offset(cx, baseY - 4), width: 84, height: 28), wall);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, baseY - 4), width: 84, height: 28),
+        wall,
+      );
       canvas.drawRect(Rect.fromLTWH(cx - 22, baseY - 46, 44, 42), wall);
 
       for (var i = 0; i < 3; i++) {
@@ -304,7 +355,11 @@ class _LandmarkPainter extends CustomPainter {
           ..close();
         canvas.drawPath(p, i.isEven ? blue : red);
       }
-      canvas.drawCircle(Offset(cx, baseY - 92), 3.5, Paint()..color = const Color(0xFFEFC24C));
+      canvas.drawCircle(
+        Offset(cx, baseY - 92),
+        3.5,
+        Paint()..color = const Color(0xFFEFC24C),
+      );
     }
   }
 

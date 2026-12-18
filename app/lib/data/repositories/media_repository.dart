@@ -5,32 +5,15 @@ import '../services/media_permission_service.dart';
 
 /// 相册仓库 —— 所有 MediaStore 访问都收在这里
 ///
-/// photo_manager 3.12 的关键约束（实测 API，非文档猜测）：
-/// - [AssetPathEntity.getAssetListPaged] **不接受** filterOption，
-///   筛选条件必须在创建 AssetPathEntity 时通过 getAssetPathList 传入，
-///   或用 AssetPathEntity.fromId(id, filterOption: ...) 重建。
-/// - 因此本仓库对每种筛选组合都缓存一条"带 filter 的 path"。
-///
-/// 设计约束（来自技术方案）：
-/// - 分页拉取，pageSize 50~80，绝不一次性载入全库
-/// - 只取缩略图，不读原图
-/// - 结束整理后调用 clearFileCache() 释放缓存
+/// 在创建路径时传入媒体类型和排序，刷新时重新解析时间范围，确保新照片可见。
 class MediaRepository {
   MediaRepository({this.pageSize = 60, MediaPermissionService? perm})
-      : _perm = perm ?? const MediaPermissionService();
+    : _perm = perm ?? const MediaPermissionService();
 
   final int pageSize;
   final MediaPermissionService _perm;
 
   MediaPermissionService get permission => _perm;
-
-  /// 所有照片这条 path 的 id（用于按不同 filter 重建）
-  String? _allPathId;
-
-  /// 缓存：(filter, sort) → 带 filter 的 path
-  final Map<String, AssetPathEntity> _pathCache = {};
-
-  static String _key(MediaFilter f, SortMode s) => '${f.name}_${s.name}';
 
   // ---------------- 权限 ----------------
 
@@ -52,31 +35,34 @@ class MediaRepository {
       type: type,
       onlyAll: false,
       filterOption: FilterOptionGroup(
-        orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+        orders: [
+          const OrderOption(type: OrderOptionType.createDate, asc: false),
+        ],
       ),
     );
 
-    final allPath = paths.where((e) => e.isAll).firstOrNull;
-    if (allPath != null) {
-      _allPathId = allPath.id;
-      // 默认 filter/sort 的 path 直接复用
-      _pathCache[_key(MediaFilter.all, SortMode.newest)] = allPath;
+    final out = <AlbumItem>[];
+    // 相簿之间有限并发。避免一个慢封面串行阻塞后续所有查询。
+    final albums = paths.where((p) => !p.isAll).iterator;
+    Future<void> readAlbum() async {
+      while (albums.moveNext()) {
+        final p = albums.current;
+        final count = await p.assetCountAsync;
+        if (count == 0) continue;
+        final first = await p.getAssetListPaged(page: 0, size: 1);
+        out.add(
+          AlbumItem(
+            id: p.id,
+            name: p.name,
+            count: count,
+            cover: first.isEmpty ? null : MediaItem.fromAsset(first.first),
+            lastModified: first.firstOrNull?.createDateTime,
+          ),
+        );
+      }
     }
 
-    final out = <AlbumItem>[];
-    for (final p in paths) {
-      if (p.isAll) continue; // 单独处理
-      final count = await p.assetCountAsync;
-      if (count == 0) continue;
-      final first = await p.getAssetListPaged(page: 0, size: 1);
-      out.add(AlbumItem(
-        id: p.id,
-        name: p.name,
-        count: count,
-        cover: first.isEmpty ? null : MediaItem.fromAsset(first.first),
-        lastModified: first.isEmpty ? null : first.first.createDateTime,
-      ));
-    }
+    await Future.wait(List.generate(3, (_) => readAlbum()));
     out.sort((a, b) => b.count.compareTo(a.count));
     return out;
   }
@@ -90,42 +76,34 @@ class MediaRepository {
   Future<AssetPathEntity?> resolveAllPath({
     MediaFilter filter = MediaFilter.all,
     SortMode sort = SortMode.newest,
+    int days = 0,
   }) async {
-    final k = _key(filter, sort);
-    final cached = _pathCache[k];
-    if (cached != null) return cached;
-
-    // 首次：先拿到 all path id
-    _allPathId ??= await _resolveAllPathId();
-    final id = _allPathId;
-    if (id == null) return null;
-
-    final rebuilt = await AssetPathEntity.fromId(
-      id,
-      filterOption: buildFilter(filter, sort),
-    );
-    _pathCache[k] = rebuilt;
-    return rebuilt;
-  }
-
-  Future<String?> _resolveAllPathId() async {
     final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.common,
+      type: _type(filter),
       onlyAll: true,
+      filterOption: buildFilter(sort, days: days),
     );
-    return paths.firstOrNull?.id;
+    return paths.firstOrNull;
   }
+
+  static RequestType _type(MediaFilter filter) => switch (filter) {
+    MediaFilter.all => RequestType.common,
+    MediaFilter.video => RequestType.video,
+    _ => RequestType.image,
+  };
 
   /// 按相簿 id 取 path（相簿页用）
   Future<AssetPathEntity?> resolveAlbumPath(
     String albumId, {
     MediaFilter filter = MediaFilter.all,
     SortMode sort = SortMode.newest,
+    int days = 0,
   }) async {
     try {
       return await AssetPathEntity.fromId(
         albumId,
-        filterOption: buildFilter(filter, sort),
+        type: _type(filter),
+        filterOption: buildFilter(sort, days: days),
       );
     } catch (_) {
       return null;
@@ -157,37 +135,21 @@ class MediaRepository {
   }
 
   /// 构造 filter —— 这是唯一决定排序/类型的地方
-  static FilterOptionGroup buildFilter(MediaFilter f, SortMode s) {
+  static FilterOptionGroup buildFilter(SortMode s, {int days = 0}) {
     final orders = [
-      OrderOption(
-        type: OrderOptionType.createDate,
-        asc: s == SortMode.oldest,
-      ),
+      OrderOption(type: OrderOptionType.createDate, asc: s == SortMode.oldest),
     ];
 
-    switch (f) {
-      case MediaFilter.all:
-        return FilterOptionGroup(orders: orders);
-      case MediaFilter.photo:
-        return FilterOptionGroup(
-          orders: orders,
-          videoOption: const FilterOption(
-            durationConstraint: DurationConstraint(max: Duration.zero),
-          ),
-        );
-      case MediaFilter.video:
-        return FilterOptionGroup(
-          orders: orders,
-          imageOption: const FilterOption(
-            sizeConstraint: SizeConstraint(maxWidth: 0, maxHeight: 0),
-          ),
-        );
-      case MediaFilter.screenshot:
-      case MediaFilter.selfie:
-        // 截图/自拍没有跨 ROM 通用的 MediaStore 字段，
-        // 用"类型=图片 + 相簿名过滤"在上层处理（见 album_hint）。
-        return FilterOptionGroup(orders: orders);
-    }
+    final now = DateTime.now();
+    return FilterOptionGroup(
+      orders: orders,
+      createTimeCond: days <= 0
+          ? null
+          : DateTimeCond(
+              min: DateTime(now.year, now.month, now.day - days + 1),
+              max: now,
+            ),
+    );
   }
 
   // ---------------- 删除 ----------------
