@@ -104,7 +104,7 @@ class AppSpace {
 
 /// 动效时长
 class AppDuration {
-  static const cardFly = Duration(milliseconds: 220);
+  static const cardFly = Duration(milliseconds: 170);
   static const cardSpring = Duration(milliseconds: 320);
   static const page = Duration(milliseconds: 260);
   static const overlay = Duration(milliseconds: 180);

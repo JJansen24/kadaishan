@@ -110,6 +110,7 @@ class _RootShellState extends State<RootShell> {
         const SizedBox.shrink(),
       if (_visited.contains(3))
         AlbumsPage(
+          visible: _index == 3,
           onStartOrganize: (albumId, albumName, filter) {
             setState(() {
               _albumId = (albumId.isEmpty) ? null : albumId;

@@ -57,6 +57,7 @@ class TrashBin {
       .toList();
 
   int get count => _items.length;
+  Iterable<String> get ids => _items.keys;
 
   int get totalBytes => _items.values.fold(0, (s, e) => s + e.sizeBytes);
 
@@ -123,14 +124,12 @@ class TrashBin {
 
   /// 物理删除成功后再从待删箱移除
   Future<void> removeDeleted(Iterable<String> ids) async {
-    var changed = false;
-    for (final id in ids) {
-      if (_items.remove(id) != null) {
-        _order.remove(id);
-        changed = true;
-      }
-    }
-    if (changed) await _persist();
+    final removed = ids.toSet();
+    final before = _items.length;
+    _items.removeWhere((id, _) => removed.contains(id));
+    if (before == _items.length) return;
+    _order.removeWhere(removed.contains);
+    await _persist();
   }
 
   Future<void> clear() async {

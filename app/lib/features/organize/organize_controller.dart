@@ -34,6 +34,7 @@ class OrganizeController extends ChangeNotifier {
        _trash = trash ?? TrashBin(),
        _progress = progress ?? const ProgressStore();
 
+  late FavoriteStore _favorites;
   final MediaRepository _repo;
   final TrashBin _trash;
   final ProgressStore _progress;
@@ -97,7 +98,7 @@ class OrganizeController extends ChangeNotifier {
   /// 供 UI 显示的整理范围标题
   String get scopeLabel => albumName ?? '所有照片';
 
-  final MediaFilter _filter;
+  MediaFilter _filter;
   MediaFilter get filter => _filter;
 
   SortMode _sort = SortMode.newest;
@@ -105,6 +106,7 @@ class OrganizeController extends ChangeNotifier {
 
   final List<MediaItem> _marked = [];
   final List<MediaItem> _favs = [];
+  final _addedFavorites = <String>{};
   final Set<String> _seen = {};
 
   /// 是否跳过已看过的（默认开）
@@ -113,9 +115,7 @@ class OrganizeController extends ChangeNotifier {
   int _deletedTotal = 0;
   int get deletedTotal => _deletedTotal;
 
-  /// 本轮是否因为"看过的都已筛完"而自动重置了 seen
-  bool _autoResetSeen = false;
-  bool get autoResetSeen => _autoResetSeen;
+  final _batches = <int, ({int start, List<MediaItem> before})>{};
 
   /// 上次是否有可恢复的进度
   OrganizeProgress? _resumable;
@@ -149,7 +149,7 @@ class OrganizeController extends ChangeNotifier {
       : DateTime.now().difference(_roundStart!);
 
   static int sizeOf(MediaItem m) =>
-      m.isVideo ? 12 * 1024 * 1024 : 3 * 1024 * 1024;
+      m.sizeBytes ?? (m.isVideo ? 12 * 1024 * 1024 : 3 * 1024 * 1024);
 
   String get _signature =>
       '${albumId ?? ""}:${_filter.name}:${_sort.name}:$roundLimit${days == 0 ? "" : ":$days"}';
@@ -172,6 +172,7 @@ class OrganizeController extends ChangeNotifier {
     _notify();
 
     final sp = await SharedPreferences.getInstance();
+    _favorites = FavoriteStore(sp);
     rightFavorite = sp.getBool('right_favorite') ?? false;
     final period = sp.getInt('round_days');
     if (periods.containsKey(period)) days = period!;
@@ -202,6 +203,20 @@ class OrganizeController extends ChangeNotifier {
         !sp.containsKey('round_limit')) {
       roundLimit = 300;
       await sp.setInt('round_limit', roundLimit);
+    }
+    if (saved != null &&
+        albumId == null &&
+        albumName == null &&
+        _filter == MediaFilter.all &&
+        saved.queueSignature.startsWith(':')) {
+      final type = MediaFilter.values
+          .where((f) => f.name == saved.filter)
+          .firstOrNull;
+      if (type != null &&
+          saved.queueSignature ==
+              _signature.replaceFirst(':all:', ':${type.name}:')) {
+        _filter = type;
+      }
     }
     if (saved != null &&
         saved.cursor > 0 &&
@@ -247,97 +262,97 @@ class OrganizeController extends ChangeNotifier {
     }
   }
 
-  Future<void> _buildRound({OrganizeProgress? saved}) async {
+  Future<void> changeFilter(MediaFilter filter) async {
+    if (_filter == filter || _stage == OrganizeStage.loading) return;
+    _stage = OrganizeStage.loading;
+    _notify();
+    await flush();
+    if (_disposed) return;
+    _filter = filter;
+    _resumable = null;
+    await _buildRound();
+  }
+
+  Future<void> reviewAgain() => _buildRound(review: true);
+
+  Future<List<MediaItem>> _readRound(
+    int run,
+    Set<String> excluded,
+    List<String> ids,
+  ) async {
+    final direct = await _repo.readRound(
+      filter: _filter,
+      sort: _sort,
+      days: days,
+      limit: roundLimit,
+      excluded: excluded,
+      ids: ids,
+      album: albumId,
+    );
+    if (direct != null) return direct;
+    if (run != _generation) return [];
+    final path = await _resolvePath();
+    if (path == null) return [];
+    final requested = ids.toSet();
+    final items = <MediaItem>[];
+    final unique = <String>{};
+    for (
+      var page = 0;
+      run == _generation && items.length < roundLimit;
+      page++
+    ) {
+      final batch = await _repo.page(path: path, page: page);
+      if (batch.isEmpty) break;
+      if (_sort == SortMode.random) batch.shuffle();
+      for (final item in batch) {
+        if (excluded.contains(item.id) || !unique.add(item.id)) continue;
+        if (requested.isNotEmpty && !requested.contains(item.id)) continue;
+        items.add(item);
+        if (items.length == roundLimit) break;
+      }
+      if (requested.isNotEmpty && items.length == requested.length) break;
+    }
+    return items;
+  }
+
+  Future<void> _buildRound({
+    OrganizeProgress? saved,
+    bool review = false,
+  }) async {
     if (_disposed) return;
     final run = ++_generation;
     _stage = OrganizeStage.loading;
     _notify();
     try {
-      final path = await _resolvePath();
+      final marked = saved?.markedIds.toSet() ?? <String>{};
+      final favs = saved?.favIds.toSet() ?? <String>{};
+      final excluded = <String>{
+        ..._trash.ids.where((id) => !marked.contains(id)),
+        if (saved == null && skipSeen && !review) ..._seen,
+      };
+      final ids = saved?.queueIds ?? const <String>[];
+      final items = await _readRound(run, excluded, ids);
       if (run != _generation) return;
       _queue.clear();
       _marked.clear();
       _favs.clear();
+      _addedFavorites
+        ..clear()
+        ..addAll(saved?.addedFavorites ?? const []);
+      _batches.clear();
       _cursor = 0;
-      _autoResetSeen = false;
-      if (path == null) {
-        _stage = OrganizeStage.empty;
-        _notify();
-        return;
+      if (ids.isNotEmpty) {
+        final byId = {for (final item in items) item.id: item};
+        _queue.addAll(ids.map((id) => byId[id]).whereType<MediaItem>());
+        _cursor = ids.take(saved!.cursor).where(byId.containsKey).length;
+      } else {
+        _queue.addAll(items);
+        if (_sort == SortMode.random) _queue.shuffle();
+        if (saved != null) _cursor = saved.cursor.clamp(0, total);
       }
-
-      final skipped = <MediaItem>[];
-      final marked = saved?.markedIds.toSet() ?? <String>{};
-      final favs = saved?.favIds.toSet() ?? <String>{};
-      final ids = <String>{};
-      final restoreIds = saved?.queueIds.toSet() ?? <String>{};
-      final restoring = restoreIds.isNotEmpty;
-      final restored = <String, MediaItem>{};
-      final missing = restoreIds
-          .where((id) => _trash.contains(id) && !marked.contains(id))
-          .toSet();
-      restoreIds.removeAll(missing);
-      for (var page = 0; _queue.length < roundLimit; page++) {
-        final batch = await _repo.page(path: path, page: page);
-        if (run != _generation) return;
-        if (_stage == OrganizeStage.finished) return;
-        if (batch.isEmpty) break;
-        if (_sort == SortMode.random && !restoring) batch.shuffle();
-        for (final m in batch) {
-          if (restoring) {
-            if (restoreIds.contains(m.id) &&
-                (!_trash.contains(m.id) || marked.contains(m.id))) {
-              restored[m.id] = m;
-            }
-            continue;
-          }
-          if (!ids.add(m.id)) continue;
-          if (_trash.contains(m.id) && !marked.contains(m.id)) continue;
-          if (saved == null && skipSeen && _seen.contains(m.id)) {
-            if (skipped.length < roundLimit) skipped.add(m);
-            continue;
-          }
-          _queue.add(m);
-          if (_queue.length == roundLimit) break;
-        }
-        if (restoring && restored.length == restoreIds.length) break;
-        // 首屏可用就展示。后台补满本轮，用户已滑到末尾则保留战报。
-        if (_queue.isNotEmpty &&
-            saved == null &&
-            _sort != SortMode.random &&
-            _stage == OrganizeStage.loading) {
-          _roundStart = DateTime.now();
-          _stage = OrganizeStage.swiping;
-          _notify();
-        }
-      }
-      if (_queue.isEmpty && skipped.isNotEmpty) {
-        // 局部范围耗尽时只重置该范围，保留其它相簿与日期的进度。
-        _seen.removeAll(ids);
-        await _progress.saveSeen(_seen);
-        if (run != _generation) return;
-        _queue.addAll(skipped);
-        _autoResetSeen = true;
-      }
-      if (restoring) {
-        _queue.addAll(
-          saved!.queueIds.map((id) => restored[id]).whereType<MediaItem>(),
-        );
-        _cursor = saved.queueIds
-            .take(saved.cursor)
-            .where(restored.containsKey)
-            .length;
-      } else if (_sort == SortMode.random) {
-        _queue.shuffle();
-      }
-      if (saved != null) {
-        if (!restoring) _cursor = saved.cursor.clamp(0, total);
-        _marked.addAll(
-          _queue.take(_cursor).where((m) => marked.contains(m.id)),
-        );
-        _favs.addAll(_queue.take(_cursor).where((m) => favs.contains(m.id)));
-      }
-      if (_stage == OrganizeStage.loading) _roundStart = DateTime.now();
+      _marked.addAll(_queue.take(_cursor).where((m) => marked.contains(m.id)));
+      _favs.addAll(_queue.take(_cursor).where((m) => favs.contains(m.id)));
+      _roundStart = DateTime.now();
       _stage = _queue.isEmpty
           ? OrganizeStage.empty
           : hasMore
@@ -358,6 +373,7 @@ class OrganizeController extends ChangeNotifier {
         .skip(_cursor)
         .where((m) => !_trash.contains(m.id))
         .toList();
+    if (remaining.length == total - _cursor) return;
     _queue.replaceRange(_cursor, total, remaining);
     if (!hasMore) {
       _stage = _cursor == 0 ? OrganizeStage.empty : OrganizeStage.finished;
@@ -404,13 +420,79 @@ class OrganizeController extends ChangeNotifier {
   Future<void> favorite() async {
     final m = currentItem;
     if (m == null) return;
+    final writing = _favorites.add(m.id);
     _favs.add(m);
     _seen.add(m.id);
+    if (writing != null) _addedFavorites.add(m.id);
     await _advance();
+    await writing;
+  }
+
+  /// 只处理选中的项目。未选项目仍留在队首，不隐式标记成保留。
+  Future<void> decideBatch(Set<String> ids, {required bool mark}) async {
+    if (_stage != OrganizeStage.swiping || ids.isEmpty) return;
+    final before = _queue.skip(_cursor).toList();
+    final selected = before.where((m) => ids.contains(m.id)).toList();
+    if (selected.isEmpty) return;
+    final start = _cursor;
+    _queue.replaceRange(start, total, [
+      ...selected,
+      ...before.where((m) => !ids.contains(m.id)),
+    ]);
+    _cursor += selected.length;
+    _batches[_cursor] = (start: start, before: before);
+    _seen.addAll(selected.map((m) => m.id));
+    _resumable = null;
+    if (!hasMore) _stage = OrganizeStage.finished;
+    final now = DateTime.now();
+    Future<void>? writing;
+    if (mark) {
+      _marked.addAll(selected);
+      writing = _trash.addAll(
+        selected.map(
+          (m) => PendingDelete(
+            id: m.id,
+            title: m.title,
+            sizeBytes: sizeOf(m),
+            addedAt: now,
+          ),
+        ),
+      );
+    }
+    _notify();
+    await _scheduleProgress();
+    await writing;
   }
 
   Future<void> undo() async {
     if (_cursor == 0) return;
+    final batch = _batches.remove(_cursor);
+    if (batch != null) {
+      final selected = _queue
+          .getRange(batch.start, _cursor)
+          .map((m) => m.id)
+          .toSet();
+      final marked = _marked
+          .where((m) => selected.contains(m.id))
+          .map((m) => m.id)
+          .toList();
+      _marked.removeWhere((m) => selected.contains(m.id));
+      _seen.removeAll(selected);
+      _cursor = batch.start;
+      _queue.replaceRange(
+        _cursor,
+        total,
+        batch.before.where(
+          (m) => selected.contains(m.id) || !_trash.contains(m.id),
+        ),
+      );
+      _stage = OrganizeStage.swiping;
+      final writing = _trash.removeDeleted(marked);
+      _notify();
+      await _scheduleProgress();
+      await writing;
+      return;
+    }
     _cursor--;
     final m = _queue[_cursor];
     Future<void>? restoring;
@@ -420,6 +502,9 @@ class OrganizeController extends ChangeNotifier {
     }
     if (_favs.isNotEmpty && _favs.last.id == m.id) {
       _favs.removeLast();
+      if (_addedFavorites.remove(m.id)) {
+        restoring = FavoriteStore.remove([m.id]);
+      }
     }
     _seen.remove(m.id);
     if (_stage == OrganizeStage.finished) _stage = OrganizeStage.swiping;
@@ -453,6 +538,7 @@ class OrganizeController extends ChangeNotifier {
   Future<int> commitDelete(List<String> ids) async {
     final ok = await _repo.deleteByIds(ids);
     await _trash.removeDeleted(ok);
+    await FavoriteStore.remove(ok);
     _deletedTotal += ok.length;
     await _progress.saveDeletedTotal(_deletedTotal);
     await _repo.clearCache();
@@ -497,6 +583,7 @@ class OrganizeController extends ChangeNotifier {
             queueIds: _queue.map((item) => item.id).toList(),
             markedIds: _marked.map((e) => e.id).toList(),
             favIds: _favs.map((e) => e.id).toList(),
+            addedFavorites: _addedFavorites.toList(),
             seenIds: _seen,
             filter: _filter.name,
             sort: _sort.name,

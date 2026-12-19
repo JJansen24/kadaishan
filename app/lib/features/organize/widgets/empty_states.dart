@@ -53,7 +53,7 @@ class PermissionStateView extends StatelessWidget {
           Text(
             denied
                 ? '翻篇需要读取你的相册才能帮你整理。\n照片不会离开这台设备。'
-                : '翻篇只在本机读取照片，\n不会上传任何内容。',
+                : '翻篇只在本机读取照片和视频，\n不会上传任何内容。',
             style: AppText.sub(c).copyWith(height: 1.6),
             textAlign: TextAlign.center,
           ),
@@ -250,7 +250,7 @@ class EmptyStateView extends StatelessWidget {
             Text('当前范围已整理完', style: AppText.h1Small(c)),
             const SizedBox(height: 10),
             Text(
-              '可以更改拍摄时间，或从相簿重新开始',
+              '可以切换类型或调整拍摄时间',
               style: AppText.sub(c),
               textAlign: TextAlign.center,
             ),
@@ -258,7 +258,7 @@ class EmptyStateView extends StatelessWidget {
             GestureDetector(
               onTap: onRefresh,
               child: Text(
-                '重新扫描',
+                '重新查看已整理项目',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,

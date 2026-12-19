@@ -4,13 +4,12 @@ import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/repositories/footprint_repository.dart';
-import '../../../widgets/glass.dart';
 import '../../../widgets/index_progress.dart';
+import '../../../widgets/glass.dart';
 import '../../../data/services/media_permission_service.dart';
-import '../../../widgets/media_thumb.dart';
 import '../widgets/journey_timeline.dart';
 
-/// 足迹 —— 按地理位置聚合，可连续下滑的旅程轴 + 地图
+/// 足迹 —— 按地理位置聚合，可连续下滑的旅程轴
 class FootprintPage extends StatefulWidget {
   const FootprintPage({super.key, this.visible = false});
 
@@ -25,7 +24,7 @@ class _FootprintPageState extends State<FootprintPage> {
 
   List<FootprintRegion> _regions = [];
   bool _loading = true;
-  bool _mapMode = false;
+  int _limit = DeviceProfile.lowEnd ? 800 : 3000;
   String? _error;
   final _counts = ValueNotifier((done: 0, total: 0));
   bool _started = false;
@@ -71,9 +70,9 @@ class _FootprintPageState extends State<FootprintPage> {
       if (!access.canRead) access = await permission.requestForFootprint();
       if (!mounted || run != _run) return;
       if (!access.canRead) throw Exception('请在系统设置中允许读取照片位置');
-      final limit = DeviceProfile.lowEnd ? 800 : 3000;
+
       final regions = await _repo.scan(
-        scanLimit: limit,
+        scanLimit: _limit,
         onProgress: (done, total) {
           if (mounted && run == _run) {
             _counts.value = (done: done, total: total);
@@ -101,33 +100,76 @@ class _FootprintPageState extends State<FootprintPage> {
   Widget build(BuildContext context) {
     final c = context.c;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 8),
-        PageHeader(
-          title: '足迹',
-          subtitle: _loading
-              ? '正在读取照片位置'
-              : '${_regions.length} 个地区 · ${_fmt(_totalPhotos + _totalVideos)} 个回忆',
-          badge: !_loading,
+    final dark = context.isDark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [Color(0xff123335), Color(0xff172329), Color(0xff193632)]
+              : const [Color(0xffdef3ef), Color(0xfff8f7ee), Color(0xffe1eff8)],
         ),
-        const SizedBox(height: 14),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-          child: Row(
-            children: [
-              _Segmented(
-                on: _mapMode,
-                onChanged: (v) => setState(() => _mapMode = v),
+      ),
+      child: CustomPaint(
+        painter: _Hills(dark: dark),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 12, 70, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '足迹',
+                          style: AppText.h1Small(c).copyWith(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _loading
+                              ? '正在读取拍摄地点'
+                              : '走过 ${_regions.length} 个地区  ·  ${_fmt(_totalPhotos + _totalVideos)} 个回忆',
+                          style: AppText.sub(c).copyWith(
+                            color: c.ink2,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!_loading)
+                    GlassIconButton(
+                      onTap: _refresh,
+                      tooltip: '重新扫描',
+                      icon: Icons.refresh_rounded,
+                    ),
+                ],
               ),
-            ],
-          ),
+            ),
+            Expanded(child: _buildBody(c)),
+          ],
         ),
-        const SizedBox(height: 18),
-        Expanded(child: _buildBody(c)),
-      ],
+      ),
     );
+  }
+
+  Future<void> _refresh() {
+    _repo.reset();
+    return _scan();
+  }
+
+  void _more() {
+    _limit += DeviceProfile.lowEnd ? 800 : 3000;
+    _scan();
   }
 
   String _fmt(int n) => n.toString().replaceAllMapped(
@@ -145,7 +187,7 @@ class _FootprintPageState extends State<FootprintPage> {
           label: counts.total == 0
               ? '读取照片位置'
               : '已查看 ${counts.done} / ${counts.total}',
-          hint: '根据照片中的位置信息整理旅程',
+          hint: '仅在本机整理照片和视频的拍摄地点',
         ),
       );
     }
@@ -208,15 +250,15 @@ class _FootprintPageState extends State<FootprintPage> {
               Text('还没有足迹', style: AppText.h1Small(c).copyWith(fontSize: 22)),
               const SizedBox(height: 10),
               Text(
-                '照片里没有位置信息，或\n还没在同一个地方拍够 2 张',
+                '未找到带位置的照片或视频，\n可检查相机是否保存拍摄地点。',
                 style: AppText.sub(c),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),
               GestureDetector(
-                onTap: _scan,
+                onTap: _repo.hasMore ? _more : _refresh,
                 child: Text(
-                  '重新扫描',
+                  _repo.hasMore ? '继续查找更早的足迹' : '重新扫描',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -230,227 +272,66 @@ class _FootprintPageState extends State<FootprintPage> {
       );
     }
 
-    return _mapMode ? _buildMap(c) : JourneyTimeline(regions: _regions);
-  }
-
-  Widget _buildMap(AppColors c) {
-    // 计算经纬度范围，做等距投影
-    var minLat = 90.0, maxLat = -90.0, minLng = 180.0, maxLng = -180.0;
-    for (final r in _regions) {
-      minLat = r.lat < minLat ? r.lat : minLat;
-      maxLat = r.lat > maxLat ? r.lat : maxLat;
-      minLng = r.lng < minLng ? r.lng : minLng;
-      maxLng = r.lng > maxLng ? r.lng : maxLng;
-    }
-    // 留边距，避免单点时除零
-    final latSpan = (maxLat - minLat).clamp(1.0, 90.0);
-    final lngSpan = (maxLng - minLng).clamp(1.0, 180.0);
-
-    return LayoutBuilder(
-      builder: (context, box) {
-        return Stack(
-          children: [
-            // 地图底
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      c.accent.withValues(alpha: 0.10),
-                      c.paper,
-                      c.accent.withValues(alpha: 0.06),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            // 网格线
-            Positioned.fill(
-              child: CustomPaint(
-                painter: _GridPainter(color: c.ink.withValues(alpha: 0.06)),
-              ),
-            ),
-            // 点位
-            for (final r in _regions)
-              Positioned(
-                left: 26 + (r.lng - minLng) / lngSpan * (box.maxWidth - 52),
-                top: 20 + (maxLat - r.lat) / latSpan * (box.maxHeight - 80),
-                child: _MapPin(region: r),
-              ),
-            // 左上角说明
-            Positioned(
-              left: AppSpace.pageH,
-              bottom: 16,
-              child: GlassCard(
-                radius: 12,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Text(
-                  '共 ${_regions.length} 个地区',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: c.ink2,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+    return JourneyTimeline(
+      regions: _regions,
+      onRefresh: _refresh,
+      onMore: _repo.hasMore ? _more : null,
     );
   }
 }
 
-class _MapPin extends StatelessWidget {
-  const _MapPin({required this.region});
-  final FootprintRegion region;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: c.ink,
-            borderRadius: BorderRadius.circular(9),
-            boxShadow: [
-              BoxShadow(
-                color: c.shadow.withValues(alpha: 0.4),
-                blurRadius: 12,
-                offset: const Offset(0, 5),
-              ),
-            ],
-          ),
-          child: Text(
-            '${region.total}',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              color: c.paper,
-            ),
-          ),
-        ),
-        const SizedBox(height: 3),
-        Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.white, width: 2.5),
-            boxShadow: [
-              BoxShadow(
-                color: c.shadow.withValues(alpha: 0.35),
-                blurRadius: 14,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: region.coverItems.isNotEmpty
-                ? MediaThumb(
-                    item: region.coverItems.first,
-                    size: DeviceProfile.thumbCover,
-                  )
-                : ColoredBox(color: c.accent.withValues(alpha: 0.2)),
-          ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          region.name,
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-            color: c.ink2,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _GridPainter extends CustomPainter {
-  _GridPainter({required this.color});
-  final Color color;
-
+/// 山脊与飞鸟固定在可视区域，列表滚动时不需要解码背景图。
+class _Hills extends CustomPainter {
+  const _Hills({required this.dark});
+  final bool dark;
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    const step = 56.0;
-    for (var x = 0.0; x < size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), p);
+    final w = size.width, h = size.height;
+    final paint = Paint()
+      ..color = const Color(0xffffca79).withValues(alpha: dark ? .12 : .31);
+    final sun = Offset(.60 * w, 49);
+    canvas.drawCircle(sun, 22, paint);
+    paint
+      ..color = (dark ? Colors.white : const Color(0xff185454)).withValues(
+        alpha: .49,
+      )
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.6;
+    for (final offset in [
+      const Offset(-24, 1),
+      const Offset(-9, -8),
+      const Offset(3, 6),
+    ]) {
+      final point = sun + offset;
+      canvas.drawPath(
+        Path()
+          ..moveTo(point.dx, point.dy)
+          ..relativeQuadraticBezierTo(4, -2, 7, 2)
+          ..relativeQuadraticBezierTo(2, -4, 7, -5),
+        paint,
+      );
     }
-    for (var y = 0.0; y < size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+    paint.style = PaintingStyle.fill;
+    canvas.save();
+    for (var i = 0; i < 3; i++) {
+      final y = h * (.75 + i * .09);
+      final hill = Path()
+        ..moveTo(0, y)
+        ..quadraticBezierTo(.21 * w, y - 115, .41 * w, y - 44)
+        ..cubicTo(.65 * w, y + 34, .79 * w, y - 118, w, y - 80)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      paint.color = (dark ? const Color(0xff8abfca) : const Color(0xff368799))
+          .withValues(alpha: .05 + i * .027);
+      canvas.drawPath(hill, paint);
+      canvas.translate(w, 0);
+      canvas.scale(-1, 1);
     }
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _GridPainter old) => old.color != color;
-}
-
-class _Segmented extends StatelessWidget {
-  const _Segmented({required this.on, required this.onChanged});
-  final bool on;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassCard(
-      radius: 16,
-      padding: const EdgeInsets.all(4),
-      child: SizedBox(
-        height: 38,
-        width: 150,
-        child: Row(
-          children: [
-            _seg(context, '足迹', !on, () => onChanged(false)),
-            _seg(context, '地图', on, () => onChanged(true)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _seg(
-    BuildContext context,
-    String label,
-    bool active,
-    VoidCallback tap,
-  ) {
-    final c = context.c;
-    return Expanded(
-      child: GestureDetector(
-        onTap: tap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          decoration: BoxDecoration(
-            color: active ? c.ink : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: active ? c.paper : c.ink2,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  bool shouldRepaint(_Hills oldDelegate) => oldDelegate.dark != dark;
 }

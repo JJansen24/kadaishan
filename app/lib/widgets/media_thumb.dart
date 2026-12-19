@@ -68,7 +68,11 @@ class _MediaThumbState extends State<MediaThumb> {
     if (!_loading) return;
     _bytes = thumbCache.getLargestBelow(widget.item.id, widget.size);
 
-    final data = await CachedThumbLoader.load(widget.item, widget.size);
+    final data = await thumbCache.load(
+      widget.item,
+      widget.size,
+      needed: () => mounted && reqId == _requestId,
+    );
     if (!mounted || reqId != _requestId) return;
     if (data != null) {
       setState(() {
@@ -108,10 +112,7 @@ class _MediaThumbState extends State<MediaThumb> {
   }
 
   Widget _videoBadge() {
-    final secs = (widget.item.durationMs / 1000).round();
-    final label = secs >= 60
-        ? '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}'
-        : '0:${secs.toString().padLeft(2, '0')}';
+    final label = mediaDuration(widget.item.durationMs);
     return Positioned(
       right: 8,
       bottom: 8,

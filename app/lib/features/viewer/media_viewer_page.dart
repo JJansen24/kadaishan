@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/media_item.dart';
 import '../../data/services/thumb_cache.dart';
 import '../../widgets/media_thumb.dart';
+import 'video_viewer_page.dart';
 
 /// 图片查看器 —— 全屏看大图
 ///
@@ -83,7 +84,11 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       });
     }
 
-    final data = await CachedThumbLoader.load(widget.item, target);
+    final data = await thumbCache.load(
+      widget.item,
+      target,
+      needed: () => mounted && _target == target,
+    );
     if (!mounted || target != _target) return;
     if (data != null) {
       setState(() {
@@ -271,7 +276,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                             Expanded(
                               child: _ActionBtn(
                                 icon: Icons.close_rounded,
-                                label: '删除',
+                                label: '待删',
                                 color: const Color(0xFFE8536A),
                                 onTap: () {
                                   Navigator.of(context).maybePop();
@@ -389,9 +394,23 @@ Future<void> openMediaViewer(
   Object? heroTag,
   VoidCallback? onDelete,
   VoidCallback? onKeep,
-}) {
-  return Navigator.of(context).push(
-    PageRouteBuilder(
+}) async {
+  if (item.isVideo) {
+    final action = await Navigator.of(context).push<VideoAction>(
+      MaterialPageRoute(
+        builder: (_) => VideoViewerPage(
+          item: item,
+          canDecide: onDelete != null && onKeep != null,
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    if (action == VideoAction.mark) onDelete?.call();
+    if (action == VideoAction.keep) onKeep?.call();
+    return;
+  }
+  await Navigator.of(context).push<void>(
+    PageRouteBuilder<void>(
       opaque: false,
       barrierColor: Colors.black,
       transitionDuration: const Duration(milliseconds: 260),

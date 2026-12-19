@@ -57,7 +57,7 @@ class ResumeBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '看到第 ${progress.cursor} 张 · 已标 ${progress.markedCount} 张 · $ago',
+                  '看到第 ${progress.cursor} 项 · 已标 ${progress.markedCount} 项 · $ago',
                   style: TextStyle(fontSize: 11.5, color: c.ink3),
                 ),
               ],

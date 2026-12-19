@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../widgets/glass.dart';
+import '../../../data/models/media_item.dart';
 
 /// 完成战报 —— 一轮整理结束后的结果页
 class ReportView extends StatelessWidget {
@@ -16,6 +17,7 @@ class ReportView extends StatelessWidget {
     required this.approxMb,
     required this.duration,
     required this.onNextRound,
+    this.onUndo,
     required this.onViewTrash,
   });
 
@@ -25,12 +27,14 @@ class ReportView extends StatelessWidget {
   final double approxMb;
   final Duration duration;
   final VoidCallback onNextRound;
+  final VoidCallback? onUndo;
   final VoidCallback onViewTrash;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     final kept = total - deleted;
+    final space = formatBytes((approxMb * (1 << 20)).round()).split(' ');
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
@@ -40,13 +44,13 @@ class ReportView extends StatelessWidget {
           _Ring(
             progress: total == 0 ? 0 : kept / total,
             value: '$total',
-            label: '本轮已过完',
+            label: '本轮已整理',
           ),
           const SizedBox(height: 30),
           Text('这一轮，清爽了', style: AppText.h1Small(c)),
           const SizedBox(height: 12),
           Text(
-            '已整理 $total 张，保留 $kept 张，其中收藏 $favorites 张',
+            '已整理 $total 项，保留 $kept 项，其中收藏 $favorites 项',
             style: AppText.sub(c),
             textAlign: TextAlign.center,
           ),
@@ -57,7 +61,7 @@ class ReportView extends StatelessWidget {
                 child: _Stat(
                   label: '整理',
                   value: '$total',
-                  unit: '张',
+                  unit: '项',
                   color: c.ink,
                 ),
               ),
@@ -66,7 +70,7 @@ class ReportView extends StatelessWidget {
                 child: _Stat(
                   label: '待删',
                   value: '$deleted',
-                  unit: '张',
+                  unit: '项',
                   color: c.danger,
                 ),
               ),
@@ -78,10 +82,8 @@ class ReportView extends StatelessWidget {
               Expanded(
                 child: _Stat(
                   label: '预计可释放',
-                  value: approxMb >= 1024
-                      ? (approxMb / 1024).toStringAsFixed(1)
-                      : approxMb.toStringAsFixed(1),
-                  unit: approxMb >= 1024 ? 'GB' : 'MB',
+                  value: space.first,
+                  unit: space.last,
                   color: c.ink,
                 ),
               ),
@@ -97,7 +99,13 @@ class ReportView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 24),
-          // 进待删箱确认
+          if (onUndo != null)
+            TextButton.icon(
+              onPressed: onUndo,
+              icon: const Icon(Icons.undo_rounded),
+              label: const Text('撤销上次操作'),
+            ),
+          const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
             child: GestureDetector(

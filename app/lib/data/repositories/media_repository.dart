@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../models/media_item.dart';
@@ -31,6 +34,31 @@ class MediaRepository {
   Future<List<AlbumItem>> loadAlbums({
     RequestType type = RequestType.common,
   }) async {
+    if (Platform.isAndroid && type == RequestType.common) {
+      try {
+        final rows = await const MethodChannel('cn.fanpian/round')
+            .invokeListMethod<Map<Object?, Object?>>('albums');
+        if (rows != null) {
+          final albums = rows.map((r) {
+            final cover = MediaItem.fromStore(
+              r['cover'] as Map<Object?, Object?>,
+            );
+            return AlbumItem(
+              id: r['id'] as String,
+              name: r['name'] as String,
+              count: r['count'] as int,
+              cover: cover,
+              lastModified: cover.createdAt,
+            );
+          }).toList();
+          return albums..sort((a, b) => b.count.compareTo(a.count));
+        }
+      } on PlatformException {
+        // 兼容不提供 bucket_display_name 等字段的系统。
+      } on MissingPluginException {
+        // 使用 photo_manager。
+      }
+    }
     final paths = await PhotoManager.getAssetPathList(
       type: type,
       onlyAll: false,
@@ -106,6 +134,49 @@ class MediaRepository {
         filterOption: buildFilter(sort, days: days),
       );
     } catch (_) {
+      return null;
+    }
+  }
+
+  /// 卡片走原生批量查询，避免每一轮都从第 0 页开始解包已看过的媒体。
+  /// 不支持此通道的环境沿用 photo_manager 分页查询。
+  Future<List<MediaItem>?> readRound({
+    required MediaFilter filter,
+    required SortMode sort,
+    required int days,
+    required int limit,
+    required Set<String> excluded,
+    required List<String> ids,
+    String? album,
+    int offset = 0,
+  }) async {
+    if (!Platform.isAndroid) return null;
+    const channel = MethodChannel('cn.fanpian/round');
+    final now = DateTime.now();
+    try {
+      final rows = await channel.invokeListMethod<Map<Object?, Object?>>(
+        'read',
+        {
+          'filter': filter.name,
+          if (offset > 0) 'offset': offset,
+          'sort': sort.name,
+          'limit': limit,
+          'excluded': excluded.toList(),
+          'album': album,
+          'ids': ids,
+          if (days > 0)
+            'since': DateTime(
+              now.year,
+              now.month,
+              now.day - days + 1,
+            ).millisecondsSinceEpoch,
+        },
+      );
+      return rows?.map(MediaItem.fromStore).toList();
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      if (sort == SortMode.largest) rethrow;
       return null;
     }
   }

@@ -1,27 +1,42 @@
 import 'package:photo_manager/photo_manager.dart';
 
+String mediaDuration(int milliseconds) {
+  final duration = Duration(milliseconds: milliseconds);
+  String digits(int n) => n.toString().padLeft(2, '0');
+  final hours = duration.inHours;
+  final minutes = duration.inMinutes.remainder(60);
+  return '${hours > 0 ? "$hours:${digits(minutes)}" : "$minutes"}:${digits(duration.inSeconds.remainder(60))}';
+}
+
+String formatBytes(int bytes) {
+  if (bytes >= 1 << 30) return '${(bytes / (1 << 30)).toStringAsFixed(2)} GB';
+  if (bytes >= 1 << 20) return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
+  return '${(bytes / 1024).ceil()} KB';
+}
+
 /// 媒体类型筛选
 enum MediaFilter { all, photo, video, screenshot, selfie }
 
 extension MediaFilterLabel on MediaFilter {
   String get label => switch (this) {
-        MediaFilter.all => '全部',
-        MediaFilter.photo => '照片',
-        MediaFilter.video => '视频',
-        MediaFilter.screenshot => '截图',
-        MediaFilter.selfie => '自拍',
-      };
+    MediaFilter.all => '全部',
+    MediaFilter.photo => '照片',
+    MediaFilter.video => '视频',
+    MediaFilter.screenshot => '截图',
+    MediaFilter.selfie => '自拍',
+  };
 }
 
 /// 排序方式
-enum SortMode { newest, oldest, random }
+enum SortMode { newest, oldest, random, largest }
 
 extension SortModeLabel on SortMode {
   String get label => switch (this) {
-        SortMode.newest => '最新优先',
-        SortMode.oldest => '最早优先',
-        SortMode.random => '随机顺序',
-      };
+    SortMode.newest => '最新优先',
+    SortMode.oldest => '最早优先',
+    SortMode.random => '随机顺序',
+    SortMode.largest => '大文件优先',
+  };
 }
 
 /// 一条媒体（照片/视频）的领域模型
@@ -38,6 +53,7 @@ class MediaItem {
     required this.height,
     required this.durationMs,
     required this.title,
+    this.sizeBytes,
   });
 
   final String id;
@@ -48,6 +64,7 @@ class MediaItem {
   final int height;
   final int durationMs;
   final String? title;
+  final int? sizeBytes;
 
   double get aspectRatio => height == 0 ? 1 : width / height;
   bool get isTall => aspectRatio < 0.9;
@@ -60,15 +77,43 @@ class MediaItem {
   String get monthLabel => '${createdAt.year} 年 ${createdAt.month} 月';
 
   factory MediaItem.fromAsset(AssetEntity a) => MediaItem(
-        id: a.id,
-        asset: a,
-        createdAt: a.createDateTime,
-        isVideo: a.type == AssetType.video,
-        width: a.width,
-        height: a.height,
-        durationMs: a.duration * 1000,
-        title: a.title,
-      );
+    id: a.id,
+    asset: a,
+    createdAt: a.createDateTime,
+    isVideo: a.type == AssetType.video,
+    width: a.width,
+    height: a.height,
+    durationMs: a.duration * 1000,
+    title: a.title,
+  );
+
+  factory MediaItem.fromStore(Map<Object?, Object?> row) {
+    final video = row['video'] == true;
+    final created = row['created'] as int;
+    final duration = row['duration'] as int;
+    final asset = AssetEntity(
+      id: row['id'] as String,
+      typeInt: video ? AssetType.video.index : AssetType.image.index,
+      width: row['width'] as int,
+      height: row['height'] as int,
+      duration: duration ~/ 1000,
+      orientation: row['orientation'] as int,
+      createDateSecond: created ~/ 1000,
+      modifiedDateSecond: row['modified'] as int,
+      title: row['title'] as String?,
+    );
+    return MediaItem(
+      id: asset.id,
+      asset: asset,
+      isVideo: video,
+      width: asset.orientatedWidth,
+      height: asset.orientatedHeight,
+      durationMs: duration,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(created),
+      title: asset.title,
+      sizeBytes: row['bytes'] as int,
+    );
+  }
 
   /// 按 id 反查（待删箱里只存了 id）
   static Future<MediaItem?> byId(String id) async {

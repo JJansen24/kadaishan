@@ -13,6 +13,7 @@ class OrganizeProgress {
     this.queueIds = const [],
     required this.markedIds,
     required this.favIds,
+    this.addedFavorites = const [],
     required this.seenIds,
     required this.filter,
     required this.sort,
@@ -25,6 +26,7 @@ class OrganizeProgress {
   final List<String> queueIds;
   final List<String> markedIds;
   final List<String> favIds;
+  final List<String> addedFavorites;
 
   /// 已经滑过的 id（即使用户选了"保留"也记住）
   final Set<String> seenIds;
@@ -39,6 +41,7 @@ class OrganizeProgress {
     'queue': queueIds,
     'marked': markedIds,
     'fav': favIds,
+    'addedFavorites': addedFavorites,
     if (includeSeen) 'seen': seenIds.toList(),
     'filter': filter,
     'sort': sort,
@@ -51,6 +54,7 @@ class OrganizeProgress {
     queueIds: (j['queue'] as List?)?.cast<String>() ?? const [],
     markedIds: (j['marked'] as List).cast<String>(),
     favIds: (j['fav'] as List).cast<String>(),
+    addedFavorites: (j['addedFavorites'] as List?)?.cast<String>() ?? const [],
     seenIds: (j['seen'] as List).cast<String>().toSet(),
     filter: j['filter'] as String,
     sort: j['sort'] as String,
@@ -135,5 +139,33 @@ class ProgressStore {
   Future<void> clearSeen() async {
     final sp = await SharedPreferences.getInstance();
     await sp.remove(_seenKey);
+  }
+}
+
+/// 本地收藏独立于轮次，只保存媒体 ID，不修改系统相册。
+class FavoriteStore {
+  static const _key = 'organize_favorites_v1';
+  static Future<List<String>> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList(_key) ?? const [];
+  }
+
+  FavoriteStore(this._prefs);
+  final SharedPreferences _prefs;
+
+  /// 已经收藏过的项目无需写入，撤销本轮操作也应保留其收藏状态。
+  Future<void>? add(String id) {
+    final ids = _prefs.getStringList(_key) ?? const <String>[];
+    if (ids.contains(id)) return null;
+    return _prefs.setStringList(_key, [...ids, id]);
+  }
+
+  static Future<void> remove(Iterable<String> ids) async {
+    if (ids.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final before = prefs.getStringList(_key) ?? const [];
+    final removed = ids.toSet();
+    final after = before.where((id) => !removed.contains(id)).toList();
+    if (after.length != before.length) await prefs.setStringList(_key, after);
   }
 }

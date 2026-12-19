@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 
 class GlassTabBar extends StatelessWidget {
@@ -18,13 +17,14 @@ class GlassTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.pageH, 4, AppSpace.pageH, 10),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: c.glassLine)),
+      ),
       child: Material(
-        color: context.isDark ? c.glass : c.ink,
-        borderRadius: BorderRadius.circular(AppRadius.tabbar),
+        color: Colors.transparent,
         child: SizedBox(
-          height: 66,
+          height: 68,
           child: Row(
             children: [
               for (var i = 0; i < items.length; i++)
@@ -38,18 +38,29 @@ class GlassTabBar extends StatelessWidget {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(
-                            i == index ? items[i].$2 : items[i].$1,
-                            color: i == index ? c.accent : Colors.white70,
-                            size: 23,
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            decoration: BoxDecoration(
+                              color: i == index
+                                  ? c.accent.withValues(alpha: .32)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            height: 31,
+                            width: 54,
+                            child: Icon(
+                              i == index ? items[i].$2 : items[i].$1,
+                              color: i == index ? c.ink : c.ink3,
+                              size: 23,
+                            ),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 3),
                           Text(
                             items[i].$3,
                             style: TextStyle(
                               height: 1.15,
-                              fontSize: 11,
-                              color: i == index ? c.accent : Colors.white70,
+                              fontSize: 12,
+                              color: i == index ? c.ink : c.ink3,
                               fontWeight: i == index
                                   ? FontWeight.w700
                                   : FontWeight.w500,

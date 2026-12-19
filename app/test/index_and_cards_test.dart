@@ -14,6 +14,7 @@ import 'package:fanpian/data/services/similarity.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
 import 'package:fanpian/features/organize/organize_controller.dart';
 import 'package:fanpian/features/organize/widgets/report_sheet.dart';
+import 'package:fanpian/features/organize/widgets/round_grid.dart';
 import 'package:fanpian/features/organize/widgets/swipe_card_stack.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -55,9 +56,217 @@ class _Library extends MediaRepository {
   }
 }
 
+MediaItem video(String id) => MediaItem.fromStore({
+  'id': id,
+  'video': true,
+  'width': 1920,
+  'height': 1080,
+  'orientation': 90,
+  'title': 'demo.mp4',
+  'duration': 3661000,
+  'bytes': 5 << 30,
+  'created': 1700000000000,
+  'modified': 1700000001,
+});
+
+class _DirectLibrary extends _Library {
+  _DirectLibrary(super.items);
+
+  @override
+  Future<List<MediaItem>?> readRound({
+    required MediaFilter filter,
+    required SortMode sort,
+    required int days,
+    required int limit,
+    required Set<String> excluded,
+    required List<String> ids,
+    String? album,
+    int offset = 0,
+  }) async {
+    final result = items
+        .where(
+          (item) =>
+              !excluded.contains(item.id) &&
+              (ids.isEmpty || ids.contains(item.id)) &&
+              (filter == MediaFilter.all ||
+                  item.isVideo == (filter == MediaFilter.video)),
+        )
+        .toList();
+    if (sort == SortMode.largest) {
+      result.sort((a, b) => (b.sizeBytes ?? 0).compareTo(a.sizeBytes ?? 0));
+    }
+    return result.take(limit).toList();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('快速滚动跳过过期缩略图，共享请求仍有可见使用者时只解码一次', () async {
+    final gate = Completer<void>();
+    final reads = <String>[];
+    final cache = ThumbCache(
+      loader: (item, size) async {
+        reads.add(item.id);
+        await gate.future;
+        return Uint8List.fromList([1]);
+      },
+    );
+    final pending = [
+      for (var i = 0; i < 4; i++) cache.load(photo('first$i'), 256),
+    ];
+    var visible = true;
+    pending.add(cache.load(photo('old'), 256, needed: () => visible));
+    pending.add(cache.load(photo('both'), 256, needed: () => visible));
+    await Future<void>.delayed(Duration.zero);
+    visible = false;
+    pending.add(cache.load(photo('both'), 256, needed: () => true));
+    gate.complete();
+    final result = await Future.wait(pending);
+    expect(reads, isNot(contains('old')));
+    expect(reads.where((id) => id == 'both'), hasLength(1));
+    expect(result[4], isNull);
+    expect(result[5], same(result[6]));
+    expect(await cache.load(photo('old'), 256), isNotNull);
+  });
+
+  test('长视频沿用原始字节数、时长与旋转方向', () {
+    final clip = video('200');
+    expect(clip.asset.type, AssetType.video);
+    expect(clip.width, 1080);
+    expect(clip.height, 1920);
+    expect(mediaDuration(clip.durationMs), '1:01:01');
+    expect(mediaDuration(92000), '1:32');
+    expect(formatBytes(clip.sizeBytes!), '5.00 GB');
+    expect(formatBytes(4700), '5 KB');
+  });
+
+  test('混合批量待删、单项保留和连续撤销恢复顺序', () async {
+    final repo = _DirectLibrary([
+      photo('0'),
+      photo('1'),
+      video('2'),
+      photo('3'),
+      photo('4'),
+    ]);
+    final c = OrganizeController(repo: repo);
+    addTearDown(c.dispose);
+    await c.init();
+    await c.keep();
+    await c.decideBatch({'0', '2', '4', '不存在'}, mark: true);
+    expect(c.seen, 3);
+    expect(c.markedBytes, (5 << 30) + (3 << 20));
+    expect(c.trash.count, 2);
+    expect(c.currentItem!.id, '1');
+    await c.keep();
+    expect(c.currentItem!.id, '3');
+    await c.undo();
+    await c.undo();
+    expect(c.seen, 1);
+    expect(c.queueSnapshot, repo.items);
+    expect(c.seenCount, 1);
+    expect(c.trash.count, 0);
+    expect(repo.pages, 0);
+  });
+
+  test('全选待删或保留均可从结束页撤销，复看跳过待删内容', () async {
+    final c = OrganizeController(repo: _Library([photo('0'), video('1')]));
+    addTearDown(c.dispose);
+    await c.init();
+    for (final mark in [true, false]) {
+      await c.decideBatch({'0', '1'}, mark: mark);
+      expect(c.stage, OrganizeStage.finished);
+      expect(c.trash.count, mark ? 2 : 0);
+      await c.undo();
+      expect(c.stage, OrganizeStage.swiping);
+      expect(c.seen, 0);
+      expect(c.trash.count, 0);
+    }
+    await c.keep();
+    await c.markDelete();
+    await c.nextRound();
+    expect(c.stage, OrganizeStage.empty);
+    await c.reviewAgain();
+    expect(c.total, 1);
+    expect(c.currentItem!.id, '0');
+  });
+
+  test('切换类型、大文件优先、视频断点恢复和撤销新增收藏', () async {
+    final repo = _DirectLibrary([photo('0'), video('1'), video('2')]);
+    final c = OrganizeController(repo: repo);
+    await c.init();
+    await c.configure(16, SortMode.largest, false, 0);
+    expect(c.currentItem!.isVideo, isTrue);
+    await c.changeFilter(MediaFilter.photo);
+    expect(c.total, 1);
+    await c.changeFilter(MediaFilter.video);
+    expect(c.total, 2);
+    await c.favorite();
+    await c.flush();
+    c.dispose();
+    expect(await FavoriteStore.load(), ['1']);
+    final restored = OrganizeController(repo: repo);
+    addTearDown(restored.dispose);
+    await restored.init();
+    expect(restored.filter, MediaFilter.video);
+    await restored.resume();
+    expect(restored.currentItem!.id, '2');
+    await restored.undo();
+    expect(await FavoriteStore.load(), isEmpty);
+    await restored.favorite();
+    await restored.keep();
+    await restored.nextRound();
+    expect(await FavoriteStore.load(), ['1']);
+    await restored.reviewAgain();
+    await restored.favorite();
+    await restored.undo();
+    expect(await FavoriteStore.load(), ['1']);
+  });
+
+  testWidgets('小屏批量选择只提交勾选的视频', (tester) async {
+    tester.view.physicalSize = const Size(320, 540);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final id in ['0', '1']) {
+      thumbCache.put(id, 2048, makePhoto());
+    }
+    addTearDown(thumbCache.clear);
+    RoundSelection? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                selected = await Navigator.push<RoundSelection>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RoundGrid(items: [photo('0'), video('1')]),
+                  ),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全选'));
+    await tester.pump();
+    await tester.tapAt(tester.getCenter(find.byType(Hero).first));
+    await tester.pump();
+    expect(find.textContaining('5.00 GB'), findsOneWidget);
+    await tester.tap(find.text('移入待删箱'));
+    await tester.pumpAndSettle();
+    expect(selected?.ids, {'1'});
+    expect(selected?.mark, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   test('64 位指纹使用无符号位计数', () {
     expect(PerceptualHash.distance(-1, 0), 64);

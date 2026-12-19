@@ -19,14 +19,22 @@ import '../models/media_item.dart';
 /// ⚠️ 历史 bug：早期 key 只有 assetId，导致 180px 的小图被
 /// 720px 的卡片请求命中，画面糊成一片。现在 key = id@size。
 class ThumbCache {
-  ThumbCache({this.maxBytes = 48 * 1024 * 1024});
+  ThumbCache({this.maxBytes = 48 * 1024 * 1024, this.loader = _thumbnail});
+  final Future<Uint8List?> Function(MediaItem, int) loader;
+
+  static Future<Uint8List?> _thumbnail(MediaItem item, int size) =>
+      item.asset.thumbnailDataWithSize(ThumbnailSize.square(size), quality: 85);
 
   /// 缓存总预算（字节）。按字节而非条数，因为不同尺寸档位大小差异极大。
   final int maxBytes;
 
   final _map = <String, Uint8List>{};
   final _sizes = <String, Set<int>>{};
-  final _pending = <String, Future<Uint8List?>>{};
+  final _pending =
+      <
+        String,
+        ({Future<Uint8List?> result, List<bool Function()> consumers})
+      >{};
   final _waiters = Queue<Completer<void>>();
   int _active = 0;
   int _epoch = 0;
@@ -90,11 +98,23 @@ class ThumbCache {
   }
 
   /// 前台与预取共用一个请求，同一档在途只读一次。
-  Future<Uint8List?> load(MediaItem item, int size) {
+  Future<Uint8List?> load(MediaItem item, int size, {bool Function()? needed}) {
     final cached = getAtLeast(item.id, size);
     if (cached != null) return Future.value(cached);
     final key = keyOf(item.id, size);
-    return _pending.putIfAbsent(key, () => _fetch(item, size, key, _epoch));
+    final consumer = needed ?? () => true;
+    final existing = _pending[key];
+    if (existing != null) {
+      existing.consumers.add(consumer);
+      return existing.result;
+    }
+    final consumers = [consumer];
+    final epoch = _epoch;
+    final result = Future.microtask(
+      () => _fetch(item, size, key, epoch, consumers),
+    );
+    _pending[key] = (result: result, consumers: consumers);
+    return result;
   }
 
   Future<Uint8List?> _fetch(
@@ -102,6 +122,7 @@ class ThumbCache {
     int size,
     String key,
     int epoch,
+    List<bool Function()> consumers,
   ) async {
     if (_active >= DeviceProfile.thumbConcurrency) {
       final ready = Completer<void>();
@@ -111,11 +132,9 @@ class ThumbCache {
       _active++;
     }
     try {
-      if (_epoch != epoch) return null;
-      final bytes = await item.asset.thumbnailDataWithSize(
-        ThumbnailSize.square(size),
-        quality: 85,
-      );
+      // 多个卡片和网格可能同时等待同一张图。仅在全部离屏时跳过原生解码。
+      if (_epoch != epoch || !consumers.any((needed) => needed())) return null;
+      final bytes = await loader(item, size);
       if (bytes != null && epoch == _epoch) put(item.id, size, bytes);
       return bytes;
     } catch (_) {
@@ -158,7 +177,7 @@ class ThumbPreloader {
 
     for (var i = cursor; i <= cursor + ahead && i < queue.length; i++) {
       if (gen != _generation) return;
-      await cache.load(queue[i], sz);
+      await cache.load(queue[i], sz, needed: () => gen == _generation);
     }
   }
 
@@ -172,12 +191,6 @@ class ThumbPreloader {
 final thumbCache = ThumbCache(
   maxBytes: DeviceProfile.lowEnd ? 28 * 1024 * 1024 : 48 * 1024 * 1024,
 );
-
-/// 让 MediaThumb 能复用缓存
-class CachedThumbLoader {
-  static Future<Uint8List?> load(MediaItem item, int size) =>
-      thumbCache.load(item, size);
-}
 
 /// 分页加载器 —— 供列表/网格复用
 class PagedMediaLoader {

@@ -1,389 +1,525 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
-import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/footprint_repository.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../viewer/media_viewer_page.dart';
 
-/// 旅程轴 —— 左侧虚线 + 品牌色节点，每站一个地区
-/// 整页连续滚动，末尾内容被底部玻璃栏半遮（刻意，暗示可继续下滑）
+const _seals = {
+  '北京': '京',
+  '天津': '津',
+  '河北': '冀',
+  '山西': '晋',
+  '内蒙古': '蒙',
+  '辽宁': '辽',
+  '吉林': '吉',
+  '黑龙江': '黑',
+  '上海': '沪',
+  '江苏': '苏',
+  '浙江': '浙',
+  '安徽': '皖',
+  '福建': '闽',
+  '江西': '赣',
+  '山东': '鲁',
+  '河南': '豫',
+  '湖北': '鄂',
+  '湖南': '湘',
+  '广东': '粤',
+  '广西': '桂',
+  '海南': '琼',
+  '重庆': '渝',
+  '四川': '川',
+  '贵州': '黔',
+  '云南': '滇',
+  '西藏': '藏',
+  '陕西': '陕',
+  '甘肃': '甘',
+  '青海': '青',
+  '宁夏': '宁',
+  '新疆': '新',
+  '台湾': '台',
+  '香港': '港',
+  '澳门': '澳',
+};
+const _inks = [
+  Color(0xff137864),
+  Color(0xffae5037),
+  Color(0xff356caa),
+  Color(0xff865581),
+  Color(0xff8d6625),
+];
+
+String _month(DateTime date) =>
+    '${date.year}.${date.month.toString().padLeft(2, '0')}';
+String _count(FootprintRegion r) => [
+  if (r.photos > 0) '${r.photos} 张照片',
+  if (r.videos > 0) '${r.videos} 段视频',
+].join('  ·  ');
+
 class JourneyTimeline extends StatelessWidget {
-  const JourneyTimeline({super.key, required this.regions});
-
+  const JourneyTimeline({
+    super.key,
+    required this.regions,
+    required this.onRefresh,
+    this.onMore,
+  });
   final List<FootprintRegion> regions;
-
+  final Future<void> Function() onRefresh;
+  final VoidCallback? onMore;
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(
-        left: AppSpace.pageH,
-        right: AppSpace.pageH,
-        bottom: 28,
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            left: 6.5,
-            top: 14,
-            bottom: 48,
-            child: CustomPaint(
-              size: const Size(2, double.infinity),
-              painter: _DashPainter(
-                color: context.c.ink3.withValues(alpha: 0.45),
+    final c = context.c;
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView.builder(
+        key: const PageStorageKey('footprints'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: regions.length + 1,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        itemBuilder: (context, index) {
+          if (index == regions.length) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 22),
+              child: Center(
+                child: onMore == null
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.flight_land_rounded,
+                            size: 18,
+                            color: c.ink2,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '旅程始于 ${_month(regions.last.firstVisit)}',
+                            style: AppText.sub(c),
+                          ),
+                        ],
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: onMore,
+                        icon: const Icon(Icons.history_rounded),
+                        label: const Text('继续查找更早的足迹'),
+                      ),
               ),
-            ),
-          ),
-          Column(
-            children: [
-              for (var i = 0; i < regions.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 22),
-                  child: _RegionBlock(region: regions[i], index: i),
-                ),
-            ],
-          ),
-        ],
+            );
+          }
+          final region = regions[index];
+          return _Stop(
+            index: index,
+            region: region,
+            last: index == regions.length - 1,
+          );
+        },
       ),
     );
   }
 }
 
-class _RegionBlock extends StatelessWidget {
-  const _RegionBlock({required this.region, required this.index});
-
-  final FootprintRegion region;
+class _Stop extends StatelessWidget {
+  const _Stop({required this.index, required this.region, required this.last});
   final int index;
+  final FootprintRegion region;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-
-    return Padding(
-      padding: const EdgeInsets.only(left: 34),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: -34,
-            top: 6,
-            child: _Node(color: c.accent, ring: c.paper),
-          ),
-          Positioned(
-            right: -18,
-            top: -26,
-            child: Opacity(opacity: 0.95, child: _Landmark(name: region.name)),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                index == 0 ? '01 · 最近' : (index + 1).toString().padLeft(2, '0'),
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.4,
-                  color: c.ink3,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(region.name, style: AppText.region(c)),
-              const SizedBox(height: 8),
-              RichText(
-                text: TextSpan(
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: c.ink,
-                  ),
-                  children: [
-                    TextSpan(text: '${_fmt(region.photos)} 张照片'),
-                    TextSpan(
-                      text: '  ·  ',
-                      style: TextStyle(color: c.ink3),
-                    ),
-                    TextSpan(text: '${region.videos} 个视频'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${_dateLabel(region.firstVisit)} — ${_dateLabel(region.lastVisit)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: c.ink3,
-                  letterSpacing: 0.2,
-                ),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                height: 118,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < region.coverItems.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 9),
-                        child: _PhotoSticker(
-                          item: region.coverItems[i],
-                          label: region.name,
-                          tiltRight: i.isOdd,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+    final right = index.isOdd;
+    final ink = context.isDark
+        ? Color.lerp(_inks[index % _inks.length], Colors.white, .55)!
+        : _inks[index % _inks.length];
+    final covers = region.coverItems;
+    final single = covers.length == 1;
+    final first = _month(region.firstVisit);
+    final lastMonth = _month(region.lastVisit);
+    final period = first == lastMonth ? first : '$first — $lastMonth';
+    void open() => Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => _VisitPage(region: region)),
     );
-  }
-
-  String _dateLabel(DateTime d) =>
-      '${d.year}.${d.month.toString().padLeft(2, '0')}';
-
-  String _fmt(int n) => n.toString().replaceAllMapped(
-    RegExp(r'(\d)(?=(\d{3})+$)'),
-    (m) => '${m[1]},',
-  );
-}
-
-class _Node extends StatelessWidget {
-  const _Node({required this.color, required this.ring});
-  final Color color;
-  final Color ring;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 15,
-      height: 15,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: Border.all(color: ring, width: 3),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.5),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 照片贴纸：白边 + 微倾斜，像拍立得
-class _PhotoSticker extends StatelessWidget {
-  const _PhotoSticker({
-    required this.item,
-    required this.label,
-    required this.tiltRight,
-  });
-
-  final MediaItem item;
-  final String label;
-  final bool tiltRight;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () =>
-          openMediaViewer(context, item, heroTag: 'footprint-${item.id}'),
-      child: Transform.rotate(
-        angle: tiltRight ? 0.045 : -0.06,
-        child: Transform.translate(
-          offset: Offset(0, tiltRight ? 6 : 0),
-          child: Container(
-            width: 96,
-            height: 112,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white, width: 3),
-              boxShadow: [
-                BoxShadow(
-                  color: context.c.shadow.withValues(alpha: 0.4),
-                  blurRadius: 22,
-                  offset: const Offset(0, 12),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(11),
+    return Semantics(
+      button: true,
+      label: '查看${region.name}的全部回忆',
+      child: GestureDetector(
+        onTap: open,
+        behavior: HitTestBehavior.opaque,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final w = box.maxWidth;
+            final scale = (w / 400).clamp(.78, 1.24);
+            final seal = 99 * scale;
+            final h = scale * 345;
+            final primaryWidth = w * (single ? .65 : .56);
+            final primaryHeight = h * .49;
+            final inset = .083 * w;
+            return SizedBox(
+              height: h,
               child: Stack(
-                fit: StackFit.expand,
+                clipBehavior: Clip.none,
                 children: [
-                  MediaThumb(item: item, size: DeviceProfile.thumbCover),
+                  if (!last)
+                    Positioned.fill(
+                      child: CustomPaint(painter: _Thread(ink, right)),
+                    ),
                   Positioned(
-                    left: 7,
-                    bottom: 7,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 3,
+                    left: right ? w * .45 : inset,
+                    right: right ? inset : w * .45,
+                    top: 13 * scale,
+                    height: h * .345,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: right
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Column(
+                        crossAxisAlignment: right
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.place_rounded,
+                                color: ink,
+                                size: 14 * scale,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '第 ${(index + 1).toString().padLeft(2, '0')} 站',
+                                style: TextStyle(
+                                  color: ink,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12 * scale,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: 3 * scale),
+                          Text(
+                            region.name,
+                            style: TextStyle(
+                              color: c.ink,
+                              fontSize:
+                                  (region.name.length > 4 ? 21 : 36) * scale,
+                              height: 1.19,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1,
+                            ),
+                          ),
+                          SizedBox(height: 5 * scale),
+                          Text(
+                            _count(region),
+                            style: TextStyle(
+                              fontSize: 14 * scale,
+                              fontWeight: FontWeight.w700,
+                              color: c.ink2,
+                            ),
+                          ),
+                          SizedBox(height: 3 * scale),
+                          Text(
+                            period,
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 12 * scale,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: AppText.tnum,
+                            ),
+                          ),
+                        ],
                       ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.42),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        label,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                    ),
+                  ),
+                  Positioned(
+                    top: 18 * scale,
+                    left: right ? inset * 1.3 : null,
+                    right: right ? null : inset * 1.3,
+                    child: Transform.rotate(
+                      angle: right ? -.18 : .16,
+                      child: SizedBox.square(
+                        dimension: seal,
+                        child: CustomPaint(
+                          painter: _SealPainter(ink),
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _seals[region.name] ?? '游',
+                                    style: TextStyle(
+                                      color: ink,
+                                      fontSize: 37 * scale,
+                                      height: 1.15,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${region.lastVisit.year}',
+                                    style: TextStyle(
+                                      color: ink,
+                                      fontSize: 10 * scale,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
+                  Positioned(
+                    top: h * .422,
+                    left: right ? inset : null,
+                    right: right ? null : inset,
+                    width: primaryWidth,
+                    height: primaryHeight,
+                    child: _Print(
+                      item: covers.first,
+                      caption: region.captions[covers.first.id]!,
+                      angle: right ? -.068 : .068,
+                      logicalWidth: primaryWidth,
+                    ),
+                  ),
+                  if (!single)
+                    Positioned(
+                      top: h * .407,
+                      left: right ? null : inset,
+                      right: right ? inset : null,
+                      width: w * .33,
+                      height: h * .384,
+                      child: _Print(
+                        item: covers[1],
+                        caption: region.captions[covers[1].id]!,
+                        angle: right ? .10 : -.10,
+                        logicalWidth: w * .33,
+                      ),
+                    ),
                 ],
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
   }
 }
 
-/// 等距地标插画 —— 用 CustomPainter 手绘，不用 emoji/纯色块
-class _Landmark extends StatelessWidget {
-  const _Landmark({required this.name});
-  final String name;
+class _Print extends StatelessWidget {
+  const _Print({
+    required this.item,
+    required this.caption,
+    required this.angle,
+    required this.logicalWidth,
+  });
+  final MediaItem item;
+  final String caption;
+  final double angle, logicalWidth;
 
+  @override
+  Widget build(BuildContext context) => Transform.rotate(
+    angle: angle,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x22052E32),
+            blurRadius: 16,
+            offset: Offset(1, 7),
+          ),
+          BoxShadow(color: Color(0x12052E32), blurRadius: 2),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(15),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              MediaThumb(
+                item: item,
+                size: DeviceProfile.px(logicalWidth, cap: 780),
+                showVideoBadge: false,
+              ),
+              if (item.isVideo)
+                const Center(
+                  child: CircleAvatar(
+                    radius: 18,
+                    backgroundColor: Colors.black45,
+                    child: Icon(Icons.play_arrow_rounded, color: Colors.white),
+                  ),
+                ),
+              Positioned(
+                left: 8,
+                bottom: 8,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      caption,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _SealPainter extends CustomPainter {
+  _SealPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.width / 2;
+    canvas.translate(r, r);
+    final paint = Paint()..color = color.withValues(alpha: .055);
+    canvas.drawCircle(Offset.zero, r, paint);
+    paint
+      ..color = color.withValues(alpha: .78)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    canvas.drawCircle(Offset.zero, r - 1, paint);
+    paint.strokeWidth = 1;
+    canvas.drawCircle(Offset.zero, r * .79, paint);
+    for (var i = 0; i < 48; i++) {
+      canvas.drawLine(
+        Offset(0, r * .85),
+        Offset(0, r * (i % 4 == 0 ? .94 : .89)),
+        paint,
+      );
+      canvas.rotate(math.pi / 24);
+    }
+    for (final side in [-1, 1]) {
+      canvas.drawCircle(
+        Offset(side * r * .59, 0),
+        1.7,
+        paint..style = PaintingStyle.fill,
+      );
+    }
+    paint
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    for (final y in [-7.0, 0.0, 7.0]) {
+      final path = Path()
+        ..moveTo(.64 * r, .59 * r + y)
+        ..relativeCubicTo(.36 * r, -16, .56 * r, 10, .95 * r, -4);
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SealPainter oldDelegate) => oldDelegate.color != color;
+}
+
+class _Thread extends CustomPainter {
+  _Thread(this.color, this.right);
+  final Color color;
+  final bool right;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (right) {
+      canvas.translate(size.width, 0);
+      canvas.scale(-1, 1);
+    }
+    final w = size.width, h = size.height;
+    final path = Path()
+      ..moveTo(.80 * w, .24 * h)
+      ..cubicTo(1.13 * w, .66 * h, .82 * w, .86 * h, .4 * w, .93 * h)
+      ..quadraticBezierTo(.24 * w, .94 * h, .20 * w, h * 1.058);
+    final line = Paint()
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke
+      ..color = color.withValues(alpha: .36);
+    final metric = path.computeMetrics().first;
+    for (var at = 0.0; at < metric.length; at += 10) {
+      canvas.drawPath(metric.extractPath(at, at + 4), line);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Thread oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.right != right;
+}
+
+class _VisitPage extends StatelessWidget {
+  const _VisitPage({required this.region});
+  final FootprintRegion region;
   @override
   Widget build(BuildContext context) {
-    // 塔形城市画塔，其余画传统屋顶，视觉上有区分
-    final isTower = const {
-      '广州',
-      '上海',
-      '深圳',
-      '东京',
-      '纽约',
-      '巴黎',
-      '伦敦',
-    }.contains(name);
-    return SizedBox(
-      width: 150,
-      height: 134,
-      child: CustomPaint(painter: _LandmarkPainter(isTower: isTower)),
+    return Scaffold(
+      appBar: AppBar(title: Text(region.name), centerTitle: false),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(_count(region), style: AppText.sub(context.c)),
+              ),
+            ),
+            Expanded(
+              child: GridView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 156,
+                  crossAxisSpacing: 5,
+                  mainAxisSpacing: 5,
+                ),
+                itemCount: region.items.length,
+                itemBuilder: (context, index) {
+                  final m = region.items[index];
+                  final tag = 'journey-${m.id}';
+                  return GestureDetector(
+                    onTap: () => openMediaViewer(context, m, heroTag: tag),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: MediaThumb(
+                        item: m,
+                        size: DeviceProfile.px(156, cap: 480),
+                        heroTag: tag,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
-}
-
-class _LandmarkPainter extends CustomPainter {
-  _LandmarkPainter({required this.isTower});
-  final bool isTower;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width * 0.55;
-    final baseY = size.height * 0.86;
-
-    // 草地椭圆
-    final grassRect = Rect.fromCenter(
-      center: Offset(cx, baseY),
-      width: 116,
-      height: 40,
-    );
-    canvas.drawOval(
-      grassRect,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFFB4E4AE), Color(0xFF6FBE7C)],
-        ).createShader(grassRect),
-    );
-
-    if (isTower) {
-      final p = Path()
-        ..moveTo(cx - 14, baseY - 6)
-        ..quadraticBezierTo(cx - 26, baseY - 52, cx - 6, baseY - 82)
-        ..lineTo(cx + 6, baseY - 82)
-        ..quadraticBezierTo(cx + 26, baseY - 52, cx + 14, baseY - 6)
-        ..close();
-      canvas.drawPath(
-        p,
-        Paint()
-          ..shader = const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [Color(0xFFE8F5FF), Color(0xFFFFFFFF), Color(0xFFC6DCEB)],
-          ).createShader(Rect.fromLTWH(cx - 26, baseY - 82, 52, 76)),
-      );
-      final line = Paint()
-        ..color = const Color(0xFF7FC3E8)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2;
-      for (var i = 0; i < 4; i++) {
-        final y = baseY - 18 - i * 16;
-        canvas.drawArc(
-          Rect.fromCenter(center: Offset(cx, y), width: 26.0 - i, height: 10),
-          0,
-          3.14,
-          false,
-          line,
-        );
-      }
-      canvas.drawLine(
-        Offset(cx, baseY - 82),
-        Offset(cx, baseY - 100),
-        line..strokeWidth = 1.6,
-      );
-    } else {
-      final blue = Paint()..color = const Color(0xFF3E6DA6);
-      final red = Paint()..color = const Color(0xFFBE5340);
-      final wall = Paint()..color = const Color(0xFFEFE8D8);
-
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset(cx, baseY - 4), width: 84, height: 28),
-        wall,
-      );
-      canvas.drawRect(Rect.fromLTWH(cx - 22, baseY - 46, 44, 42), wall);
-
-      for (var i = 0; i < 3; i++) {
-        final w = 62.0 - i * 12;
-        final y = baseY - 46 - i * 14;
-        final p = Path()
-          ..moveTo(cx - w / 2, y)
-          ..quadraticBezierTo(cx, y - 18, cx + w / 2, y)
-          ..lineTo(cx + w / 2, y)
-          ..close();
-        canvas.drawPath(p, i.isEven ? blue : red);
-      }
-      canvas.drawCircle(
-        Offset(cx, baseY - 92),
-        3.5,
-        Paint()..color = const Color(0xFFEFC24C),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _LandmarkPainter old) => old.isTower != isTower;
-}
-
-class _DashPainter extends CustomPainter {
-  _DashPainter({required this.color});
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round;
-    var y = 0.0;
-    while (y < size.height) {
-      canvas.drawLine(Offset(1, y), Offset(1, y + 7), paint);
-      y += 15;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashPainter old) => old.color != color;
 }

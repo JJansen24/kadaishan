@@ -41,6 +41,8 @@ class SwipeCardStack extends StatefulWidget {
     this.next2,
     this.onTapCard,
     this.rightFavorite = false,
+    this.index = 0,
+    this.total = 1,
   });
   final ValueChanged<SwipeDecision> onDecision;
   final MediaItem? current;
@@ -48,6 +50,7 @@ class SwipeCardStack extends StatefulWidget {
   final MediaItem? next2;
   final VoidCallback? onTapCard;
   final bool rightFavorite;
+  final int index, total;
 
   @override
   State<SwipeCardStack> createState() => SwipeCardStackState();
@@ -174,7 +177,13 @@ class SwipeCardStackState extends State<SwipeCardStack>
                 ),
                 child: ValueListenableBuilder(
                   valueListenable: _drag,
-                  child: RepaintBoundary(child: _Photo(item: front)),
+                  child: RepaintBoundary(
+                    child: _Photo(
+                      item: front,
+                      index: widget.index,
+                      total: widget.total,
+                    ),
+                  ),
                   builder: (context, offset, photo) {
                     final up = -offset.dy > offset.dx.abs();
                     final distance = up ? -offset.dy : offset.dx.abs();
@@ -190,7 +199,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
                             photo!,
                             if (distance > 8)
                               Positioned(
-                                top: 22,
+                                top: 60,
                                 left: deleting ? 18 : null,
                                 right: deleting ? null : 18,
                                 child: Opacity(
@@ -237,7 +246,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
 }
 
 class _Photo extends StatelessWidget {
-  const _Photo({required this.item});
+  const _Photo({required this.item, required this.index, required this.total});
+  final int index, total;
   final MediaItem item;
 
   @override
@@ -245,7 +255,7 @@ class _Photo extends StatelessWidget {
     final date = item.createdAt;
     final time =
         '${date.hour.toString().padLeft(2, "0")}:${date.minute.toString().padLeft(2, "0")}';
-    final day = '${date.month} 月 ${date.day} 日';
+    final day = '${date.year} 年 ${date.month} 月 ${date.day} 日';
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.card),
       child: Stack(
@@ -262,11 +272,74 @@ class _Photo extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                stops: [.58, 1],
-                colors: [Colors.transparent, Color(0xBA071512)],
+                stops: [0, .23, .62, 1],
+                colors: [
+                  Color(0x6600120D),
+                  Colors.transparent,
+                  Colors.transparent,
+                  Color(0xCA071512),
+                ],
               ),
             ),
           ),
+          Positioned(
+            top: 14,
+            left: 21,
+            right: 21,
+            child: Row(
+              children: [
+                for (var i = 0; i < (total > 16 ? 1 : total); i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                      child: LinearProgressIndicator(
+                        minHeight: 3,
+                        borderRadius: BorderRadius.circular(3),
+                        backgroundColor: Colors.white38,
+                        color: Colors.white,
+                        value: total > 16
+                            ? (index + 1) / total
+                            : (i <= index ? 1 : 0),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            top: 28,
+            right: 16,
+            child: _Pill(text: '${index + 1} / $total'),
+          ),
+          if (item.isVideo) ...[
+            Positioned(
+              left: 16,
+              top: 28,
+              child: _Pill(
+                text: mediaDuration(item.durationMs),
+                icon: Icons.videocam_rounded,
+              ),
+            ),
+            const Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0x77001410),
+                  shape: BoxShape.circle,
+                  border: Border.fromBorderSide(
+                    BorderSide(color: Colors.white54),
+                  ),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(9),
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: 44,
+                  ),
+                ),
+              ),
+            ),
+          ],
           Positioned(
             left: 18,
             right: 18,
@@ -280,15 +353,17 @@ class _Photo extends StatelessWidget {
                     children: [
                       Text(
                         day,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
-                          fontSize: 22,
+                          fontSize: 20,
                         ),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '周${"一二三四五六日"[date.weekday - 1]}  $time   ·   ${item.width} × ${item.height}',
+                        '周${"一二三四五六日"[date.weekday - 1]}  $time   ·   ${item.width} × ${item.height}${(item.sizeBytes ?? 0) > 0 ? '   ·   ${formatBytes(item.sizeBytes!)}' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -314,4 +389,37 @@ class _Photo extends StatelessWidget {
       ),
     );
   }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill({required this.text, this.icon});
+  final String text;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(
+      color: const Color(0x77000D0B),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, color: Colors.white, size: 16),
+          const SizedBox(width: 5),
+        ],
+        Text(
+          text,
+          style: const TextStyle(
+            fontFeatures: AppText.tnum,
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    ),
+  );
 }

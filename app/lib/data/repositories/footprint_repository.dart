@@ -1,15 +1,19 @@
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../models/media_item.dart';
+import '../services/region_lookup.dart';
+import 'media_repository.dart';
 
 /// 一个地理聚合点（城市/地区）
 class FootprintRegion {
   FootprintRegion({
     required this.name,
-    required this.lat,
-    required this.lng,
+    required this.items,
+    required this.captions,
     required this.photos,
     required this.videos,
     required this.coverItems,
@@ -18,8 +22,8 @@ class FootprintRegion {
   });
 
   final String name;
-  final double lat;
-  final double lng;
+  final List<MediaItem> items;
+  final Map<String, String> captions;
   final int photos;
   final int videos;
   final List<MediaItem> coverItems;
@@ -36,11 +40,15 @@ class FootprintRegion {
 class FootprintRepository {
   int _generation = 0;
   void cancel() => _generation++;
-  // 仅在本次扫描中保留进度，坐标不写入磁盘。
+  bool hasMore = false;
+  // 仅在本次会话中保留进度，坐标不写入磁盘。
   final _locations = <String, (double, double)?>{};
 
-  /// 聚合半径（度）。约 0.5° ≈ 55km，够用来把同一城市的照片归到一起。
-  static const _clusterRadius = 0.5;
+  void reset() {
+    cancel();
+    _locations.clear();
+    hasMore = false;
+  }
 
   /// 扫描相册，按地理位置聚合
   ///
@@ -51,129 +59,197 @@ class FootprintRepository {
   }) async {
     final run = ++_generation;
     final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.image,
+      type: RequestType.common,
       onlyAll: true,
     );
     if (paths.isEmpty) return [];
     final path = paths.first;
 
+    final processed = <String>{};
     final withLocation = <({MediaItem item, double lat, double lng})>[];
+    final repo = MediaRepository();
     var page = 0;
     var scanned = 0;
-    final total = math.min(await path.assetCountAsync, scanLimit);
+    final count = await path.assetCountAsync;
+    if (run != _generation) return [];
+    hasMore = count > scanLimit;
+    final total = math.min(count, scanLimit);
 
     while (scanned < total && run == _generation) {
-      final batch = await path.getAssetListPaged(page: page++, size: 120);
-      if (batch.isEmpty) break;
-      for (var i = 0; i < batch.length && scanned < total; i += 3) {
+      const size = 240;
+      final list = await repo.readRound(
+        filter: MediaFilter.all,
+        sort: SortMode.newest,
+        days: 0,
+        limit: size,
+        excluded: const {},
+        ids: const [],
+        offset: page * size,
+      );
+      final batch =
+          list ??
+          (await path.getAssetListPaged(
+            page: page,
+            size: size,
+          )).map(MediaItem.fromAsset).toList();
+      page++;
+      if (run != _generation) return [];
+      if (batch.isEmpty) {
+        hasMore = false;
+        break;
+      }
+      for (var i = 0; i < batch.length && scanned < total; i += 24) {
         if (run != _generation) return [];
-        final slice = batch.skip(i).take(math.min(3, total - scanned));
-        await Future.wait(
-          slice.map((a) async {
-            final key = '${a.id}:${a.modifiedDateSecond}';
-            final point = _locations.containsKey(key)
-                ? _locations[key]
-                : await _readLatLng(a);
-            if (run != _generation) return;
-            _locations[key] = point;
-            if (point != null) {
-              withLocation.add((
-                item: MediaItem.fromAsset(a),
-                lat: point.$1,
-                lng: point.$2,
-              ));
-            }
-          }),
-        );
-        if (run != _generation) return [];
+        final slice = batch
+            .skip(i)
+            .take(math.min(24, total - scanned))
+            .toList();
+        String key(MediaItem a) => '${a.id}:${a.asset.modifiedDateSecond}';
+        final missing = slice
+            .where((a) => !_locations.containsKey(key(a)))
+            .toList();
+        if (missing.isNotEmpty) {
+          final found = await _readLocations(
+            missing.map((m) => m.asset).toList(),
+          );
+          if (run != _generation) return [];
+          for (final item in missing) {
+            _locations[key(item)] = found[item.id];
+          }
+        }
+        for (final a in slice) {
+          if (!processed.add(a.id)) continue;
+          final point = _locations[key(a)];
+          if (point != null &&
+              point.$1.isFinite &&
+              point.$2.isFinite &&
+              point.$1.abs() <= 90 &&
+              point.$2.abs() <= 180 &&
+              (point.$1 != 0 || point.$2 != 0)) {
+            withLocation.add((item: a, lat: point.$1, lng: point.$2));
+          }
+        }
         scanned += slice.length;
         if (scanned % 24 == 0) onProgress?.call(scanned, total);
       }
     }
     if (run != _generation) return [];
-    _locations.clear();
     onProgress?.call(scanned, total);
 
-    if (withLocation.isEmpty) return [];
+    final regions = await group(withLocation);
+    if (!hasMore && run == _generation) _locations.clear();
+    return regions;
+  }
 
-    // 简单网格聚类：按 0.5° 取整分组
-    final buckets =
-        <String, List<({MediaItem item, double lat, double lng})>>{};
-    for (final e in withLocation) {
-      final key =
-          '${(e.lat / _clusterRadius).round()}_${(e.lng / _clusterRadius).round()}';
-      buckets.putIfAbsent(key, () => []).add(e);
+  Future<List<FootprintRegion>> group(
+    List<({MediaItem item, double lat, double lng})> points,
+  ) async {
+    final names = await lookupRegions([for (final e in points) (e.lat, e.lng)]);
+    final buckets = <String, List<MediaItem>>{};
+    final captions = <String, String>{};
+    for (var i = 0; i < points.length; i++) {
+      final e = points[i];
+      final city = _city(e.lat, e.lng);
+      final name =
+          names[i] ??
+          city ??
+          '${(e.lat * 2).round() / 2}°, ${(e.lng * 2).round() / 2}°';
+      buckets.putIfAbsent(name, () => []).add(e.item);
+      captions[e.item.id] = city ?? (names[i] ?? '${e.item.createdAt.year} 年');
     }
-
     final regions = <FootprintRegion>[];
-    for (final entry in buckets.entries) {
-      final list = entry.value;
-      if (list.length < 2) continue; // 只有一张的忽略，避免地图全是散点
-
-      var latSum = 0.0;
-      var lngSum = 0.0;
-      var photos = 0;
-      var videos = 0;
-      DateTime? first;
-      DateTime? last;
-
-      for (final e in list) {
-        latSum += e.lat;
-        lngSum += e.lng;
-        if (e.item.isVideo) {
-          videos++;
-        } else {
-          photos++;
-        }
-        final t = e.item.createdAt;
-        if (first == null || t.isBefore(first)) first = t;
-        if (last == null || t.isAfter(last)) last = t;
-      }
-
-      // 封面：取最近 3 张
-      final sorted = List.of(list)
-        ..sort((a, b) => b.item.createdAt.compareTo(a.item.createdAt));
-      final covers = sorted.take(3).map((e) => e.item).toList();
-
+    for (final bucket in buckets.entries) {
+      final items = bucket.value
+        ..sort((a, b) {
+          final time = b.createdAt.compareTo(a.createdAt);
+          return time == 0 ? a.id.compareTo(b.id) : time;
+        });
+      final first = items.first;
+      final second =
+          items
+              .where((m) => captions[m.id] != captions[first.id])
+              .firstOrNull ??
+          items.where((m) => m.isVideo != first.isVideo).firstOrNull ??
+          items.skip(1).firstOrNull;
+      final videos = items.where((m) => m.isVideo).length;
       regions.add(
         FootprintRegion(
-          name: _nameFor(latSum / list.length, lngSum / list.length),
-          lat: latSum / list.length,
-          lng: lngSum / list.length,
-          photos: photos,
+          name: bucket.key,
+          items: items,
+          captions: {for (final m in items) m.id: captions[m.id]!},
+          photos: items.length - videos,
           videos: videos,
-          coverItems: covers,
-          firstVisit: first ?? DateTime.now(),
-          lastVisit: last ?? DateTime.now(),
+          coverItems: [first, ?second],
+          firstVisit: items.last.createdAt,
+          lastVisit: first.createdAt,
         ),
       );
     }
-
-    // 按最近访问时间倒序
     regions.sort((a, b) => b.lastVisit.compareTo(a.lastVisit));
     return regions;
   }
 
-  /// 读取照片 EXIF 里的 GPS 坐标
-  Future<(double, double)?> _readLatLng(AssetEntity a) async {
-    if (a.type != AssetType.image) return null;
-    try {
-      final latLng = await a.latlngAsync();
-      if (latLng == null) return null;
-      return (latLng.latitude, latLng.longitude);
-    } catch (_) {
-      return null;
+  Future<Map<String, GeoPoint>> _readLocations(List<AssetEntity> batch) async {
+    final found = <String, GeoPoint>{};
+    if (Platform.isAndroid) {
+      try {
+        final rows = await const MethodChannel('cn.fanpian/round')
+            .invokeMapMethod<String, List<Object?>>('locations', {
+              'ids': {for (final a in batch) a.id: a.type == AssetType.video},
+            });
+        if (rows != null) {
+          for (final entry in rows.entries) {
+            found[entry.key] = (
+              entry.value.first as double,
+              entry.value.last as double,
+            );
+          }
+          return found;
+        }
+      } on MissingPluginException {
+        // 使用插件逐项读取
+      } on PlatformException {
+        // 兼容不提供原始文件描述符的系统
+      }
     }
+    for (final a in batch) {
+      try {
+        final ll = await a.latlngAsync();
+        if (ll != null) found[a.id] = (ll.latitude, ll.longitude);
+      } catch (_) {
+        continue;
+      }
+    }
+    return found;
   }
 
-  /// 粗粒度的地区命名
-  ///
-  /// 离线 App 不能调逆地理编码服务，这里用经纬度粗略划分，
-  /// 真实项目可接本地行政区划数据表。
-  String _nameFor(double lat, double lng) {
-    // 中国主要城市粗略边界
+  /// 城市仅作封面提示，不参与省份归类。
+  String? _city(double lat, double lng) {
     const cities = <String, (double, double, double)>{
       // name: (lat, lng, 半径度)
+      '拉萨': (29.65, 91.12, .35),
+      '乌鲁木齐': (43.82, 87.62, .4),
+      '呼和浩特': (40.82, 111.66, .4),
+      '南宁': (22.82, 108.37, .36),
+      '苏州': (31.30, 120.59, .32),
+      '天津': (39.12, 117.20, .38),
+      '哈尔滨': (45.80, 126.53, .45),
+      '长春': (43.88, 125.32, .35),
+      '沈阳': (41.80, 123.43, .40),
+      '大连': (38.92, 121.61, .35),
+      '郑州': (34.75, 113.62, .35),
+      '石家庄': (38.04, 114.51, .34),
+      '太原': (37.87, 112.55, .34),
+      '合肥': (31.82, 117.23, .34),
+      '济南': (36.65, 117.00, .36),
+      '福州': (26.08, 119.30, .38),
+      '南昌': (28.68, 115.86, .36),
+      '贵阳': (26.65, 106.63, .34),
+      '兰州': (36.06, 103.83, .34),
+      '银川': (38.49, 106.23, .32),
+      '西宁': (36.62, 101.78, .32),
+      '海口': (20.04, 110.32, .27),
+      '台北': (25.04, 121.56, .23),
       '北京': (39.90, 116.40, 0.9),
       '上海': (31.23, 121.47, 0.7),
       '广州': (23.13, 113.26, 0.7),
@@ -215,12 +291,6 @@ class FootprintRepository {
         best = e.key;
       }
     }
-    if (best != null) return best;
-
-    // 兜底：给个方位描述
-    if (lat >= 18 && lat <= 54 && lng >= 73 && lng <= 135) {
-      return '北纬 ${lat.toStringAsFixed(1)}°';
-    }
-    return '${lat.toStringAsFixed(1)}°, ${lng.toStringAsFixed(1)}°';
+    return best;
   }
 }

@@ -8,10 +8,11 @@ import '../../../data/models/media_item.dart';
 import '../../../data/repositories/trash_bin.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
+import '../../viewer/media_viewer_page.dart';
 
 /// 待删箱 —— Android 上必须自建的安全网
 ///
-/// 用户在这里最终确认要删哪些，可以逐张还原，
+/// 用户在这里最终确认要删哪些，可以逐项还原，
 /// 确认后才真正调用 deleteWithIds 物理删除。
 class TrashBinPage extends StatefulWidget {
   const TrashBinPage({super.key, required this.trash, required this.onCommit});
@@ -89,7 +90,7 @@ class _TrashBinPageState extends State<TrashBinPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('已删除 $deleted 张'),
+        content: Text('已删除 $deleted 项'),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -98,7 +99,7 @@ class _TrashBinPageState extends State<TrashBinPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final totalMb = widget.trash.totalBytes / (1024 * 1024);
+    final size = formatBytes(widget.trash.totalBytes);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -126,8 +127,8 @@ class _TrashBinPageState extends State<TrashBinPage> {
                           const SizedBox(height: 5),
                           Text(
                             _items.isEmpty
-                                ? '没有待删除的照片'
-                                : '${_items.length} 张 · 约 ${totalMb.toStringAsFixed(1)} MB · ${widget.trash.retentionDays} 天内可还原',
+                                ? '待删箱是空的'
+                                : '${_items.length} 项 · 约 $size · ${widget.trash.retentionDays} 天内可还原',
                             style: AppText.sub(c),
                           ),
                         ],
@@ -170,16 +171,29 @@ class _TrashBinPageState extends State<TrashBinPage> {
                             pending: it,
                             selected: _selected.contains(it.id),
                             selecting: _selecting,
-                            onTap: () {
+                            onTap: () async {
+                              if (_busy) return;
                               if (_selecting) {
                                 setState(() {
                                   if (!_selected.remove(it.id)) {
                                     _selected.add(it.id);
                                   }
                                 });
+                              } else {
+                                final item = await MediaItem.byId(it.id);
+                                if (!context.mounted || _busy) return;
+                                if (item == null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('无法读取原件')),
+                                  );
+                                  return;
+                                }
+                                await openMediaViewer(context, item);
                               }
                             },
-                            onRestore: () => _restore(it.id),
+                            onRestore: () {
+                              if (!_busy) _restore(it.id);
+                            },
                           );
                         },
                       ),
@@ -210,7 +224,7 @@ class _TrashBinPageState extends State<TrashBinPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            '左滑移除的照片会先放到这里',
+            '左滑的照片和视频会先放到这里',
             style: TextStyle(fontSize: 12.5, color: c.ink3),
           ),
         ],
@@ -283,7 +297,7 @@ class _TrashBinPageState extends State<TrashBinPage> {
                           ),
                         )
                       : Text(
-                          '删除 $count 张',
+                          '删除 $count 项',
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -446,12 +460,12 @@ class _ConfirmDialog extends StatelessWidget {
             Icon(Icons.warning_amber_rounded, size: 40, color: c.danger),
             const SizedBox(height: 18),
             Text(
-              '删除 $count 张照片？',
+              '删除 $count 项？',
               style: AppText.h1Small(c).copyWith(fontSize: 20),
             ),
             const SizedBox(height: 12),
             Text(
-              '照片会从这台设备上永久移除，\n之后无法在翻篇里恢复。',
+              '所选项目会从这台设备上永久移除，\n之后无法在翻篇里恢复。',
               style: AppText.sub(c),
               textAlign: TextAlign.center,
             ),
