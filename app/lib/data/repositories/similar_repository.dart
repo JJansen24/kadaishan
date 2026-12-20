@@ -56,6 +56,8 @@ class SimilarRepository {
   int reused = 0;
   int skipped = 0;
 
+  Future<void> checkpoint() => _index.flush();
+
   void cancel() {
     _generation++;
     unawaited(_index.flush());
@@ -69,6 +71,7 @@ class SimilarRepository {
   Future<List<SimilarGroupView>> scan({
     int scanLimit = 2000,
     bool Function(String)? exclude,
+    void Function(List<SimilarGroupView>)? onSnapshot,
   }) async {
     final clock = Stopwatch()..start();
     final run = ++_generation;
@@ -109,6 +112,16 @@ class SimilarRepository {
     }
 
     report(reused);
+    final preview = Stopwatch()..start();
+    Future<void> publish() async {
+      if (onSnapshot == null || hashes.length < 2) return;
+      final current = await _match(candidates, hashes, exclude);
+      if (active() && current.isNotEmpty) onSnapshot(current);
+      preview.reset();
+    }
+
+    if (pending.isNotEmpty && reused > 1) await publish();
+    if (!active()) return [];
 
     // 上一批在 isolate 内解码时读取下一批，不在内存中堆积全库 JPEG。
     Future<List<HashInput>>? reading;
@@ -128,12 +141,35 @@ class SimilarRepository {
       }
       hashes.addAll(computed);
       report(reused + next.clamp(0, pending.length));
+      if (next < pending.length) {
+        await checkpoint();
+        if (!active()) return [];
+        if (start == 0 || preview.elapsedMilliseconds >= 1500) await publish();
+        if (!active()) return [];
+      }
     }
     _index.retain(candidates.values);
     final writing = _index.flush();
     indexed = hashes.length;
     skipped = total - indexed;
     status.value = (progress: 0.94, label: '比对相似照片');
+    final result = await _match(candidates, hashes, exclude);
+    await writing;
+    if (!active()) return [];
+    if (kDebugMode) {
+      debugPrint(
+        'FanPian scan indexed=$indexed reused=$reused skipped=$skipped elapsedMs=${clock.elapsedMilliseconds}',
+      );
+    }
+    status.value = (progress: 1.0, label: '完成');
+    return result;
+  }
+
+  Future<List<SimilarGroupView>> _match(
+    Map<String, MediaItem> candidates,
+    Map<String, Fingerprint> hashes,
+    bool Function(String)? exclude,
+  ) async {
     // 保持相册顺序，避免并行完成顺序、缓存命中影响推荐保留项。
     final ordered = <PhotoSignature>[
       for (final item in candidates.values)
@@ -146,14 +182,6 @@ class SimilarRepository {
           ),
     ];
     final groups = await compute(matchPhotos, ordered);
-    await writing;
-    if (!active()) return [];
-    if (kDebugMode) {
-      debugPrint(
-        'FanPian scan indexed=$indexed reused=$reused skipped=$skipped elapsedMs=${clock.elapsedMilliseconds}',
-      );
-    }
-    status.value = (progress: 1.0, label: '完成');
     return groups.map((group) {
       final items = group.members.map((id) => candidates[id]!).toList();
       items.sort((a, b) {

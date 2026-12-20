@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../core/device_profile.dart';
 import '../../../widgets/media_thumb.dart';
+import '../../viewer/motion_badge.dart';
 
 enum SwipeDecision { delete, keep, favorite }
 
@@ -258,134 +259,141 @@ class _Photo extends StatelessWidget {
     final day = '${date.year} 年 ${date.month} 月 ${date.day} 日';
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.card),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          MediaThumb(
-            item: item,
-            size: DeviceProfile.cardThumb(context.sw),
-            showVideoBadge: false,
-            heroTag: item.id,
-          ),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: [0, .23, .62, 1],
-                colors: [
-                  Color(0x6600120D),
-                  Colors.transparent,
-                  Colors.transparent,
-                  Color(0xCA071512),
-                ],
-              ),
-            ),
-          ),
-          Positioned(
-            top: 14,
-            left: 21,
-            right: 21,
-            child: Row(
-              children: [
-                for (var i = 0; i < (total > 16 ? 1 : total); i++)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                      child: LinearProgressIndicator(
-                        minHeight: 3,
-                        borderRadius: BorderRadius.circular(3),
-                        backgroundColor: Colors.white38,
-                        color: Colors.white,
-                        value: total > 16
-                            ? (index + 1) / total
-                            : (i <= index ? 1 : 0),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Positioned(
-            top: 28,
-            right: 16,
-            child: _Pill(text: '${index + 1} / $total'),
-          ),
-          if (item.isVideo) ...[
-            Positioned(
-              left: 16,
-              top: 28,
-              child: _Pill(
-                text: mediaDuration(item.durationMs),
-                icon: Icons.videocam_rounded,
-              ),
-            ),
-            const Center(
+      child: MotionPhotoView(
+        item: item,
+        child: MediaThumb(
+          item: item,
+          size: DeviceProfile.cardThumb(context.sw),
+          showVideoBadge: false,
+          heroTag: item.id,
+        ),
+        builder: (photo, badge) => Stack(
+          fit: StackFit.expand,
+          children: [
+            photo,
+            const IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: Color(0x77001410),
-                  shape: BoxShape.circle,
-                  border: Border.fromBorderSide(
-                    BorderSide(color: Colors.white54),
-                  ),
-                ),
-                child: Padding(
-                  padding: EdgeInsets.all(9),
-                  child: Icon(
-                    Icons.play_arrow_rounded,
-                    color: Colors.white,
-                    size: 44,
-                  ),
-                ),
-              ),
-            ),
-          ],
-          Positioned(
-            left: 18,
-            right: 18,
-            bottom: 18,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        day,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 20,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '周${"一二三四五六日"[date.weekday - 1]}  $time   ·   ${item.width} × ${item.height}${(item.sizeBytes ?? 0) > 0 ? '   ·   ${formatBytes(item.sizeBytes!)}' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontFeatures: AppText.tnum,
-                          fontSize: 12,
-                        ),
-                      ),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: [0, .23, .62, 1],
+                    colors: [
+                      Color(0x6600120D),
+                      Colors.transparent,
+                      Colors.transparent,
+                      Color(0xCA071512),
                     ],
                   ),
                 ),
-                Icon(
-                  item.isVideo
-                      ? Icons.videocam_outlined
-                      : Icons.open_in_full_rounded,
-                  color: Colors.white,
-                  size: 21,
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+            Positioned(
+              top: 14,
+              left: 21,
+              right: 21,
+              child: Row(
+                children: [
+                  for (var i = 0; i < (total > 16 ? 1 : total); i++)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                        child: LinearProgressIndicator(
+                          minHeight: 3,
+                          borderRadius: BorderRadius.circular(3),
+                          backgroundColor: Colors.white38,
+                          color: Colors.white,
+                          value: total > 16
+                              ? (index + 1) / total
+                              : (i <= index ? 1 : 0),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Positioned(
+              top: 28,
+              right: 16,
+              child: _Pill(text: '${index + 1} / $total'),
+            ),
+            if (!item.isVideo) Positioned(left: 16, top: 26, child: badge),
+            if (item.isVideo) ...[
+              Positioned(
+                left: 16,
+                top: 28,
+                child: _Pill(
+                  text: mediaDuration(item.durationMs),
+                  icon: Icons.videocam_rounded,
+                ),
+              ),
+              const Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0x77001410),
+                    shape: BoxShape.circle,
+                    border: Border.fromBorderSide(
+                      BorderSide(color: Colors.white54),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.all(9),
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 44,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            Positioned(
+              left: 18,
+              right: 18,
+              bottom: 18,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          day,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 20,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '周${"一二三四五六日"[date.weekday - 1]}  $time   ·   ${item.width} × ${item.height}${(item.sizeBytes ?? 0) > 0 ? '   ·   ${formatBytes(item.sizeBytes!)}' : ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontFeatures: AppText.tnum,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    item.isVideo
+                        ? Icons.videocam_outlined
+                        : Icons.open_in_full_rounded,
+                    color: Colors.white,
+                    size: 21,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

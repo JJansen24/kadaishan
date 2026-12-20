@@ -160,6 +160,15 @@ class FavoriteStore {
     return _prefs.setStringList(_key, [...ids, id]);
   }
 
+  static Future<void> addAll(Iterable<String> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    final existing = prefs.getStringList(_key) ?? const <String>[];
+    final updated = {...existing, ...ids};
+    if (updated.length != existing.length) {
+      await prefs.setStringList(_key, updated.toList());
+    }
+  }
+
   static Future<void> remove(Iterable<String> ids) async {
     if (ids.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();

@@ -6,6 +6,7 @@ import '../../data/models/media_item.dart';
 import '../../data/services/thumb_cache.dart';
 import '../../widgets/media_thumb.dart';
 import 'video_viewer_page.dart';
+import 'motion_badge.dart';
 
 /// 图片查看器 —— 全屏看大图
 ///
@@ -150,162 +151,170 @@ class _MediaViewerPageState extends State<MediaViewerPage>
 
     final progress = (_dragY.abs() / 320).clamp(0.0, 1.0);
 
-    return Scaffold(
-      backgroundColor: Colors.black.withValues(alpha: 0.92 + 0.08 * progress),
-      body: GestureDetector(
-        onVerticalDragUpdate: (d) {
-          if (_tc.value.getMaxScaleOnAxis() > 1.05) return; // 放大时让位给平移
-          setState(() => _dragY += d.delta.dy);
-        },
-        onVerticalDragEnd: (_) {
-          if (_dragY.abs() > 110) {
-            Navigator.of(context).maybePop();
-          } else {
-            setState(() => _dragY = 0);
-          }
-        },
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: Transform.translate(
-                offset: Offset(0, _dragY),
-                child: Transform.scale(
-                  scale: 1 - progress * 0.18,
-                  child: GestureDetector(
-                    onDoubleTapDown: _toggleZoom,
-                    onDoubleTap: () {},
-                    child: InteractiveViewer(
-                      transformationController: _tc,
-                      minScale: 1,
-                      maxScale: 4,
-                      child: Center(child: image),
+    return MotionPhotoView(
+      item: widget.item,
+      fit: BoxFit.contain,
+      child: image,
+      builder: (photo, badge) => Scaffold(
+        backgroundColor: Colors.black.withValues(alpha: 0.92 + 0.08 * progress),
+        body: GestureDetector(
+          onVerticalDragUpdate: (d) {
+            if (_tc.value.getMaxScaleOnAxis() > 1.05) return; // 放大时让位给平移
+            setState(() => _dragY += d.delta.dy);
+          },
+          onVerticalDragEnd: (_) {
+            if (_dragY.abs() > 110) {
+              Navigator.of(context).maybePop();
+            } else {
+              setState(() => _dragY = 0);
+            }
+          },
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Transform.translate(
+                  offset: Offset(0, _dragY),
+                  child: Transform.scale(
+                    scale: 1 - progress * 0.18,
+                    child: GestureDetector(
+                      onDoubleTapDown: _toggleZoom,
+                      onDoubleTap: () {},
+                      child: InteractiveViewer(
+                        transformationController: _tc,
+                        minScale: 1,
+                        maxScale: 4,
+                        child: photo,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            // 顶部信息 + 关闭
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  8,
-                  4 + MediaQuery.paddingOf(context).top,
-                  8,
-                  4,
-                ),
-                child: Row(
-                  children: [
-                    _CircleBtn(
-                      icon: Icons.close_rounded,
-                      onTap: () => Navigator.of(context).maybePop(),
-                    ),
-                    const Spacer(),
-                    if (widget.item.width > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${widget.item.width}×${widget.item.height}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.white70,
+              // 顶部信息 + 关闭
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    8,
+                    4 + MediaQuery.paddingOf(context).top,
+                    8,
+                    4,
+                  ),
+                  child: Row(
+                    children: [
+                      _CircleBtn(
+                        icon: Icons.close_rounded,
+                        onTap: () => Navigator.of(context).maybePop(),
+                      ),
+                      const SizedBox(width: 8),
+                      badge,
+                      const Spacer(),
+                      if (widget.item.width > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${widget.item.width}×${widget.item.height}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.white70,
+                            ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            // 底部时间 + 快捷操作
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                padding: EdgeInsets.fromLTRB(
-                  22,
-                  26,
-                  22,
-                  14 + MediaQuery.paddingOf(context).bottom,
-                ),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withValues(alpha: 0.75),
                     ],
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _dateLine(widget.item.createdAt),
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
+              ),
+              // 底部时间 + 快捷操作
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: EdgeInsets.fromLTRB(
+                    22,
+                    26,
+                    22,
+                    14 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.75),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _timeLine(widget.item.createdAt),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Colors.white60,
-                        letterSpacing: 0.6,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _dateLine(widget.item.createdAt),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
                       ),
-                    ),
-                    if (widget.onDelete != null || widget.onKeep != null) ...[
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          if (widget.onDelete != null)
-                            Expanded(
-                              child: _ActionBtn(
-                                icon: Icons.close_rounded,
-                                label: '待删',
-                                color: const Color(0xFFE8536A),
-                                onTap: () {
-                                  Navigator.of(context).maybePop();
-                                  widget.onDelete!();
-                                },
-                              ),
-                            ),
-                          if (widget.onDelete != null && widget.onKeep != null)
-                            const SizedBox(width: 12),
-                          if (widget.onKeep != null)
-                            Expanded(
-                              child: _ActionBtn(
-                                icon: Icons.check_rounded,
-                                label: '保留',
-                                color: const Color(0xFF39CE8F),
-                                onTap: () {
-                                  Navigator.of(context).maybePop();
-                                  widget.onKeep!();
-                                },
-                              ),
-                            ),
-                        ],
+                      const SizedBox(height: 4),
+                      Text(
+                        _timeLine(widget.item.createdAt),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.white60,
+                          letterSpacing: 0.6,
+                        ),
                       ),
+                      if (widget.onDelete != null || widget.onKeep != null) ...[
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            if (widget.onDelete != null)
+                              Expanded(
+                                child: _ActionBtn(
+                                  icon: Icons.close_rounded,
+                                  label: '待删',
+                                  color: const Color(0xFFE8536A),
+                                  onTap: () {
+                                    Navigator.of(context).maybePop();
+                                    widget.onDelete!();
+                                  },
+                                ),
+                              ),
+                            if (widget.onDelete != null &&
+                                widget.onKeep != null)
+                              const SizedBox(width: 12),
+                            if (widget.onKeep != null)
+                              Expanded(
+                                child: _ActionBtn(
+                                  icon: Icons.check_rounded,
+                                  label: '保留',
+                                  color: const Color(0xFF39CE8F),
+                                  onTap: () {
+                                    Navigator.of(context).maybePop();
+                                    widget.onKeep!();
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

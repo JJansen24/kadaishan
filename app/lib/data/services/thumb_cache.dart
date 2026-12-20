@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -35,7 +34,25 @@ class ThumbCache {
         String,
         ({Future<Uint8List?> result, List<bool Function()> consumers})
       >{};
-  final _waiters = Queue<Completer<void>>();
+  final _waiters = <({Completer<void> ready, int Function()? priority})>[];
+  void _releaseSlot() {
+    if (_waiters.isEmpty) {
+      _active--;
+      return;
+    }
+    // 滚动会改变优先级，等空出解码槽位时再选择；同优先级仍按入队顺序。
+    var best = 0;
+    var score = _waiters.first.priority?.call() ?? 0;
+    for (var i = 1; i < _waiters.length; i++) {
+      final current = _waiters[i].priority?.call() ?? 0;
+      if (current > score) {
+        best = i;
+        score = current;
+      }
+    }
+    _waiters.removeAt(best).ready.complete();
+  }
+
   int _active = 0;
   int _epoch = 0;
   int _bytes = 0;
@@ -98,7 +115,12 @@ class ThumbCache {
   }
 
   /// 前台与预取共用一个请求，同一档在途只读一次。
-  Future<Uint8List?> load(MediaItem item, int size, {bool Function()? needed}) {
+  Future<Uint8List?> load(
+    MediaItem item,
+    int size, {
+    bool Function()? needed,
+    int Function()? priority,
+  }) {
     final cached = getAtLeast(item.id, size);
     if (cached != null) return Future.value(cached);
     final key = keyOf(item.id, size);
@@ -111,7 +133,7 @@ class ThumbCache {
     final consumers = [consumer];
     final epoch = _epoch;
     final result = Future.microtask(
-      () => _fetch(item, size, key, epoch, consumers),
+      () => _fetch(item, size, key, epoch, consumers, priority),
     );
     _pending[key] = (result: result, consumers: consumers);
     return result;
@@ -123,10 +145,11 @@ class ThumbCache {
     String key,
     int epoch,
     List<bool Function()> consumers,
+    int Function()? priority,
   ) async {
     if (_active >= DeviceProfile.thumbConcurrency) {
       final ready = Completer<void>();
-      _waiters.add(ready);
+      _waiters.add((ready: ready, priority: priority));
       await ready.future;
     } else {
       _active++;
@@ -141,11 +164,7 @@ class ThumbCache {
       return null;
     } finally {
       if (epoch == _epoch) _pending.remove(key);
-      if (_waiters.isEmpty) {
-        _active--;
-      } else {
-        _waiters.removeFirst().complete();
-      }
+      _releaseSlot();
     }
   }
 }

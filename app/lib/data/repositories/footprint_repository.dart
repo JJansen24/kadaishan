@@ -1,12 +1,10 @@
-import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:photo_manager/photo_manager.dart';
 
 import '../models/media_item.dart';
 import '../services/region_lookup.dart';
-import 'media_repository.dart';
 
 /// 一个地理聚合点（城市/地区）
 class FootprintRegion {
@@ -33,114 +31,142 @@ class FootprintRegion {
   int get total => photos + videos;
 }
 
-/// 足迹聚合器
-///
-/// Android 上读取照片 GPS 需要 ACCESS_MEDIA_LOCATION 权限，
-/// 且仅 Android 10+ 支持。取不到位置的照片不参与聚合。
+typedef _Row = Map<Object?, Object?>;
+typedef _Place = ({String area, String caption});
+
 class FootprintRepository {
+  FootprintRepository({MethodChannel? channel})
+    : _channel = channel ?? const MethodChannel('cn.fanpian/index');
+  final MethodChannel _channel;
   int _generation = 0;
+  int reused = 0, inspected = 0, unreadable = 0;
   void cancel() => _generation++;
-  bool hasMore = false;
-  // 仅在本次会话中保留进度，坐标不写入磁盘。
-  final _locations = <String, (double, double)?>{};
+  Future<void> clear() => _channel.invokeMethod('clear');
 
-  void reset() {
-    cancel();
-    _locations.clear();
-    hasMore = false;
-  }
-
-  /// 扫描相册，按地理位置聚合
-  ///
-  /// [scanLimit] 控制扫描上限，避免几十万张卡死。
+  /// 每次只接收仍有权限的项目。无 GPS 的命中项目不经平台通道返回。
   Future<List<FootprintRegion>> scan({
-    int scanLimit = 3000,
-    void Function(int done, int total)? onProgress,
+    void Function(List<FootprintRegion>)? onSnapshot,
   }) async {
     final run = ++_generation;
-    final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.common,
-      onlyAll: true,
-    );
-    if (paths.isEmpty) return [];
-    final path = paths.first;
+    reused = inspected = unreadable = 0;
+    final watch = Stopwatch()..start();
+    final buckets = <String, List<MediaItem>>{};
+    final captions = <String, String>{};
+    final changed = Stopwatch()..start();
+    var lastCount = 0;
+    void add(MediaItem item, String area, String caption) {
+      buckets.putIfAbsent(area, () => []).add(item);
+      captions[item.id] = caption;
+    }
 
-    final processed = <String>{};
-    final withLocation = <({MediaItem item, double lat, double lng})>[];
-    final repo = MediaRepository();
-    var page = 0;
-    var scanned = 0;
-    final count = await path.assetCountAsync;
-    if (run != _generation) return [];
-    hasMore = count > scanLimit;
-    final total = math.min(count, scanLimit);
-
-    while (scanned < total && run == _generation) {
-      const size = 240;
-      final list = await repo.readRound(
-        filter: MediaFilter.all,
-        sort: SortMode.newest,
-        days: 0,
-        limit: size,
-        excluded: const {},
-        ids: const [],
-        offset: page * size,
-      );
-      final batch =
-          list ??
-          (await path.getAssetListPaged(
-            page: page,
-            size: size,
-          )).map(MediaItem.fromAsset).toList();
-      page++;
-      if (run != _generation) return [];
-      if (batch.isEmpty) {
-        hasMore = false;
-        break;
+    void publish() {
+      if (onSnapshot == null ||
+          lastCount == captions.length ||
+          (lastCount > 0 && changed.elapsedMilliseconds < 1200)) {
+        return;
       }
-      for (var i = 0; i < batch.length && scanned < total; i += 24) {
+      onSnapshot(_regions(buckets, captions));
+      lastCount = captions.length;
+      changed.reset();
+    }
+
+    String? cursor;
+    while (run == _generation) {
+      final page = await _channel.invokeMapMethod<String, Object?>('page', {
+        'before': cursor,
+      });
+      if (run != _generation) return [];
+      final next = page?['before'] as String?;
+      if (next == null) break;
+      if (cursor != null && int.parse(next) >= int.parse(cursor)) {
+        throw StateError('媒体目录未能继续读取');
+      }
+      cursor = next;
+      reused += page!['reused'] as int;
+      final pending = <_Row>[];
+      for (final row in (page['items'] as List).cast<_Row>()) {
+        final area = row['area'] as String?;
+        if (area != null) {
+          add(MediaItem.fromStore(row), area, row['caption'] as String);
+        } else {
+          pending.add(row);
+        }
+      }
+      publish();
+      for (var i = 0; i < pending.length; i += 24) {
         if (run != _generation) return [];
-        final slice = batch
-            .skip(i)
-            .take(math.min(24, total - scanned))
-            .toList();
-        String key(MediaItem a) => '${a.id}:${a.asset.modifiedDateSecond}';
-        final missing = slice
-            .where((a) => !_locations.containsKey(key(a)))
-            .toList();
-        if (missing.isNotEmpty) {
-          final found = await _readLocations(
-            missing.map((m) => m.asset).toList(),
-          );
-          if (run != _generation) return [];
-          for (final item in missing) {
-            _locations[key(item)] = found[item.id];
+        final batch = pending.skip(i).take(24).toList();
+        final raw = await _channel.invokeMapMethod<String, List<Object?>>(
+          'locations',
+          {
+            'ids': {
+              for (final r in batch) r['id'] as String: r['video'] as bool,
+            },
+          },
+        );
+        if (run != _generation) return [];
+        final points = <String, GeoPoint>{};
+        for (final entry in raw!.entries) {
+          if (entry.value.length != 2) continue;
+          final lat = entry.value.first as double,
+              lng = entry.value.last as double;
+          if (lat.isFinite &&
+              lng.isFinite &&
+              lat.abs() <= 90 &&
+              lng.abs() <= 180 &&
+              (lat != 0 || lng != 0)) {
+            points[entry.key] = (lat, lng);
           }
         }
-        for (final a in slice) {
-          if (!processed.add(a.id)) continue;
-          final point = _locations[key(a)];
-          if (point != null &&
-              point.$1.isFinite &&
-              point.$2.isFinite &&
-              point.$1.abs() <= 90 &&
-              point.$2.abs() <= 180 &&
-              (point.$1 != 0 || point.$2 != 0)) {
-            withLocation.add((item: a, lat: point.$1, lng: point.$2));
-          }
+        final names = await lookupRegions(points.values.toList());
+        if (run != _generation) return [];
+        final records = <List<String>>[];
+        final places = <String, _Place>{};
+        var n = 0;
+        for (final e in points.entries) {
+          places[e.key] = _place(e.value, names[n++]);
         }
-        scanned += slice.length;
-        if (scanned % 24 == 0) onProgress?.call(scanned, total);
+        for (final r in batch) {
+          final id = r['id'] as String;
+          // 文件打不开需下次重试，不能把授权错误写成“没有位置”。
+          if (!raw.containsKey(id)) {
+            unreadable++;
+            continue;
+          }
+          final place = places[id];
+          if (place != null) {
+            add(MediaItem.fromStore(r), place.area, place.caption);
+          }
+          records.add([
+            id,
+            r['version'] as String,
+            place?.area ?? '',
+            place?.caption ?? '',
+          ]);
+        }
+        await _channel.invokeMethod<void>('save', {'rows': records});
+        if (run != _generation) return [];
+        inspected += batch.length;
+        publish();
       }
     }
-    if (run != _generation) return [];
-    onProgress?.call(scanned, total);
-
-    final regions = await group(withLocation);
-    if (!hasMore && run == _generation) _locations.clear();
-    return regions;
+    if (kDebugMode) {
+      debugPrint(
+        'FanPian journey inspected=$inspected reused=$reused unreadable=$unreadable elapsedMs=${watch.elapsedMilliseconds}',
+      );
+    }
+    return _regions(buckets, captions);
   }
 
+  _Place _place(GeoPoint point, String? area) {
+    final (lat, lng) = point;
+    final city = _city(lat, lng);
+    final name =
+        area ?? city ?? '${(lat * 2).round() / 2}°, ${(lng * 2).round() / 2}°';
+    return (area: name, caption: city ?? area ?? '旅途');
+  }
+
+  @visibleForTesting
   Future<List<FootprintRegion>> group(
     List<({MediaItem item, double lat, double lng})> points,
   ) async {
@@ -149,17 +175,20 @@ class FootprintRepository {
     final captions = <String, String>{};
     for (var i = 0; i < points.length; i++) {
       final e = points[i];
-      final city = _city(e.lat, e.lng);
-      final name =
-          names[i] ??
-          city ??
-          '${(e.lat * 2).round() / 2}°, ${(e.lng * 2).round() / 2}°';
-      buckets.putIfAbsent(name, () => []).add(e.item);
-      captions[e.item.id] = city ?? (names[i] ?? '${e.item.createdAt.year} 年');
+      final place = _place((e.lat, e.lng), names[i]);
+      buckets.putIfAbsent(place.area, () => []).add(e.item);
+      captions[e.item.id] = place.caption;
     }
+    return _regions(buckets, captions);
+  }
+
+  List<FootprintRegion> _regions(
+    Map<String, List<MediaItem>> buckets,
+    Map<String, String> captions,
+  ) {
     final regions = <FootprintRegion>[];
     for (final bucket in buckets.entries) {
-      final items = bucket.value
+      final items = List<MediaItem>.of(bucket.value)
         ..sort((a, b) {
           final time = b.createdAt.compareTo(a.createdAt);
           return time == 0 ? a.id.compareTo(b.id) : time;
@@ -187,40 +216,6 @@ class FootprintRepository {
     }
     regions.sort((a, b) => b.lastVisit.compareTo(a.lastVisit));
     return regions;
-  }
-
-  Future<Map<String, GeoPoint>> _readLocations(List<AssetEntity> batch) async {
-    final found = <String, GeoPoint>{};
-    if (Platform.isAndroid) {
-      try {
-        final rows = await const MethodChannel('cn.fanpian/round')
-            .invokeMapMethod<String, List<Object?>>('locations', {
-              'ids': {for (final a in batch) a.id: a.type == AssetType.video},
-            });
-        if (rows != null) {
-          for (final entry in rows.entries) {
-            found[entry.key] = (
-              entry.value.first as double,
-              entry.value.last as double,
-            );
-          }
-          return found;
-        }
-      } on MissingPluginException {
-        // 使用插件逐项读取
-      } on PlatformException {
-        // 兼容不提供原始文件描述符的系统
-      }
-    }
-    for (final a in batch) {
-      try {
-        final ll = await a.latlngAsync();
-        if (ll != null) found[a.id] = (ll.latitude, ll.longitude);
-      } catch (_) {
-        continue;
-      }
-    }
-    return found;
   }
 
   /// 城市仅作封面提示，不参与省份归类。

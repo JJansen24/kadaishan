@@ -15,27 +15,75 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var playback: MotionPlayback? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        playback?.close()
+        playback = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val motion = MotionPhoto(applicationContext)
+        playback = MotionPlayback(flutterEngine, motion)
+        MethodChannel(messenger, "cn.fanpian/motion",
+            io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "probe") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            try {
+                result.success(motion.read(call.arguments as String))
+            } catch (_: Exception) {
+                result.success(null)
+            }
+        }
+        val index = JourneyIndex(applicationContext)
+        // 给索引单独的串行工作队列，读取 EXIF 不会阻挡整理页取下一轮。
+        MethodChannel(messenger, "cn.fanpian/index",
+            io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
+        ).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "page" -> result.success(indexPage(index, call.argument<String>("before")))
+                    "locations" -> result.success(locations(call))
+                    "save" -> {
+                        index.save(call.argument<List<List<String>>>("rows").orEmpty())
+                        result.success(null)
+                    }
+                    "clear" -> {
+                        index.writableDatabase.delete("labels", null, null)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (ex: Exception) {
+                result.error("index", ex.message, null)
+            }
+        }
         val channel = MethodChannel(
             messenger, "cn.fanpian/round",
             io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()
         )
         channel.setMethodCallHandler { call, result ->
-            if (call.method !in setOf("read", "albums", "locations")) {
+            if (call.method !in setOf("read", "albums", "browse")) {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             try {
                 val start = SystemClock.elapsedRealtime()
-                if (call.method == "locations") {
-                    result.success(locations(call))
-                    return@setMethodCallHandler
-                }
                 val items = when (call.method) {
                     "albums" -> readAlbums()
+                    "browse" -> {
+                        var count = 0
+                        val rows = readRound(call) { count = it }
+                        result.success(mapOf("total" to count, "items" to rows))
+                        return@setMethodCallHandler
+                    }
                     else -> readRound(call)
                 }
                 if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -49,7 +97,7 @@ class MainActivity : FlutterActivity() {
     }
 
     // 一次查询取回本轮所需的元数据。遇到已处理的项目只读 ID，不传回 Flutter。
-    private fun readRound(call: MethodCall): List<Map<String, Any?>> {
+    private fun readRound(call: MethodCall, onCount: ((Int) -> Unit)? = null): List<Map<String, Any?>> {
         val limit = (call.argument<Int>("limit") ?: 16).coerceIn(1, 300)
         val excluded = call.argument<List<String>>("excluded").orEmpty().toHashSet()
         val ids = call.argument<List<String>>("ids").orEmpty()
@@ -96,11 +144,18 @@ class MainActivity : FlutterActivity() {
             query("datetaken $direction, _id $direction")
         }
         cursor.use {
+            // 浏览不排除已整理的项目。一次查询同时返回筛选后的总数和当前页。
+            if (onCount != null) {
+                onCount(it.count)
+                val offset = call.argument<Int>("offset") ?: 0
+                if (offset >= it.count) return rows
+                if (offset > 0) it.moveToPosition(offset - 1)
+                while (rows.size < limit && it.moveToNext()) rows.add(row(it))
+                return rows
+            }
             // 从随机位置开始顺序读取，最多绕回一次，避免随机排序整个媒体库。
             val random = sort == "random" && ids.isEmpty()
             val start = if (random && it.count > 0) kotlin.random.Random.nextInt(it.count) else 0
-            val offset = call.argument<Int>("offset") ?: 0
-            if (offset > 0 && !it.moveToPosition(offset - 1)) return rows
             if (start > 0) it.moveToPosition(start - 1)
             var wrapped = false
             while (rows.size < limit) {
@@ -154,6 +209,43 @@ class MainActivity : FlutterActivity() {
         return counts.map { (id, count) -> covers.getValue(id) + ("count" to count) }
     }
 
+    // 以 ID 为游标，不使用越来越大的 OFFSET，也不反复对全库拍摄时间排序。
+    private fun indexPage(index: JourneyIndex, before: String?): Map<String, Any?> {
+        val selection = "media_type IN (1,3) AND _size > 0" + if (before == null) "" else " AND _id < ?"
+        val args = before?.let { arrayOf(it) }
+        val uri = MediaStore.Files.getContentUri("external")
+        fun legacy() = contentResolver.query(uri, columns, selection, args, "_id DESC")
+        val cursor = if (Build.VERSION.SDK_INT >= 30) try {
+            contentResolver.query(uri, columns, android.os.Bundle().apply {
+                putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+                putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "_id DESC")
+                putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, 480)
+            }, null)
+        } catch (_: IllegalArgumentException) {
+            legacy()
+        } else legacy()
+        if (cursor == null) error("MediaStore unavailable")
+        val rows = mutableListOf<Map<String, Any?>>()
+        cursor.use {
+            while (rows.size < 480 && it.moveToNext()) rows.add(row(it))
+        }
+        val saved = index.read(rows.map { it.getValue("id") as String })
+        val items = mutableListOf<Map<String, Any?>>()
+        var reused = 0
+        for (r in rows) {
+            val previous = saved[r["id"]]
+            val version = "${r["modified"]}:${r["bytes"]}:${r["created"]}:${r["video"]}"
+            if (previous == null || previous[0] != version) {
+                items.add(r + ("version" to version))
+            } else {
+                reused++
+                if (previous[1].isNotEmpty()) items.add(r + mapOf("area" to previous[1], "caption" to previous[2]))
+            }
+        }
+        return mapOf("items" to items, "before" to rows.lastOrNull()?.get("id"), "reused" to reused)
+    }
+
     private val isoLocation = Regex("([+-][0-9.]+)([+-][0-9.]+)")
 
     // 分小批读取原始 EXIF 和视频容器中的坐标。及时关闭每个文件，避免扫描时耗尽描述符。
@@ -168,21 +260,23 @@ class MainActivity : FlutterActivity() {
             val original = if (Build.VERSION.SDK_INT >= 29) MediaStore.setRequireOriginal(uri) else uri
             try {
                 contentResolver.openFileDescriptor(original, "r")?.use { fd ->
+                    var point = emptyList<Double>()
                     if (video) {
                         val media = MediaMetadataRetriever()
                         try {
                             media.setDataSource(fd.fileDescriptor)
                             val raw = media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
                             val values = raw?.let { isoLocation.find(it)?.groupValues }
-                            if (values != null) found[id] = listOf(values[1].toDouble(), values[2].toDouble())
+                            if (values != null) point = listOf(values[1].toDouble(), values[2].toDouble())
                         } finally {
                             media.release()
                         }
                     } else {
                         val exif = ExifInterface(fd.fileDescriptor)
                         val latLong = FloatArray(2)
-                        if (exif.getLatLong(latLong)) found[id] = latLong.map { it.toDouble() }
+                        if (exif.getLatLong(latLong)) point = latLong.map { it.toDouble() }
                     }
+                    found[id] = point
                 }
             } catch (_: Exception) {
                 // 某个文件可能损坏、被移除，或当前权限无法读取原始元数据。

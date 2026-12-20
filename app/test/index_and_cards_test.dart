@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
@@ -16,6 +15,8 @@ import 'package:fanpian/features/organize/organize_controller.dart';
 import 'package:fanpian/features/organize/widgets/report_sheet.dart';
 import 'package:fanpian/features/organize/widgets/round_grid.dart';
 import 'package:fanpian/features/organize/widgets/swipe_card_stack.dart';
+import 'package:fanpian/features/viewer/motion_badge.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -81,7 +82,6 @@ class _DirectLibrary extends _Library {
     required Set<String> excluded,
     required List<String> ids,
     String? album,
-    int offset = 0,
   }) async {
     final result = items
         .where(
@@ -129,6 +129,46 @@ void main() {
     expect(result[4], isNull);
     expect(result[5], same(result[6]));
     expect(await cache.load(photo('old'), 256), isNotNull);
+  });
+
+  testWidgets('实况探测只在卡片停稳后触发，旧结果不会污染新卡片', (tester) async {
+    const channel = MethodChannel('cn.fanpian/motion');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final reads = <String>[];
+    final slow = Completer<bool>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final id = call.arguments as String;
+      reads.add(id);
+      if (id == 'slow') return slow.future;
+      return id == 'motion';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> show(String id) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MotionPhotoView(
+            item: photo(id),
+            child: const SizedBox.expand(),
+            builder: (image, badge) => Stack(children: [image, badge]),
+          ),
+        ),
+      ),
+    );
+    await show('skip');
+    await tester.pump(const Duration(milliseconds: 80));
+    await show('slow');
+    await tester.pump(const Duration(milliseconds: 250));
+    await show('still');
+    await tester.pump(const Duration(milliseconds: 250));
+    slow.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('实况'), findsNothing);
+    await show('motion');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(find.text('实况'), findsOneWidget);
+    expect(reads, ['slow', 'still', 'motion']);
   });
 
   test('长视频沿用原始字节数、时长与旋转方向', () {
@@ -329,6 +369,37 @@ void main() {
     await rebuilt.scan();
     expect(reads.length, 3);
     rebuilt.dispose();
+  });
+
+  test('相似页在整轮结束前保存第一批指纹并返回预览', () async {
+    final directory = await Directory.systemTemp.createTemp('fp-resume-');
+    addTearDown(() => directory.delete(recursive: true));
+    final items = List.generate(40, (i) => photo('$i'));
+    final bytes = makePhoto();
+    final repo = _Library(items);
+    final previews = <SimilarGroupView>[];
+    final scan = SimilarRepository(
+      repo: repo,
+      index: FingerprintIndex(directory: () async => directory),
+      readSample: (_) async => bytes,
+    );
+    await scan.scan(
+      onSnapshot: (groups) {
+        previews.addAll(groups);
+        scan.cancel();
+      },
+    );
+    expect(previews, isNotEmpty);
+    final warm = SimilarRepository(
+      repo: repo,
+      index: FingerprintIndex(directory: () async => directory),
+      readSample: (_) async => bytes,
+    );
+    await warm.scan();
+    expect(warm.reused, 32);
+    expect(warm.indexed, 40);
+    scan.dispose();
+    warm.dispose();
   });
 
   test('取消扫描后，不再领取下一项或覆盖新扫描的结果', () async {

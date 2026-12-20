@@ -6,6 +6,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/trash_bin.dart';
+import '../../../data/services/media_permission_service.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../viewer/media_viewer_page.dart';
@@ -15,7 +16,14 @@ import '../../viewer/media_viewer_page.dart';
 /// 用户在这里最终确认要删哪些，可以逐项还原，
 /// 确认后才真正调用 deleteWithIds 物理删除。
 class TrashBinPage extends StatefulWidget {
-  const TrashBinPage({super.key, required this.trash, required this.onCommit});
+  const TrashBinPage({
+    super.key,
+    required this.trash,
+    required this.onCommit,
+    this.permissions = const MediaPermissionService(),
+  });
+
+  final MediaPermissionService permissions;
 
   final TrashBin trash;
 
@@ -26,16 +34,53 @@ class TrashBinPage extends StatefulWidget {
   State<TrashBinPage> createState() => _TrashBinPageState();
 }
 
-class _TrashBinPageState extends State<TrashBinPage> {
+class _TrashBinPageState extends State<TrashBinPage>
+    with WidgetsBindingObserver {
+  DeleteConfirmation? _mode;
+  int _query = 0;
   late List<PendingDelete> _items;
   final Set<String> _selected = {};
   bool _selecting = false;
   bool _busy = false;
+  bool _deleting = false;
 
   @override
   void initState() {
     super.initState();
     _items = widget.trash.items;
+    WidgetsBinding.instance.addObserver(this);
+    _refreshMode();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshMode();
+  }
+
+  Future<void> _refreshMode() async {
+    final query = ++_query;
+    final mode = await widget.permissions.deleteConfirmation();
+    if (mounted && query == _query && mode != _mode) {
+      setState(() => _mode = mode);
+    }
+  }
+
+  Future<void> _settings() async {
+    try {
+      if (await widget.permissions.requestManageMedia()) return;
+    } on Exception {
+      // 部分定制系统未提供此设置入口。
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('系统未提供媒体管理入口，仍可使用系统确认')));
+    }
   }
 
   void _reload() {
@@ -65,15 +110,25 @@ class _TrashBinPageState extends State<TrashBinPage> {
         : _selected.toList();
     if (ids.isEmpty) return;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => _ConfirmDialog(count: ids.length),
-    );
-    if (!mounted || ok != true) return;
-
     setState(() => _busy = true);
     int deleted;
     try {
+      // 授权可能刚在设置中改变，删除前重新判断；不复用页面加载时的结果。
+      final mode = await widget.permissions.deleteConfirmation();
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (ids.length > 2000) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('请分批选择，每次最多删除 2000 项')));
+        return;
+      }
+      if (mode.askInApp) {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => _ConfirmDialog(count: ids.length),
+        );
+        if (!mounted || ok != true) return;
+      }
+      setState(() => _deleting = true);
       deleted = await widget.onCommit(ids);
     } catch (_) {
       if (mounted) {
@@ -84,13 +139,14 @@ class _TrashBinPageState extends State<TrashBinPage> {
     } finally {
       if (mounted) {
         _busy = false;
+        _deleting = false;
         _reload();
       }
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('已删除 $deleted 项'),
+        content: Text(deleted == 0 ? '未删除任何项目，已保留在待删箱' : '已删除 $deleted 项'),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -198,7 +254,41 @@ class _TrashBinPageState extends State<TrashBinPage> {
                         },
                       ),
               ),
-              if (_items.isNotEmpty) _buildFooter(context),
+              if (_items.isNotEmpty) ...[
+                if (_mode?.hasSettings == true)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.pageH,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.shield_outlined, size: 16, color: c.ink2),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            _mode == DeleteConfirmation.inApp
+                                ? '永久删除前由翻篇确认'
+                                : '永久删除前由系统确认',
+                            style: AppText.sub(c),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _busy ? null : _settings,
+                          child: Text(
+                            _mode == DeleteConfirmation.inApp
+                                ? '管理权限'
+                                : '改用应用内确认',
+                            style: TextStyle(
+                              color: c.accentDeep,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                _buildFooter(context),
+              ],
             ],
           ),
         ),
@@ -287,7 +377,7 @@ class _TrashBinPageState extends State<TrashBinPage> {
                   color: count == 0 ? c.ink3 : c.danger,
                 ),
                 child: Center(
-                  child: _busy
+                  child: _deleting
                       ? const SizedBox(
                           width: 20,
                           height: 20,

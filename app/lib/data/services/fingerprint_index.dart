@@ -10,7 +10,10 @@ import 'similarity.dart';
 /// 仅存签名与 64 位指纹。版本随采样和哈希算法一起升级。
 class FingerprintIndex {
   FingerprintIndex({Future<Directory> Function()? directory})
-    : _directory = directory ?? getTemporaryDirectory;
+    : _directory = directory ?? getApplicationSupportDirectory,
+      _migrate = directory == null;
+
+  final bool _migrate;
 
   final Future<Directory> Function() _directory;
   final _entries = <String, Fingerprint>{};
@@ -24,6 +27,12 @@ class FingerprintIndex {
   Future<void> _read() async {
     try {
       _file = File('${(await _directory()).path}/fingerprints_v2.json');
+      if (_migrate && !await _file!.exists()) {
+        final old = File(
+          '${(await getTemporaryDirectory()).path}/fingerprints_v2.json',
+        );
+        if (await old.exists()) await old.copy(_file!.path);
+      }
       if (await _file!.exists()) {
         _entries.addAll(await compute(_decode, await _file!.readAsString()));
       }

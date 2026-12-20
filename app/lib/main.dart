@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/theme/theme_controller.dart';
@@ -71,6 +72,21 @@ class _RootShellState extends State<RootShell> {
   /// 于是启动瞬间就要同时加载相册、启动相似扫描、启动足迹扫描，
   /// 主线程被三份重活挤爆。现在按需构建，且只保留访问过的页面。
   final Set<int> _visited = {0};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      // 只自动恢复曾经主动打开且尚未完成的任务。后台绝不主动申请权限。
+      final resume = <int>{
+        if (prefs.getBool('similar_pending') == true) 1,
+        if (prefs.getBool('journey_pending') == true) 2,
+      }..removeAll(_visited);
+      if (resume.isNotEmpty) setState(() => _visited.addAll(resume));
+    });
+  }
 
   void _go(int i) {
     if (i == _index) return;

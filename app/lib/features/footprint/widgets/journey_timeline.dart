@@ -65,11 +65,9 @@ class JourneyTimeline extends StatelessWidget {
     super.key,
     required this.regions,
     required this.onRefresh,
-    this.onMore,
   });
   final List<FootprintRegion> regions;
   final Future<void> Function() onRefresh;
-  final VoidCallback? onMore;
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -85,27 +83,17 @@ class JourneyTimeline extends StatelessWidget {
             return Padding(
               padding: const EdgeInsets.only(bottom: 22),
               child: Center(
-                child: onMore == null
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.flight_land_rounded,
-                            size: 18,
-                            color: c.ink2,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '旅程始于 ${_month(regions.last.firstVisit)}',
-                            style: AppText.sub(c),
-                          ),
-                        ],
-                      )
-                    : OutlinedButton.icon(
-                        onPressed: onMore,
-                        icon: const Icon(Icons.history_rounded),
-                        label: const Text('继续查找更早的足迹'),
-                      ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.flight_land_rounded, size: 18, color: c.ink2),
+                    const SizedBox(width: 8),
+                    Text(
+                      '旅程始于 ${_month(regions.last.firstVisit)}',
+                      style: AppText.sub(c),
+                    ),
+                  ],
+                ),
               ),
             );
           }

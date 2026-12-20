@@ -23,6 +23,7 @@ class MediaThumb extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.showVideoBadge = true,
     this.heroTag,
+    this.priority,
   });
 
   final MediaItem item;
@@ -35,6 +36,7 @@ class MediaThumb extends StatefulWidget {
 
   /// 传入后自动包一层 Hero，供点击放大时做共享元素转场
   final Object? heroTag;
+  final int Function()? priority;
 
   @override
   State<MediaThumb> createState() => _MediaThumbState();
@@ -72,6 +74,12 @@ class _MediaThumbState extends State<MediaThumb> {
       widget.item,
       widget.size,
       needed: () => mounted && reqId == _requestId,
+      priority: widget.priority == null
+          ? null
+          : () {
+              if (!mounted || reqId != _requestId) return 100; // 过期任务优先出队，跳过解码。
+              return widget.priority?.call() ?? 0;
+            },
     );
     if (!mounted || reqId != _requestId) return;
     if (data != null) {

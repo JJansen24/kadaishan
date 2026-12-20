@@ -148,7 +148,6 @@ class MediaRepository {
     required Set<String> excluded,
     required List<String> ids,
     String? album,
-    int offset = 0,
   }) async {
     if (!Platform.isAndroid) return null;
     const channel = MethodChannel('cn.fanpian/round');
@@ -158,7 +157,6 @@ class MediaRepository {
         'read',
         {
           'filter': filter.name,
-          if (offset > 0) 'offset': offset,
           'sort': sort.name,
           'limit': limit,
           'excluded': excluded.toList(),
@@ -179,6 +177,68 @@ class MediaRepository {
       if (sort == SortMode.largest) rethrow;
       return null;
     }
+  }
+
+  /// 相簿只读分页，不查询整理记录、待删箱或时间范围。
+  Future<({List<MediaItem> items, int total})> browse({
+    String? album,
+    required MediaFilter filter,
+    required int pageIndex,
+  }) async {
+    if (Platform.isAndroid) {
+      try {
+        final result = await const MethodChannel('cn.fanpian/round')
+            .invokeMapMethod<String, Object?>('browse', {
+              'album': album,
+              'filter': filter.name,
+              'offset': pageIndex * pageSize,
+              'limit': pageSize,
+            });
+        if (result != null) {
+          final rows = (result['items'] as List).cast<Map<Object?, Object?>>();
+          return (
+            items: rows.map(MediaItem.fromStore).toList(),
+            total: result['total'] as int,
+          );
+        }
+      } on MissingPluginException {
+        // 兼容无批量读取通道的设备。
+      } on PlatformException {
+        // 个别媒体库不支持通道查询的字段或排序方式。
+      }
+    }
+    final path = album == null
+        ? await resolveAllPath(filter: filter)
+        : await resolveAlbumPath(album, filter: filter);
+    if (path == null) return (items: <MediaItem>[], total: 0);
+    final total = await path.assetCountAsync;
+    final items = await page(path: path, page: pageIndex);
+    return (items: items, total: total);
+  }
+
+  /// 保留收藏顺序，跳过已失效的 ID，读取失败不修改收藏。
+  Future<List<MediaItem>> favoritesById(List<String> ids) async {
+    if (ids.isEmpty) return [];
+    final rows = await readRound(
+      filter: MediaFilter.all,
+      sort: SortMode.newest,
+      days: 0,
+      limit: ids.length,
+      excluded: const {},
+      ids: ids,
+    );
+    final byId = <String, MediaItem>{};
+    if (rows == null) {
+      for (final id in ids) {
+        final item = await MediaItem.byId(id);
+        if (item != null) byId[id] = item;
+      }
+    } else {
+      for (final item in rows) {
+        byId[item.id] = item;
+      }
+    }
+    return ids.map((id) => byId[id]).whereType<MediaItem>().toList();
   }
 
   // ---------------- 分页取图 ----------------
@@ -225,7 +285,7 @@ class MediaRepository {
 
   // ---------------- 删除 ----------------
 
-  /// 批量物理删除。调用前必须经过待删箱确认。
+  /// 仅由待删箱发起。按系统版本与媒体管理权限选择系统或应用内确认。
   Future<List<String>> deleteByIds(List<String> ids) async {
     if (ids.isEmpty) return const [];
     return PhotoManager.editor.deleteWithIds(ids);
@@ -233,9 +293,6 @@ class MediaRepository {
 
   /// 释放缩略图/文件缓存
   Future<void> clearCache() => PhotoManager.clearFileCache();
-
-  /// 判断是否已授予 MANAGE_MEDIA（批量删除免逐条确认）
-  Future<bool> canManageMedia() => PhotoManager.canManageMedia();
 }
 
 extension _FirstOrNull<T> on Iterable<T> {

@@ -537,6 +537,7 @@ class OrganizeController extends ChangeNotifier {
   /// 物理删除
   Future<int> commitDelete(List<String> ids) async {
     final ok = await _repo.deleteByIds(ids);
+    if (ok.isEmpty) return 0;
     await _trash.removeDeleted(ok);
     await FavoriteStore.remove(ok);
     _deletedTotal += ok.length;

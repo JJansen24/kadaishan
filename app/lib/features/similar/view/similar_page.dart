@@ -9,7 +9,10 @@ import '../../../data/repositories/similar_repository.dart';
 import '../../../data/repositories/trash_bin.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
-import '../../../widgets/index_progress.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../data/services/media_permission_service.dart';
 
 /// 相似照片 —— 分组对比，勾选后批量清理
 class SimilarPage extends StatefulWidget {
@@ -20,7 +23,7 @@ class SimilarPage extends StatefulWidget {
     this.onTrashChanged,
   });
 
-  /// 仅在用户切到「相似」Tab 时再扫描，避免后台占满 CPU。
+  /// 初次打开时启动，离开标签后继续保存索引。
   final bool visible;
   final TrashBin? trash;
   final VoidCallback? onTrashChanged;
@@ -47,15 +50,14 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _repo = SimilarRepository();
     _trash = widget.trash ?? TrashBin();
-    if (widget.visible) _scan();
+    _scan();
   }
 
   @override
   void didUpdateWidget(SimilarPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.visible && _scanning) {
-      _cancel();
-    } else if (widget.visible &&
+    if (widget.visible &&
+        !_paused &&
         !oldWidget.visible &&
         (!_scanned || _lastRevision != _trash.revision)) {
       _scan();
@@ -64,12 +66,13 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && _scanning) _cancel();
+    if (state == AppLifecycleState.paused && _scanning) _repo.checkpoint();
   }
 
   void _cancel() {
     _run++;
     _repo.cancel();
+    SharedPreferences.getInstance().then((p) => p.remove('similar_pending'));
     setState(() {
       _scanning = false;
       _paused = true;
@@ -83,20 +86,45 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
       _scanning = true;
       _scanned = _paused = false;
       _error = null;
-      _groups.clear();
     });
     try {
+      if (!widget.visible &&
+          !(await const MediaPermissionService().current()).canRead) {
+        if (mounted && run == _run) setState(() => _scanning = false);
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || run != _run) return;
+      await prefs.setBool('similar_pending', true);
       if (!_trash.isLoaded) await _trash.load();
       if (!mounted || run != _run) return;
       final limit = DeviceProfile.lowEnd ? 600 : 2000;
       final groups = await _repo.scan(
         scanLimit: limit,
         exclude: _trash.contains,
+        onSnapshot: (groups) {
+          if (!mounted || run != _run || groups.length < _groups.length) return;
+          void update() {
+            _groups
+              ..clear()
+              ..addAll(groups);
+          }
+
+          if (widget.visible) {
+            setState(update);
+          } else {
+            update();
+          }
+        },
       );
+      if (!mounted || run != _run) return;
+      await prefs.remove('similar_pending');
       if (!mounted || run != _run) return;
       setState(() {
         _lastRevision = _trash.revision;
-        _groups.addAll(groups);
+        _groups
+          ..clear()
+          ..addAll(groups);
         _scanning = false;
         _scanned = true;
       });
@@ -181,7 +209,9 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
                     const SizedBox(height: 6),
                     Text(
                       _scanning
-                          ? '只在本机比对照片'
+                          ? (_groups.isEmpty
+                                ? '正在后台比对'
+                                : '已发现 ${_groups.length} 组 · 正在更新')
                           : _paused
                           ? '扫描已暂停'
                           : _error != null
@@ -203,7 +233,8 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 16),
         Expanded(child: _buildBody(context)),
-        if (!_scanning && _groups.isNotEmpty) _buildFooter(context),
+        if (_scanned && _error == null && _groups.isNotEmpty)
+          _buildFooter(context),
       ],
     );
   }
@@ -211,16 +242,17 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
   Widget _buildBody(BuildContext context) {
     final c = context.c;
 
-    if (_scanning) {
-      return ValueListenableBuilder(
-        valueListenable: _repo.status,
-        builder: (context, status, _) => IndexProgress(
-          icon: Icons.photo_library_outlined,
-          progress: status.progress,
-          label: status.label,
-          hint: _repo.reused > 0
-              ? '已复用 ${_repo.reused} 张照片的指纹'
-              : '首次扫描后，只需处理新增或修改的照片',
+    if (_scanning && _groups.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.photo_library_outlined, size: 44, color: c.accentDeep),
+            const SizedBox(height: 14),
+            Text('正在寻找相似照片', style: AppText.h1Small(c).copyWith(fontSize: 19)),
+            const SizedBox(height: 8),
+            Text('切到其他页面也会继续比对', style: AppText.sub(c)),
+          ],
         ),
       );
     }
@@ -320,6 +352,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
         final g = _groups[i];
         return _GroupCard(
           group: g,
+          preview: _scanning,
           onToggle: (id) {
             setState(() {
               if (!g.selectedIds.remove(id)) g.selectedIds.add(id);
@@ -378,12 +411,14 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
 class _GroupCard extends StatelessWidget {
   const _GroupCard({
     required this.group,
+    required this.preview,
     required this.onToggle,
     required this.onIgnore,
     required this.onToggleOthers,
   });
 
   final SimilarGroupView group;
+  final bool preview;
   final ValueChanged<String> onToggle;
   final VoidCallback onIgnore;
   final VoidCallback onToggleOthers;
@@ -416,7 +451,7 @@ class _GroupCard extends StatelessWidget {
                 ),
                 const Spacer(),
                 Text(
-                  '已选 ${group.selectedIds.length} 张',
+                  preview ? '长按预览' : '已选 ${group.selectedIds.length} 张',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -437,31 +472,33 @@ class _GroupCard extends StatelessWidget {
                   width: width,
                   item: group.items[i],
                   best: i == group.bestIndex,
-                  selected: group.selectedIds.contains(group.items[i].id),
-                  onTap: ignored || i == group.bestIndex
+                  selected:
+                      !preview && group.selectedIds.contains(group.items[i].id),
+                  onTap: preview || ignored || i == group.bestIndex
                       ? null
                       : () => onToggle(group.items[i].id),
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _Action(
-                    label: ignored ? '恢复此项' : '忽略此项',
-                    onTap: onIgnore,
+            if (!preview) const SizedBox(height: 12),
+            if (!preview)
+              Row(
+                children: [
+                  Expanded(
+                    child: _Action(
+                      label: ignored ? '恢复此项' : '忽略此项',
+                      onTap: onIgnore,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _Action(
-                    label: group.selectedIds.isEmpty ? '选择其余照片' : '取消选择',
-                    onTap: ignored ? null : onToggleOthers,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _Action(
+                      label: group.selectedIds.isEmpty ? '选择其余照片' : '取消选择',
+                      onTap: ignored ? null : onToggleOthers,
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
           ],
         ),
       ),

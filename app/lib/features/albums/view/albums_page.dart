@@ -7,23 +7,30 @@ import '../../../data/repositories/media_repository.dart';
 import '../../../data/repositories/progress_store.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
-import 'favorites_page.dart';
+import 'album_browser.dart';
 
 class AlbumsPage extends StatefulWidget {
-  const AlbumsPage({super.key, this.onStartOrganize, this.visible = true});
+  const AlbumsPage({
+    super.key,
+    this.onStartOrganize,
+    this.visible = true,
+    this.repository,
+  });
   final void Function(String albumId, String albumName, MediaFilter filter)?
   onStartOrganize;
   final bool visible;
+  final MediaRepository? repository;
 
   @override
   State<AlbumsPage> createState() => _AlbumsPageState();
 }
 
 class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
-  final _repo = MediaRepository();
+  late final _repo = widget.repository ?? MediaRepository();
   final _search = TextEditingController();
   List<AlbumItem> _albums = [];
-  int _favorites = 0;
+  List<String> _favorites = const [];
+  MediaItem? _favoriteCover;
   bool _loading = true, _failed = false, _searching = false, _byCount = false;
   int _generation = 0;
 
@@ -56,14 +63,15 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
     final run = ++_generation;
     try {
       final albums = await _repo.loadAlbums();
-      final favorites = await FavoriteStore.load();
+      final favorites = (await FavoriteStore.load()).reversed.toList();
       if (!mounted || run != _generation) return;
       setState(() {
         _albums = albums;
-        _favorites = favorites.length;
+        _favorites = favorites;
         _loading = false;
         _failed = false;
       });
+      _loadCover(run);
     } catch (_) {
       if (!mounted || run != _generation) return;
       setState(() {
@@ -73,13 +81,87 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openFavorites() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const FavoritesPage()),
+  Future<void> _loadCover(int run) async {
+    MediaItem? cover;
+    try {
+      if (_favorites.isNotEmpty) {
+        final items = await _repo.favoritesById(_favorites.take(12).toList());
+        cover = items.firstOrNull;
+      }
+    } catch (_) {
+      // 单个封面读取失败不应影响文件夹列表。
+    }
+    if (mounted && run == _generation) setState(() => _favoriteCover = cover);
+  }
+
+  Future<void> _browse({
+    AlbumItem? album,
+    bool favorites = false,
+    MediaFilter filter = MediaFilter.all,
+  }) async {
+    FocusScope.of(context).unfocus();
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 720),
+      builder: (_) => AlbumBrowser(
+        repo: _repo,
+        albumId: album?.id,
+        initialFilter: filter,
+        favorites: favorites ? _favorites : null,
+        title: favorites ? '我的收藏' : album?.displayName ?? '全部项目',
+      ),
     );
-    final favorites = await FavoriteStore.load();
-    if (mounted) setState(() => _favorites = favorites.length);
+    if (!mounted) return;
+    final ids = await FavoriteStore.load();
+    if (!mounted) return;
+    setState(() => _favorites = ids.reversed.toList());
+    _loadCover(_generation);
+  }
+
+  Future<void> _folderActions(AlbumItem album) async {
+    final organize = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                album.displayName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text('${album.count} 项'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('浏览相簿'),
+              onTap: () => Navigator.pop(ctx, false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.style_outlined),
+              title: const Text('整理此相簿'),
+              onTap: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || organize == null) return;
+    if (organize) {
+      widget.onStartOrganize?.call(
+        album.id,
+        album.displayName,
+        MediaFilter.all,
+      );
+    } else {
+      _browse(album: album);
+    }
   }
 
   @override
@@ -102,6 +184,7 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
       return result == 0 ? a.displayName.compareTo(b.displayName) : result;
     });
     final count = _albums.fold<int>(0, (sum, a) => sum + a.count);
+    final showFavorites = query.isEmpty || '我的收藏'.contains(query);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -114,13 +197,48 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '相簿',
-                      style: AppText.h1Small(c).copyWith(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '相簿',
+                            style: AppText.h1Small(c).copyWith(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: .5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        PopupMenuButton<MediaFilter>(
+                          tooltip: '浏览所有媒体',
+                          onSelected: (filter) => _browse(filter: filter),
+                          itemBuilder: (_) => [
+                            for (final filter in [
+                              MediaFilter.all,
+                              MediaFilter.photo,
+                              MediaFilter.video,
+                            ])
+                              PopupMenuItem(
+                                value: filter,
+                                child: Text(
+                                  filter == MediaFilter.all
+                                      ? '全部项目'
+                                      : filter.label,
+                                ),
+                              ),
+                          ],
+                          child: CircleAvatar(
+                            radius: 15,
+                            backgroundColor: c.ink,
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              color: c.paper,
+                              size: 22,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -132,6 +250,14 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
                   ],
                 ),
               ),
+              GlassIconButton(
+                icon: _byCount
+                    ? Icons.format_list_numbered_rounded
+                    : Icons.swap_vert_rounded,
+                tooltip: _byCount ? '切换到最近拍摄' : '按数量排序',
+                onTap: () => setState(() => _byCount = !_byCount),
+              ),
+              const SizedBox(width: 9),
               GlassIconButton(
                 icon: _searching ? Icons.close_rounded : Icons.search_rounded,
                 tooltip: _searching ? '关闭搜索' : '搜索相簿',
@@ -169,90 +295,7 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                if (!_searching)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: c.glass,
-                          border: Border.all(color: c.glassLine),
-                          borderRadius: BorderRadius.circular(23),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 3,
-                            vertical: 12,
-                          ),
-                          child: Row(
-                            children: [
-                              for (final f in [
-                                MediaFilter.all,
-                                MediaFilter.photo,
-                                MediaFilter.video,
-                              ])
-                                _Shortcut(
-                                  icon: switch (f) {
-                                    MediaFilter.all =>
-                                      Icons.auto_awesome_mosaic_rounded,
-                                    MediaFilter.video => Icons.videocam_rounded,
-                                    _ => Icons.photo_rounded,
-                                  },
-                                  label: f.label,
-                                  color: switch (f) {
-                                    MediaFilter.all => const Color(0xff159e79),
-                                    MediaFilter.video => const Color(
-                                      0xff8c64d7,
-                                    ),
-                                    _ => const Color(0xff347ac6),
-                                  },
-                                  onTap: () => widget.onStartOrganize?.call(
-                                    '',
-                                    f.label,
-                                    f,
-                                  ),
-                                ),
-                              _Shortcut(
-                                icon: Icons.favorite_rounded,
-                                label:
-                                    '收藏${_favorites == 0 ? '' : ' $_favorites'}',
-                                color: const Color(0xffdf7246),
-                                onTap: _openFavorites,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 9, 12, 3),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _searching ? '匹配的相簿 · ${albums.length}' : '我的文件夹',
-                            style: TextStyle(
-                              color: c.ink,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => setState(() => _byCount = !_byCount),
-                          icon: const Icon(Icons.swap_vert_rounded, size: 17),
-                          label: Text(
-                            _byCount ? '数量优先' : '最近拍摄',
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (_loading || _failed || albums.isEmpty)
+                if (_loading || _failed || (albums.isEmpty && !showFavorites))
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
@@ -283,20 +326,30 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
                                 .37 +
                             55,
                       ),
-                      itemCount: albums.length,
+                      itemCount: albums.length + (showFavorites ? 1 : 0),
                       itemBuilder: (context, i) {
-                        final a = albums[i];
+                        if (showFavorites && i == 0) {
+                          return _Folder(
+                            album: AlbumItem(
+                              id: 'favorites',
+                              name: '我的收藏',
+                              count: _favorites.length,
+                              cover: _favoriteCover,
+                              lastModified: null,
+                            ),
+                            index: 0,
+                            favorite: true,
+                            onTap: () => _browse(favorites: true),
+                          );
+                        }
+                        final a = albums[i - (showFavorites ? 1 : 0)];
                         return _Folder(
                           album: a,
                           index: i,
-                          onTap: () {
-                            FocusScope.of(context).unfocus();
-                            widget.onStartOrganize?.call(
-                              a.id,
-                              a.displayName,
-                              MediaFilter.all,
-                            );
-                          },
+                          onTap: () => _browse(album: a),
+                          onLongPress: widget.onStartOrganize == null
+                              ? null
+                              : () => _folderActions(a),
                         );
                       },
                     ),
@@ -310,55 +363,19 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
   }
 }
 
-class _Shortcut extends StatelessWidget {
-  const _Shortcut({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    required this.color,
-  });
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: onTap,
-      child: Column(
-        children: [
-          CircleAvatar(
-            backgroundColor: color.withValues(alpha: .13),
-            radius: 21,
-            child: Icon(icon, size: 23, color: color),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: context.c.ink,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
 class _Folder extends StatelessWidget {
   const _Folder({
     required this.album,
     required this.index,
     required this.onTap,
+    this.favorite = false,
+    this.onLongPress,
   });
   final AlbumItem album;
   final int index;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool favorite;
   static const _palette = [
     Color(0xff138468),
     Color(0xff8662be),
@@ -379,6 +396,7 @@ class _Folder extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(21),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(9, 0, 9, 9),
           child: Column(
@@ -389,7 +407,7 @@ class _Folder extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Row(
                     children: [
-                      Expanded(
+                      Flexible(
                         child: Text(
                           album.displayName,
                           maxLines: 1,
@@ -401,7 +419,7 @@ class _Folder extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 3),
+                      const SizedBox(width: 5),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 7,
@@ -423,6 +441,15 @@ class _Folder extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (favorite)
+                        const Padding(
+                          padding: EdgeInsets.only(left: 4),
+                          child: Icon(
+                            Icons.favorite_rounded,
+                            color: Color(0xffed7157),
+                            size: 18,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -433,9 +460,19 @@ class _Folder extends StatelessWidget {
                   child: LayoutBuilder(
                     builder: (context, box) => cover == null
                         ? ColoredBox(
-                            color: c.paper2,
-                            child: const Center(
-                              child: Icon(Icons.folder_rounded),
+                            color: favorite
+                                ? const Color(0xffed7157).withValues(alpha: .08)
+                                : c.paper2,
+                            child: Center(
+                              child: Icon(
+                                favorite
+                                    ? Icons.favorite_border_rounded
+                                    : Icons.folder_rounded,
+                                color: favorite
+                                    ? const Color(0xffed7157)
+                                    : c.ink3,
+                                size: 32,
+                              ),
                             ),
                           )
                         : MediaThumb(

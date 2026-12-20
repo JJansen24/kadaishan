@@ -1,11 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/device_profile.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/repositories/footprint_repository.dart';
-import '../../../widgets/index_progress.dart';
-import '../../../widgets/glass.dart';
 import '../../../data/services/media_permission_service.dart';
 import '../widgets/journey_timeline.dart';
 
@@ -24,61 +23,70 @@ class _FootprintPageState extends State<FootprintPage> {
 
   List<FootprintRegion> _regions = [];
   bool _loading = true;
-  int _limit = DeviceProfile.lowEnd ? 800 : 3000;
   String? _error;
-  final _counts = ValueNotifier((done: 0, total: 0));
   bool _started = false;
+  bool _cleared = false;
   int _run = 0;
 
   @override
   void dispose() {
     _repo.cancel();
-    _counts.dispose();
     super.dispose();
   }
 
   @override
   void initState() {
     super.initState();
-    if (widget.visible) _scan();
+    _scan();
   }
 
   @override
   void didUpdateWidget(FootprintPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.visible && _loading) {
-      _run++;
-      _repo.cancel();
-      _started = false;
-    }
     if (widget.visible && !oldWidget.visible && !_started) _scan();
   }
 
   Future<void> _scan() async {
     if (_started && _loading) return;
     final run = ++_run;
-    _counts.value = (done: 0, total: 0);
+
     _started = true;
     setState(() {
       _loading = true;
+      _cleared = false;
       _error = null;
     });
     try {
       const permission = MediaPermissionService();
       var access = await permission.currentForFootprint();
       if (!mounted || run != _run) return;
+      if (!access.canRead && !widget.visible) {
+        _started = false;
+        return;
+      }
       if (!access.canRead) access = await permission.requestForFootprint();
       if (!mounted || run != _run) return;
       if (!access.canRead) throw Exception('请在系统设置中允许读取照片位置');
 
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('journey_pending', true);
+      if (!mounted || run != _run) return;
       final regions = await _repo.scan(
-        scanLimit: _limit,
-        onProgress: (done, total) {
-          if (mounted && run == _run) {
-            _counts.value = (done: done, total: total);
+        onSnapshot: (value) {
+          if (!mounted ||
+              run != _run ||
+              (_regions.isNotEmpty && value.length < _regions.length)) {
+            return;
+          }
+          if (widget.visible) {
+            setState(() => _regions = value);
+          } else {
+            _regions = value;
           }
         },
       );
+      if (!mounted || run != _run) return;
+      await prefs.remove('journey_pending');
       if (!mounted || run != _run) return;
       setState(() {
         _regions = regions;
@@ -136,7 +144,9 @@ class _FootprintPageState extends State<FootprintPage> {
                         const SizedBox(height: 3),
                         Text(
                           _loading
-                              ? '正在读取拍摄地点'
+                              ? (_regions.isEmpty
+                                    ? '正在发现旅程'
+                                    : '${_regions.length} 个地区 · 正在更新')
                               : '走过 ${_regions.length} 个地区  ·  ${_fmt(_totalPhotos + _totalVideos)} 个回忆',
                           style: AppText.sub(c).copyWith(
                             color: c.ink2,
@@ -146,12 +156,28 @@ class _FootprintPageState extends State<FootprintPage> {
                       ],
                     ),
                   ),
-                  if (!_loading)
-                    GlassIconButton(
-                      onTap: _refresh,
-                      tooltip: '重新扫描',
-                      icon: Icons.refresh_rounded,
-                    ),
+                  PopupMenuButton<String>(
+                    tooltip: '足迹选项',
+                    icon: Icon(Icons.more_horiz_rounded, color: c.ink),
+                    onSelected: (action) async {
+                      if (action == 'refresh') {
+                        await _refresh();
+                      } else {
+                        await _clearIndex();
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'refresh',
+                        enabled: !_loading,
+                        child: Text(_loading ? '正在更新' : '检查新照片和视频'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'clear',
+                        child: Text('清除本机足迹索引'),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -162,15 +188,50 @@ class _FootprintPageState extends State<FootprintPage> {
     );
   }
 
-  Future<void> _refresh() {
-    _repo.reset();
-    return _scan();
+  Future<void> _clearIndex() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('清除足迹索引？'),
+        content: const Text('停止位置扫描并清除本机保存的地区记录。照片和视频原件不受影响，之后可重新建立索引。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('清除'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    ++_run;
+    _repo.cancel();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('journey_pending');
+      await _repo.clear();
+      if (mounted) {
+        setState(() {
+          _regions = [];
+          _cleared = true;
+          _error = null;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = '清除索引失败，请重试';
+        });
+      }
+    }
   }
 
-  void _more() {
-    _limit += DeviceProfile.lowEnd ? 800 : 3000;
-    _scan();
-  }
+  Future<void> _refresh() => _scan();
 
   String _fmt(int n) => n.toString().replaceAllMapped(
     RegExp(r'(\d)(?=(\d{3})+$)'),
@@ -178,16 +239,17 @@ class _FootprintPageState extends State<FootprintPage> {
   );
 
   Widget _buildBody(AppColors c) {
-    if (_loading) {
-      return ValueListenableBuilder(
-        valueListenable: _counts,
-        builder: (context, counts, _) => IndexProgress(
-          icon: Icons.place_outlined,
-          progress: counts.total == 0 ? 0.0 : counts.done / counts.total,
-          label: counts.total == 0
-              ? '读取照片位置'
-              : '已查看 ${counts.done} / ${counts.total}',
-          hint: '仅在本机整理照片和视频的拍摄地点',
+    if (_loading && _regions.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.travel_explore_rounded, size: 44, color: c.accentDeep),
+            const SizedBox(height: 14),
+            Text('正在寻找拍摄地点', style: AppText.h1Small(c).copyWith(fontSize: 19)),
+            const SizedBox(height: 8),
+            Text('可以先去整理照片，足迹会自动出现', style: AppText.sub(c)),
+          ],
         ),
       );
     }
@@ -247,18 +309,25 @@ class _FootprintPageState extends State<FootprintPage> {
                 ),
               ),
               const SizedBox(height: 24),
-              Text('还没有足迹', style: AppText.h1Small(c).copyWith(fontSize: 22)),
+              Text(
+                _cleared ? '足迹索引已清除' : '还没有足迹',
+                style: AppText.h1Small(c).copyWith(fontSize: 22),
+              ),
               const SizedBox(height: 10),
               Text(
-                '未找到带位置的照片或视频，\n可检查相机是否保存拍摄地点。',
+                _cleared
+                    ? '原件仍保留在手机相册中'
+                    : _repo.unreadable > 0
+                    ? '部分文件无法读取，请检查相册权限。'
+                    : '未找到带位置的照片或视频，\n可检查相机是否保存拍摄地点。',
                 style: AppText.sub(c),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),
               GestureDetector(
-                onTap: _repo.hasMore ? _more : _refresh,
+                onTap: _refresh,
                 child: Text(
-                  _repo.hasMore ? '继续查找更早的足迹' : '重新扫描',
+                  '重新扫描',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -272,11 +341,7 @@ class _FootprintPageState extends State<FootprintPage> {
       );
     }
 
-    return JourneyTimeline(
-      regions: _regions,
-      onRefresh: _refresh,
-      onMore: _repo.hasMore ? _more : null,
-    );
+    return JourneyTimeline(regions: _regions, onRefresh: _refresh);
   }
 }
 

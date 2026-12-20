@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/models/media_item.dart';
@@ -24,6 +25,92 @@ MediaItem _item(String id, int day, {bool video = false}) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('足迹写入每批结果，重开跳过无位置项，读取异常留待重试', () async {
+    const channel = MethodChannel('test/journey');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final saved = <String, List<String>>{};
+    final reads = <String>[];
+    var version = 'one';
+    var available = 26;
+    var interrupt = true;
+    Map<String, Object?> row(String id) => {
+      'id': id,
+      'video': false,
+      'created': 1700000000000,
+      'modified': 1,
+      'width': 1280,
+      'height': 720,
+      'duration': 0,
+      'orientation': 0,
+      'bytes': 4000,
+    };
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      if (call.method == 'page') {
+        if (args['before'] != null) return {'before': null};
+        final items = <Map<String, Object?>>[];
+        var hits = 0;
+        for (var i = 0; i < available; i++) {
+          final id = '$i';
+          final v = i == 0 ? version : 'one';
+          final cached = saved[id];
+          if (cached == null || cached[1] != v) {
+            items.add({...row(id), 'version': v});
+          } else {
+            hits++;
+            if (cached[2].isNotEmpty) {
+              items.add({...row(id), 'area': cached[2], 'caption': cached[3]});
+            }
+          }
+        }
+        return {'before': '0', 'items': items, 'reused': hits};
+      }
+      if (call.method == 'locations') {
+        final ids = (args['ids'] as Map).keys.cast<String>();
+        if (interrupt && ids.contains('24')) {
+          throw PlatformException(code: 'interrupted');
+        }
+        reads.addAll(ids);
+        return {
+          for (final id in ids)
+            if (id != '25') id: id == '0' ? [23.13, 113.26] : <double>[],
+        };
+      }
+      if (call.method == 'save') {
+        for (final r in args['rows'] as List) {
+          final entry = List<String>.from(r as List);
+          saved[entry[0]] = entry;
+        }
+        return null;
+      }
+      throw UnsupportedError(call.method);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final partial = <FootprintRegion>[];
+    await expectLater(
+      FootprintRepository(channel: channel).scan(onSnapshot: partial.addAll),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(saved.length, 24);
+    expect(partial.single.name, '广东');
+    expect(saved['1']![2], isEmpty);
+    interrupt = false;
+    reads.clear();
+    final warm = FootprintRepository(channel: channel);
+    expect((await warm.scan()).single.total, 1);
+    expect(warm.reused, 24);
+    expect(reads, ['24', '25']);
+    expect(warm.unreadable, 1);
+    expect(saved.containsKey('25'), isFalse);
+    version = 'two';
+    reads.clear();
+    await warm.scan();
+    expect(reads, ['0', '25']);
+    available = 0;
+    expect(await warm.scan(), isEmpty);
+  });
+
   test('34 个省级地区离线查找，境外坐标不强行归类', () async {
     const cities = <String, GeoPoint>{
       '广东': (23.13, 113.26),
