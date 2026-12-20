@@ -43,11 +43,37 @@ class OrganizePage extends StatefulWidget {
 }
 
 class OrganizePageState extends State<OrganizePage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final OrganizeController _c;
   OrganizeController get controller => _c;
   final _preloader = ThumbPreloader(ahead: DeviceProfile.preloadAhead);
   final _stackKey = GlobalKey<SwipeCardStackState>();
+  late final AnimationController _menuCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+    reverseDuration: const Duration(milliseconds: 180),
+  );
+  late final Animation<double> _menuFade = CurvedAnimation(
+    parent: _menuCtrl,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  late final Animation<double> _menuScale = Tween<double>(begin: 0.94, end: 1.0)
+      .animate(
+        CurvedAnimation(
+          parent: _menuCtrl,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ),
+      );
+  late final Animation<Offset> _menuSlide =
+      Tween<Offset>(begin: const Offset(0, -0.05), end: Offset.zero).animate(
+        CurvedAnimation(
+          parent: _menuCtrl,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ),
+      );
 
   /// 缓存的屏幕宽度。
   /// ⚠️ 不能在 _onChanged 里调 MediaQuery.sizeOf：
@@ -75,6 +101,7 @@ class OrganizePageState extends State<OrganizePage>
     super.didUpdateWidget(oldWidget);
     if (!widget.visible && oldWidget.visible) {
       _menu = false;
+      _menuCtrl.value = 0;
       _stackKey.currentState?.cancelMotion();
       _c.flush();
       _preloader.dispose();
@@ -116,6 +143,7 @@ class OrganizePageState extends State<OrganizePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _menuCtrl.dispose();
     _preloader.dispose();
     _c.removeListener(_onChanged);
     _c.dispose();
@@ -194,6 +222,19 @@ class OrganizePageState extends State<OrganizePage>
 
   bool _menu = false;
 
+  void _setMenu(bool open) {
+    if (_menu == open) return;
+    setState(() => _menu = open);
+    final instant = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (instant) {
+      _menuCtrl.value = open ? 1 : 0;
+    } else if (open) {
+      _menuCtrl.forward();
+    } else {
+      _menuCtrl.reverse();
+    }
+  }
+
   Future<void> _openGrid() async {
     if (_stackKey.currentState?.busy != false || !_c.hasMore) return;
     final items = _c.queueSnapshot.skip(_c.seen).toList(growable: false);
@@ -210,7 +251,7 @@ class OrganizePageState extends State<OrganizePage>
     final resume = _c.resumable;
     final item = _c.currentItem;
     final label = _c.filter == MediaFilter.all ? '混合' : _c.filter.label;
-    void close() => setState(() => _menu = false);
+    void close() => _setMenu(false);
     return PopScope(
       canPop: !_menu,
       onPopInvokedWithResult: (didPop, _) {
@@ -229,7 +270,7 @@ class OrganizePageState extends State<OrganizePage>
                       borderRadius: BorderRadius.circular(22),
                       onTap: () {
                         if (_stackKey.currentState?.busy != true) {
-                          setState(() => _menu = !_menu);
+                          _setMenu(!_menu);
                         }
                       },
                       child: FittedBox(
@@ -262,12 +303,15 @@ class OrganizePageState extends State<OrganizePage>
                                       color: c.accentText,
                                     ),
                                   ),
-                                  Icon(
-                                    _menu
-                                        ? Icons.expand_less_rounded
-                                        : Icons.expand_more_rounded,
-                                    color: c.accentText,
-                                    size: 22,
+                                  AnimatedRotation(
+                                    turns: _menu ? 0.5 : 0,
+                                    duration: const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    child: Icon(
+                                      Icons.expand_more_rounded,
+                                      color: c.accentText,
+                                      size: 22,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -418,17 +462,47 @@ class OrganizePageState extends State<OrganizePage>
                         ),
                     ],
                   ),
-                  if (_menu) ...[
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: close,
-                      child: ColoredBox(color: c.paper.withValues(alpha: .82)),
-                    ),
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: TypePanel(controller: _c, close: close),
-                    ),
-                  ],
+                  AnimatedBuilder(
+                    animation: _menuCtrl,
+                    builder: (context, child) {
+                      if (_menuCtrl.isDismissed && !_menu) {
+                        return const SizedBox.shrink();
+                      }
+                      return IgnorePointer(
+                        ignoring: !_menu,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            FadeTransition(
+                              opacity: _menuFade,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: close,
+                                child: ColoredBox(
+                                  color: c.paper.withValues(alpha: .82),
+                                ),
+                              ),
+                            ),
+                            Align(
+                              alignment: Alignment.topCenter,
+                              child: FadeTransition(
+                                opacity: _menuFade,
+                                child: SlideTransition(
+                                  position: _menuSlide,
+                                  child: ScaleTransition(
+                                    scale: _menuScale,
+                                    alignment: Alignment.topLeft,
+                                    child: child,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                    child: TypePanel(controller: _c, close: close),
+                  ),
                 ],
               ),
             ),

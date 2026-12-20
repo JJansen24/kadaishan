@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../widgets/media_thumb.dart';
 import '../organize_controller.dart';
+import 'date_picker_sheet.dart';
 
 class TypePanel extends StatefulWidget {
   const TypePanel({super.key, required this.controller, required this.close});
@@ -36,16 +37,11 @@ class _TypePanelState extends State<TypePanel> {
   }
 
   Future<void> _date() async {
-    final day = await showDatePicker(
-      context: context,
-      initialDate: _day ?? DateTime.now(),
-      firstDate: DateTime(1900),
-      lastDate: DateTime.now(),
-    );
-    if (mounted && day != null) {
+    final result = await showOrganizeDateSheet(context, initialDate: _day);
+    if (mounted && result != null) {
       setState(() {
-        _day = day;
-        _days = 0;
+        _day = result.date;
+        if (_day != null) _days = 0;
       });
     }
   }
@@ -219,6 +215,7 @@ class _TypePanelState extends State<TypePanel> {
                     Material(
                       color: _day != null ? c.accent : c.paper2,
                       borderRadius: BorderRadius.circular(16),
+                      clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: _date,
                         child: Padding(
@@ -229,7 +226,7 @@ class _TypePanelState extends State<TypePanel> {
                               Icon(
                                 Icons.calendar_month_outlined,
                                 size: 19,
-                                color: c.ink2,
+                                color: _day != null ? c.accentText : c.ink2,
                               ),
                               const Spacer(),
                               FittedBox(
@@ -239,7 +236,7 @@ class _TypePanelState extends State<TypePanel> {
                                       ? '按日期选择'
                                       : '${_day!.year}/${_day!.month}/${_day!.day}',
                                   style: TextStyle(
-                                    color: c.ink,
+                                    color: _day != null ? c.accentText : c.ink,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),

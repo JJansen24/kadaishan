@@ -83,13 +83,17 @@ class MainActivity : FlutterActivity() {
             messenger.makeBackgroundTaskQueue()
         )
         channel.setMethodCallHandler { call, result ->
-            if (call.method !in setOf("read", "albums", "browse", "storage", "sizes")) {
+            if (call.method !in setOf("read", "albums", "browse", "storage", "sizes", "details")) {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             try {
                 val start = SystemClock.elapsedRealtime()
                 val items = when (call.method) {
+                    "details" -> {
+                        result.success(mediaDetails(call))
+                        return@setMethodCallHandler
+                    }
                     "sizes" -> {
                         val sizes = mutableMapOf<String, Long>()
                         val uri = MediaStore.Files.getContentUri("external")
@@ -337,6 +341,69 @@ class MainActivity : FlutterActivity() {
             }
         }
         return mapOf("items" to items, "before" to rows.lastOrNull()?.get("id"), "reused" to reused)
+    }
+
+    // 单张预览元信息：读取文件名、大小、MIME、位置坐标与相机型号。
+    private fun mediaDetails(call: MethodCall): Map<String, Any?> {
+        val id = call.argument<String>("id") ?: return emptyMap()
+        val video = call.argument<Boolean>("video") == true
+        val out = mutableMapOf<String, Any?>()
+        val filesUri = MediaStore.Files.getContentUri("external")
+        contentResolver.query(
+            filesUri,
+            arrayOf("_display_name", "_size", "mime_type", "bucket_display_name"),
+            "_id = ?",
+            arrayOf(id),
+            null
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                out["title"] = c.getString(0)
+                out["bytes"] = c.getLong(1)
+                out["mime"] = c.getString(2)
+                out["folder"] = c.getString(3)
+            }
+        }
+        val numId = id.toLongOrNull() ?: return out
+        val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val uri = ContentUris.withAppendedId(base, numId)
+        val original = if (Build.VERSION.SDK_INT >= 29) MediaStore.setRequireOriginal(uri) else uri
+        try {
+            contentResolver.openFileDescriptor(original, "r")?.use { fd ->
+                if (video) {
+                    val media = MediaMetadataRetriever()
+                    try {
+                        media.setDataSource(fd.fileDescriptor)
+                        val raw = media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
+                        val values = raw?.let { isoLocation.find(it)?.groupValues }
+                        if (values != null) {
+                            out["lat"] = values[1].toDouble()
+                            out["lng"] = values[2].toDouble()
+                        }
+                    } finally {
+                        media.release()
+                    }
+                } else {
+                    val exif = ExifInterface(fd.fileDescriptor)
+                    val latLong = FloatArray(2)
+                    if (exif.getLatLong(latLong)) {
+                        out["lat"] = latLong[0].toDouble()
+                        out["lng"] = latLong[1].toDouble()
+                    }
+                    val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim().orEmpty()
+                    val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim().orEmpty()
+                    val camera = when {
+                        model.isEmpty() -> make
+                        make.isEmpty() || model.lowercase().startsWith(make.lowercase()) -> model
+                        else -> "$make $model"
+                    }
+                    if (camera.isNotEmpty()) out["camera"] = camera
+                }
+            }
+        } catch (_: Exception) {
+            // 权限不足或文件无 EXIF 时保留基础媒体库字段。
+        }
+        return out
     }
 
     private val isoLocation = Regex("([+-][0-9.]+)([+-][0-9.]+)")

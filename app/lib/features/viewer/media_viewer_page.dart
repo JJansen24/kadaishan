@@ -48,16 +48,15 @@ class _MediaViewerPageState extends State<MediaViewerPage>
 
   Uint8List? _bytes;
   bool _loading = true;
+  bool _zoomed = false;
+  bool _chromeVisible = true;
 
   double _dragY = 0;
 
   @override
   void initState() {
     super.initState();
-    _tc = TransformationController()
-      ..addListener(
-        () => widget.onZoom?.call(_tc.value.getMaxScaleOnAxis() > 1.05),
-      );
+    _tc = TransformationController()..addListener(_handleTransform);
     _zoomCtrl =
         AnimationController(
           vsync: this,
@@ -65,6 +64,19 @@ class _MediaViewerPageState extends State<MediaViewerPage>
         )..addListener(() {
           if (_zoomAnim != null) _tc.value = _zoomAnim!.value;
         });
+  }
+
+  void _handleTransform() {
+    final zoomed = _tc.value.getMaxScaleOnAxis() > 1.05;
+    if (zoomed != _zoomed && mounted) {
+      setState(() => _zoomed = zoomed);
+    }
+    widget.onZoom?.call(zoomed);
+  }
+
+  void _handleSingleTap() {
+    if (_zoomed) return;
+    setState(() => _chromeVisible = !_chromeVisible);
   }
 
   int? _target;
@@ -171,6 +183,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
           screen.height,
         ) +
         12;
+    final showChrome = !_zoomed && _chromeVisible && _dragY.abs() < 8;
     return MotionPhotoView(
       fullscreen: true,
       item: widget.item,
@@ -179,21 +192,17 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       builder: (photo, badge) => Scaffold(
         backgroundColor: Colors.black.withValues(alpha: 0.92 + 0.08 * progress),
         body: GestureDetector(
-          onVerticalDragUpdate: widget.position != null
-              ? null
-              : (d) {
-                  if (_tc.value.getMaxScaleOnAxis() > 1.05) return; // 放大时让位给平移
-                  setState(() => _dragY += d.delta.dy);
-                },
-          onVerticalDragEnd: widget.position != null
-              ? null
-              : (_) {
-                  if (_dragY.abs() > 110) {
-                    Navigator.of(context).maybePop();
-                  } else {
-                    setState(() => _dragY = 0);
-                  }
-                },
+          onVerticalDragUpdate: (d) {
+            if (_zoomed) return; // 放大时让位给平移
+            setState(() => _dragY += d.delta.dy);
+          },
+          onVerticalDragEnd: (_) {
+            if (_dragY.abs() > 110) {
+              Navigator.of(context).maybePop();
+            } else if (_dragY != 0) {
+              setState(() => _dragY = 0);
+            }
+          },
           child: Stack(
             children: [
               Positioned.fill(
@@ -202,10 +211,13 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                   child: Transform.scale(
                     scale: 1 - progress * 0.18,
                     child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _handleSingleTap,
                       onDoubleTapDown: _toggleZoom,
                       onDoubleTap: () {},
                       child: InteractiveViewer(
                         transformationController: _tc,
+                        panEnabled: _zoomed,
                         minScale: 1,
                         maxScale: 4,
                         child: photo,
@@ -218,30 +230,46 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                 left: 14,
                 right: 14,
                 top: infoTop,
-                child: Row(
-                  children: [badge, const Spacer(), MediaInfo(widget.item)],
+                child: IgnorePointer(
+                  ignoring: !showChrome,
+                  child: AnimatedOpacity(
+                    opacity: showChrome ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    child: Row(
+                      children: [badge, const Spacer(), MediaInfo(widget.item)],
+                    ),
+                  ),
                 ),
               ),
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: MediaQuery.paddingOf(context).bottom + 14,
-                child: Column(
-                  children: [
-                    if (widget.position != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          widget.position!,
-                          style: const TextStyle(color: Colors.white),
+                child: IgnorePointer(
+                  ignoring: !showChrome,
+                  child: AnimatedOpacity(
+                    opacity: showChrome ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    child: Column(
+                      children: [
+                        if (widget.position != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text(
+                              widget.position!,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        PreviewActions(
+                          item: widget.item,
+                          onDelete: widget.onDelete,
+                          onKeep: widget.onKeep,
                         ),
-                      ),
-                    PreviewActions(
-                      item: widget.item,
-                      onDelete: widget.onDelete,
-                      onKeep: widget.onKeep,
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -252,7 +280,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   }
 }
 
-/// 仅构建相邻页面，放大后纵向手势由照片接管。
+/// 仅构建相邻页面，放大后横向手势由照片接管。
 class SimilarViewer extends StatefulWidget {
   const SimilarViewer({super.key, required this.items, required this.initial});
   final List<MediaItem> items;
@@ -276,7 +304,7 @@ class _SimilarViewerState extends State<SimilarViewer> {
     color: Colors.black,
     child: PageView.builder(
       controller: _pages,
-      scrollDirection: Axis.vertical,
+      scrollDirection: Axis.horizontal,
       itemCount: widget.items.length,
       physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
       onPageChanged: (i) => setState(() {

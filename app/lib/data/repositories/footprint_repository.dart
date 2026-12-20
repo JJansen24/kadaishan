@@ -218,8 +218,25 @@ class FootprintRepository {
     return regions;
   }
 
+  /// 将单组经纬度解析为可读中文地名（完全离线，复用足迹地区与城市表）。
+  static Future<String?> describeLocation(double lat, double lng) async {
+    if (!lat.isFinite || !lng.isFinite || lat.abs() > 90 || lng.abs() > 180) {
+      return null;
+    }
+    if (lat == 0 && lng == 0) return null;
+    final regions = await lookupRegions([(lat, lng)]);
+    final area = regions.firstOrNull;
+    final city = _city(lat, lng);
+    if (area != null && city != null && area != city) return '$area · $city';
+    if (city != null) return city;
+    if (area != null) return area;
+    final ns = lat >= 0 ? 'N' : 'S';
+    final ew = lng >= 0 ? 'E' : 'W';
+    return '${lat.abs().toStringAsFixed(2)}°$ns, ${lng.abs().toStringAsFixed(2)}°$ew';
+  }
+
   /// 城市仅作封面提示，不参与省份归类。
-  String? _city(double lat, double lng) {
+  static String? _city(double lat, double lng) {
     const cities = <String, (double, double, double)>{
       // name: (lat, lng, 半径度)
       '拉萨': (29.65, 91.12, .35),

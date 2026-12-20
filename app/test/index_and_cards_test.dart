@@ -117,7 +117,7 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('相似大图可以上下翻页', (tester) async {
+  testWidgets('相似大图可以左右翻页', (tester) async {
     final items = [photo('8821'), photo('8822')];
     for (final m in items) {
       thumbCache.put(m.id, 2048, makePhoto());
@@ -130,11 +130,11 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 350));
-    for (final dy in [-420.0, 420.0]) {
-      await tester.drag(find.byType(PageView), Offset(0, dy));
+    for (final dx in [-500.0, 500.0]) {
+      await tester.drag(find.byType(PageView), Offset(dx, 0));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text(dy < 0 ? '2 / 2' : '1 / 2'), findsOneWidget);
+      expect(find.text(dx < 0 ? '2 / 2' : '1 / 2'), findsOneWidget);
     }
   });
 

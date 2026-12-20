@@ -1,11 +1,15 @@
+import 'dart:ui';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/device_profile.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
+import '../../data/repositories/footprint_repository.dart';
 import '../../data/repositories/media_repository.dart';
 import '../../data/repositories/progress_store.dart';
 import '../../data/repositories/trash_bin.dart';
-import '../../core/theme/app_theme.dart';
 
 class PreviewLibrary extends InheritedWidget {
   const PreviewLibrary({
@@ -59,14 +63,28 @@ class _MediaInfoState extends State<MediaInfo> {
         now.month -
         date.month -
         (now.day < date.day ? 1 : 0);
-    if (months >= 12) return '${months ~/ 12} 年前';
-    if (months > 0) return '$months 个月前';
+    if (months >= 12) return '${months ~/ 12}年前';
+    if (months > 0) return '$months个月前';
     final days = DateTime.utc(
       now.year,
       now.month,
       now.day,
     ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
-    return days > 0 ? '$days 天前' : '今天';
+    return days > 0 ? '$days天前' : '今天';
+  }
+
+  void _openDetails(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black26,
+      builder: (_) => _MediaDetailsSheet(
+        item: item,
+        initialBytes: item.sizeBytes ?? _size,
+        ageLabel: age(item.createdAt),
+      ),
+    );
   }
 
   @override
@@ -75,41 +93,12 @@ class _MediaInfoState extends State<MediaInfo> {
     final bytes = item.sizeBytes ?? _size ?? 0;
     return Material(
       color: Colors.black45,
-      borderRadius: BorderRadius.circular(28),
+      shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        borderRadius: BorderRadius.circular(28),
-        onTap: () => showModalBottomSheet<void>(
-          context: context,
-          showDragHandle: true,
-          builder: (ctx) => SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 0, 22, 26),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title ?? (item.isVideo ? '视频' : '照片'),
-                    style: AppText.h1Small(ctx.c).copyWith(fontSize: 19),
-                  ),
-                  const SizedBox(height: 14),
-                  Text('$d'.split('.').first),
-                  const SizedBox(height: 8),
-                  Text(
-                    [
-                      '${item.width} × ${item.height}',
-                      if (bytes > 0) formatBytes(bytes),
-                      if (item.isVideo) mediaDuration(item.durationMs),
-                    ].join('  ·  '),
-                  ),
-                  const SizedBox(width: double.infinity),
-                ],
-              ),
-            ),
-          ),
-        ),
+        onTap: () => _openDetails(context),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(11, 7, 7, 7),
+          padding: const EdgeInsets.fromLTRB(12, 6, 7, 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -117,18 +106,323 @@ class _MediaInfoState extends State<MediaInfo> {
                 [age(d), if (bytes > 0) formatBytes(bytes)].join('  '),
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w600,
+                  fontFeatures: AppText.tnum,
                 ),
               ),
+              const SizedBox(width: 2),
               const Icon(
                 Icons.chevron_right_rounded,
-                color: Colors.white,
-                size: 17,
+                color: Colors.white70,
+                size: 16,
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _MediaDetailsSheet extends StatefulWidget {
+  const _MediaDetailsSheet({
+    required this.item,
+    required this.initialBytes,
+    required this.ageLabel,
+  });
+
+  final MediaItem item;
+  final int? initialBytes;
+  final String ageLabel;
+
+  @override
+  State<_MediaDetailsSheet> createState() => _MediaDetailsSheetState();
+}
+
+class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
+  static const _channel = MethodChannel('cn.fanpian/round');
+
+  String? _title;
+  String? _mime;
+  String? _camera;
+  String? _location;
+  int? _bytes;
+  bool _loadingLocation = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _title = widget.item.title;
+    _bytes = widget.initialBytes;
+    _loadDetails();
+  }
+
+  Future<void> _loadDetails() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('details', {
+        'id': widget.item.id,
+        'video': widget.item.isVideo,
+      });
+      if (!mounted) return;
+      if (raw != null) {
+        final lat = (raw['lat'] as num?)?.toDouble();
+        final lng = (raw['lng'] as num?)?.toDouble();
+        String? place;
+        if (lat != null && lng != null) {
+          place = await FootprintRepository.describeLocation(lat, lng);
+        }
+        if (!mounted) return;
+        setState(() {
+          final t = raw['title'] as String?;
+          if (t != null && t.isNotEmpty) _title = t;
+          final b = (raw['bytes'] as num?)?.toInt();
+          if (b != null && b > 0) _bytes = b;
+          _mime = raw['mime'] as String?;
+          _camera = raw['camera'] as String?;
+          _location = place;
+          _loadingLocation = false;
+        });
+        return;
+      }
+    } on PlatformException {
+      // 平台通道不可用时（如测试环境）保留已有基础信息。
+    } on MissingPluginException {
+      // 忽略
+    }
+    if (mounted) setState(() => _loadingLocation = false);
+  }
+
+  static String _formatDateTime(DateTime d) {
+    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mm = d.minute.toString().padLeft(2, '0');
+    return '${d.year}年 ${d.month}月${d.day}日 ${weekdays[d.weekday - 1]} $hh:$mm';
+  }
+
+  String _formatType() {
+    final name = _title ?? widget.item.title ?? '';
+    final dot = name.lastIndexOf('.');
+    if (dot > 0 && dot < name.length - 1) {
+      final ext = name.substring(dot + 1).trim().toUpperCase();
+      if (ext == 'JPEG') return 'JPG';
+      return ext;
+    }
+    final mime = _mime ?? '';
+    if (mime.contains('/')) {
+      final sub = mime.split('/').last.toUpperCase();
+      if (sub == 'JPEG') return 'JPG';
+      return sub;
+    }
+    return widget.item.isVideo ? 'VIDEO' : 'IMAGE';
+  }
+
+  String _resolutionLabel() {
+    final w = widget.item.width;
+    final h = widget.item.height;
+    if (w <= 0 || h <= 0) return '未知';
+    final mp = (w * h) / 1000000.0;
+    final mpText = mp >= 1
+        ? '${mp.round()} MP'
+        : '${mp.toStringAsFixed(1)} MP';
+    return '$w × $h · $mpText';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final isDark = context.isDark;
+    final item = widget.item;
+    final bytes = _bytes ?? item.sizeBytes ?? 0;
+    final fileName = (_title?.isNotEmpty == true)
+        ? _title!
+        : (item.isVideo ? '视频' : '照片');
+
+    final rows = <(String, String)>[
+      ('分辨率', _resolutionLabel()),
+      if (bytes > 0) ('文件大小', formatBytes(bytes)),
+      if (item.isVideo && item.durationMs > 0)
+        ('时长', mediaDuration(item.durationMs)),
+      ('格式', _formatType()),
+      if (_camera != null && _camera!.isNotEmpty) ('设备', _camera!),
+      ('文件名', fileName),
+    ];
+
+    final sheetSurface = isDark
+        ? c.glass.withValues(alpha: DeviceProfile.lowEnd ? 0.96 : 0.80)
+        : Colors.white.withValues(alpha: DeviceProfile.lowEnd ? 0.96 : 0.82);
+    final cardSurface = isDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.045);
+    final dividerColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.07);
+
+    Widget panel = Container(
+      decoration: BoxDecoration(
+        color: sheetSurface,
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.65),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.22),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: c.ink3.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(99),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: widget.ageLabel,
+                  style: TextStyle(
+                    color: isDark ? c.accent : c.accentDeep,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 17,
+                  ),
+                ),
+                TextSpan(
+                  text: ' · ',
+                  style: TextStyle(
+                    color: c.ink3,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                  ),
+                ),
+                TextSpan(
+                  text: _formatDateTime(item.createdAt),
+                  style: AppText.num(
+                    TextStyle(
+                      color: c.ink,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              if (_location != null) ...[
+                Icon(
+                  Icons.location_on_outlined,
+                  size: 15,
+                  color: c.ink2,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Expanded(
+                child: Text(
+                  _loadingLocation
+                      ? '正在读取位置信息…'
+                      : (_location ?? '无位置信息'),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: c.ink2,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(
+              color: cardSurface,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      thickness: 0.7,
+                      indent: 16,
+                      endIndent: 16,
+                      color: dividerColor,
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 13,
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          rows[i].$1,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: c.ink2,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Text(
+                            rows[i].$2,
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.num(
+                              TextStyle(
+                                fontSize: 14,
+                                color: c.ink,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (!DeviceProfile.lowEnd) {
+      panel = ClipRRect(
+        borderRadius: BorderRadius.circular(30),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          child: panel,
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: panel,
       ),
     );
   }
