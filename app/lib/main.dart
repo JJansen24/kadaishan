@@ -6,6 +6,8 @@ import 'data/repositories/trash_bin.dart';
 import 'data/models/media_item.dart';
 import 'widgets/glass.dart';
 import 'widgets/glass_tab_bar.dart';
+import 'widgets/launch_transition.dart';
+import 'widgets/tab_switcher.dart';
 import 'features/organize/view/organize_page.dart';
 import 'features/similar/view/similar_page.dart';
 import 'features/footprint/view/footprint_page.dart';
@@ -55,6 +57,7 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> {
   int _index = 0;
+  bool _showSplash = true;
 
   /// 当前整理范围：null = 所有照片
   String? _albumId;
@@ -174,47 +177,57 @@ class _RootShellState extends State<RootShell> {
     final pages = _buildPages();
     return Scaffold(
       body: PaperBackground(
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        IndexedStack(
-                          index: _index,
-                          sizing: StackFit.expand,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: Stack(
+                          fit: StackFit.expand,
                           children: [
-                            for (var i = 0; i < pages.length; i++)
-                              TickerMode(
-                                enabled: i == _index,
-                                child: HeroMode(
-                                  enabled: i == _index,
-                                  child: pages[i],
-                                ),
+                            TabSwitcher(
+                              index: _index,
+                              children: [
+                                for (var i = 0; i < pages.length; i++)
+                                  TickerMode(
+                                    enabled: i == _index,
+                                    child: HeroMode(
+                                      enabled: i == _index,
+                                      child: pages[i],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            Positioned(
+                              right: 18,
+                              top: 12,
+                              child: GlassIconButton(
+                                icon: Icons.settings_outlined,
+                                tooltip: '设置',
+                                onTap: _openSettings,
                               ),
+                            ),
                           ],
                         ),
-                        Positioned(
-                          right: 18,
-                          top: 12,
-                          child: GlassIconButton(
-                            icon: Icons.settings_outlined,
-                            tooltip: '设置',
-                            onTap: _openSettings,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                      GlassTabBar(index: _index, onChanged: _go),
+                    ],
                   ),
-                  GlassTabBar(index: _index, onChanged: _go),
-                ],
+                ),
               ),
             ),
-          ),
+            if (_showSplash)
+              Positioned.fill(
+                child: LaunchTransition(
+                  onFinished: () => setState(() => _showSplash = false),
+                ),
+              ),
+          ],
         ),
       ),
     );

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#51C691"/>
+      <stop offset="0.5" stop-color="#38996F"/>
+      <stop offset="1" stop-color="#206C4D"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#0FAE76"/>
+      <stop offset="0.55" stop-color="#0A9E6D"/>
+      <stop offset="1" stop-color="#088965"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E3EAE9"/>
+    </linearGradient>
+    <linearGradient id="innerShadow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#063F2E" stop-opacity="0"/>
+      <stop offset="1" stop-color="#063F2E" stop-opacity="0.35"/>
+    </linearGradient>
+    <clipPath id="panelClip">
+      <rect x="30.25" y="30.25" width="39.5" height="39.5" rx="6.5"/>
+    </clipPath>
+  </defs>
+  <rect x="4" y="4" width="92" height="92" rx="22" fill="url(#bg)"/>
+  <rect x="30.25" y="30.25" width="39.5" height="39.5" rx="6.5" fill="url(#panel)"/>
+  <g clip-path="url(#panelClip)">
+    <rect x="30.25" y="58" width="39.5" height="11.75" fill="url(#innerShadow)"/>
+  </g>
+  <rect x="28.25" y="28.25" width="43.5" height="43.5" rx="9" fill="none" stroke="url(#rim)" stroke-width="4"/>
+</svg>

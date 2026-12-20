@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#F4FBF7"/>
+      <stop offset="0.55" stop-color="#DDF6EA"/>
+      <stop offset="1" stop-color="#C4EFD9"/>
+    </linearGradient>
+    <clipPath id="panelClip">
+      <rect x="30.25" y="30.25" width="39.5" height="39.5" rx="6.5"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#panelClip)">
+    <g transform="translate(36 38) skewY(-9)">
+      <path d="M3 0 L21 0 Q24 0 24 3 L24 10 L13 28 L3 28 Q0 28 0 25 L0 3 Q0 0 3 0 Z" fill="url(#back)"/>
+      <path d="M24 10 L13 28" stroke="#0A5C42" stroke-opacity="0.16" stroke-width="0.7"/>
+    </g>
+  </g>
+</svg>

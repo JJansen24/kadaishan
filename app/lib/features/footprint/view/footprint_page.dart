@@ -26,6 +26,7 @@ class _FootprintPageState extends State<FootprintPage> {
   String? _error;
   bool _started = false;
   bool _cleared = false;
+  bool _locationAsked = false;
   int _run = 0;
 
   @override
@@ -64,7 +65,14 @@ class _FootprintPageState extends State<FootprintPage> {
         _started = false;
         return;
       }
-      if (!access.canRead) access = await permission.requestForFootprint();
+      if (!access.canRead) {
+        access = await permission.requestForFootprint();
+      } else if (!_locationAsked && widget.visible) {
+        // getPermissionState 只检查媒体权限；媒体已授权时仍需补请求
+        // ACCESS_MEDIA_LOCATION，否则读取 EXIF / 视频坐标会全部失败。
+        _locationAsked = true;
+        access = await permission.requestForFootprint();
+      }
       if (!mounted || run != _run) return;
       if (!access.canRead) throw Exception('请在系统设置中允许读取照片位置');
 
@@ -92,6 +100,13 @@ class _FootprintPageState extends State<FootprintPage> {
         _regions = regions;
         _loading = false;
       });
+      // 媒体权限有了但位置权限没给时，所有文件都会读取失败。
+      // 允许下次进入足迹时重新扫描并补请求位置权限。
+      if (regions.isEmpty &&
+          _repo.inspected > 0 &&
+          _repo.unreadable >= _repo.inspected) {
+        _started = false;
+      }
     } catch (e) {
       if (!mounted || run != _run) return;
       setState(() {
@@ -231,7 +246,10 @@ class _FootprintPageState extends State<FootprintPage> {
     }
   }
 
-  Future<void> _refresh() => _scan();
+  Future<void> _refresh() {
+    _locationAsked = false;
+    return _scan();
+  }
 
   String _fmt(int n) => n.toString().replaceAllMapped(
     RegExp(r'(\d)(?=(\d{3})+$)'),
@@ -272,7 +290,7 @@ class _FootprintPageState extends State<FootprintPage> {
               ),
               const SizedBox(height: 22),
               GestureDetector(
-                onTap: _scan,
+                onTap: _refresh,
                 child: Text(
                   '重试',
                   style: TextStyle(
@@ -289,6 +307,8 @@ class _FootprintPageState extends State<FootprintPage> {
     }
 
     if (_regions.isEmpty) {
+      final locationBlocked =
+          _repo.inspected > 0 && _repo.unreadable >= _repo.inspected;
       return Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
@@ -303,20 +323,28 @@ class _FootprintPageState extends State<FootprintPage> {
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  Icons.place_outlined,
+                  locationBlocked
+                      ? Icons.location_off_outlined
+                      : Icons.place_outlined,
                   size: 36,
                   color: c.accentDeep,
                 ),
               ),
               const SizedBox(height: 24),
               Text(
-                _cleared ? '足迹索引已清除' : '还没有足迹',
+                _cleared
+                    ? '足迹索引已清除'
+                    : locationBlocked
+                    ? '读取不到照片位置'
+                    : '还没有足迹',
                 style: AppText.h1Small(c).copyWith(fontSize: 22),
               ),
               const SizedBox(height: 10),
               Text(
                 _cleared
                     ? '原件仍保留在手机相册中'
+                    : locationBlocked
+                    ? '需要允许访问照片位置信息，\n请在系统设置中开启后重新扫描。'
                     : _repo.unreadable > 0
                     ? '部分文件无法读取，请检查相册权限。'
                     : '未找到带位置的照片或视频，\n可检查相机是否保存拍摄地点。',
@@ -327,7 +355,7 @@ class _FootprintPageState extends State<FootprintPage> {
               GestureDetector(
                 onTap: _refresh,
                 child: Text(
-                  '重新扫描',
+                  locationBlocked ? '重新授权并扫描' : '重新扫描',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,

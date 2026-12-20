@@ -6,22 +6,28 @@ import 'package:fanpian/data/repositories/footprint_repository.dart';
 import 'package:fanpian/data/services/region_lookup.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
 import 'package:fanpian/features/footprint/widgets/journey_timeline.dart';
+import 'package:fanpian/widgets/media_thumb.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'similarity_test.dart' show makePhoto;
 
-MediaItem _item(String id, int day, {bool video = false}) =>
-    MediaItem.fromAsset(
-      AssetEntity(
-        id: id,
-        typeInt: video ? 2 : 1,
-        width: 1080,
-        height: 720,
-        createDateSecond: DateTime(2026, 3, day).millisecondsSinceEpoch ~/ 1000,
-      ),
-    );
+MediaItem _item(
+  String id,
+  int day, {
+  bool video = false,
+  int width = 1080,
+  int height = 720,
+}) => MediaItem.fromAsset(
+  AssetEntity(
+    id: id,
+    typeInt: video ? 2 : 1,
+    width: width,
+    height: height,
+    createDateSecond: DateTime(2026, 3, day).millisecondsSinceEpoch ~/ 1000,
+  ),
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -176,7 +182,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(thumbCache.clear);
-    final items = [_item('0', 1), _item('1', 2, video: true)];
+    final items = [
+      _item('0', 1, width: 600, height: 1200),
+      _item('1', 2, video: true, width: 1200, height: 600),
+    ];
     for (final m in items) {
       thumbCache.put(m.id, 2048, makePhoto());
     }
@@ -210,7 +219,23 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('青海'));
     await tester.pumpAndSettle();
-    expect(find.byType(GridView), findsOneWidget);
+    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('图片'), findsOneWidget);
+    expect(find.text('视频'), findsOneWidget);
+    final tiles = find.byType(MediaThumb);
+    expect(tiles, findsNWidgets(2));
+    expect(
+      tester.getSize(tiles.at(0)).height,
+      greaterThan(tester.getSize(tiles.at(1)).height),
+    );
+    await tester.tap(find.text('视频'));
+    await tester.pumpAndSettle();
+    expect(tiles, findsOneWidget);
+    expect(tester.widget<MediaThumb>(tiles).item.isVideo, isTrue);
+    await tester.tap(find.text('图片'));
+    await tester.pumpAndSettle();
+    expect(tiles, findsOneWidget);
+    expect(tester.widget<MediaThumb>(tiles).item.isVideo, isFalse);
     expect(tester.takeException(), isNull);
   });
 }

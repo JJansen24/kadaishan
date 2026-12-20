@@ -6,7 +6,9 @@ import '../../../core/device_profile.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/footprint_repository.dart';
+import '../../../widgets/media_filter_bar.dart';
 import '../../../widgets/media_thumb.dart';
+import '../../albums/view/album_layout.dart';
 import '../../viewer/media_viewer_page.dart';
 
 const _seals = {
@@ -461,48 +463,164 @@ class _Thread extends CustomPainter {
       oldDelegate.color != color || oldDelegate.right != right;
 }
 
-class _VisitPage extends StatelessWidget {
+class _VisitPage extends StatefulWidget {
   const _VisitPage({required this.region});
   final FootprintRegion region;
+
+  @override
+  State<_VisitPage> createState() => _VisitPageState();
+}
+
+class _VisitPageState extends State<_VisitPage> {
+  final _layouts = <MediaFilter, AlbumLayout>{};
+  final _scrolls = <MediaFilter, ScrollController>{};
+  MediaFilter _filter = MediaFilter.all;
+
+  @override
+  void dispose() {
+    for (final controller in _scrolls.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  List<MediaItem> _items(MediaFilter filter) {
+    final items = widget.region.items;
+    return switch (filter) {
+      MediaFilter.video =>
+        items.where((m) => m.isVideo).toList(growable: false),
+      MediaFilter.photo =>
+        items.where((m) => !m.isVideo).toList(growable: false),
+      _ => items,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final c = context.c;
+    final region = widget.region;
+    final items = _items(_filter);
+    final layout = _layouts.putIfAbsent(_filter, AlbumLayout.new);
+    final scroll = _scrolls.putIfAbsent(_filter, ScrollController.new);
+    final bottom = MediaQuery.paddingOf(context).bottom;
+
     return Scaffold(
       appBar: AppBar(title: Text(region.name), centerTitle: false),
       body: SafeArea(
         top: false,
-        child: Column(
+        child: Stack(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 4, 18, 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(_count(region), style: AppText.sub(context.c)),
-              ),
-            ),
-            Expanded(
-              child: GridView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 156,
-                  crossAxisSpacing: 5,
-                  mainAxisSpacing: 5,
+            Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(_count(region), style: AppText.sub(c)),
+                  ),
                 ),
-                itemCount: region.items.length,
-                itemBuilder: (context, index) {
-                  final m = region.items[index];
-                  final tag = 'journey-${m.id}';
-                  return GestureDetector(
-                    onTap: () => openMediaViewer(context, m, heroTag: tag),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: MediaThumb(
-                        item: m,
-                        size: DeviceProfile.px(156, cap: 480),
-                        heroTag: tag,
-                      ),
-                    ),
-                  );
-                },
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      const margin = 15.0;
+                      final width =
+                          (box.maxWidth - margin * 2 - AlbumLayout.gap) / 2;
+                      return CustomScrollView(
+                        key: PageStorageKey('journey-${_filter.name}'),
+                        controller: scroll,
+                        scrollCacheExtent: ScrollCacheExtent.viewport(
+                          DeviceProfile.lowEnd ? .75 : 1.25,
+                        ),
+                        slivers: [
+                          if (items.isEmpty)
+                            SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _filter == MediaFilter.video
+                                          ? Icons.videocam_outlined
+                                          : Icons.photo_outlined,
+                                      color: c.ink3,
+                                      size: 40,
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Text(
+                                      _filter == MediaFilter.video
+                                          ? '这个地区没有视频'
+                                          : '这个地区没有图片',
+                                      style: AppText.sub(c),
+                                    ),
+                                    const SizedBox(height: 80),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: margin,
+                              ),
+                              sliver: SliverGrid.builder(
+                                gridDelegate: AlbumGridDelegate(layout, items),
+                                itemCount: items.length,
+                                addAutomaticKeepAlives: false,
+                                itemBuilder: (context, index) {
+                                  final item = items[index];
+                                  final tag = 'journey-${item.id}';
+                                  return Semantics(
+                                    label:
+                                        '${item.isVideo ? "视频" : "照片"} ${index + 1}',
+                                    button: true,
+                                    child: GestureDetector(
+                                      onTap: () => openMediaViewer(
+                                        context,
+                                        item,
+                                        heroTag: tag,
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(16),
+                                        child: MediaThumb(
+                                          item: item,
+                                          size: DeviceProfile.px(
+                                            width,
+                                            cap: 720,
+                                          ),
+                                          heroTag: tag,
+                                          priority: () =>
+                                              layout.priority(index),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          SliverToBoxAdapter(
+                            child: SizedBox(height: bottom + 96),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            Positioned(
+              bottom: bottom + 16,
+              left: 16,
+              right: 16,
+              child: Center(
+                child: MediaFilterBar(
+                  value: _filter,
+                  onChanged: (filter) {
+                    if (_filter != filter) {
+                      setState(() => _filter = filter);
+                    }
+                  },
+                ),
               ),
             ),
           ],

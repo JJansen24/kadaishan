@@ -67,7 +67,21 @@ def bake_legacy_composite(foreground_rgba: Image.Image) -> Image.Image:
     return Image.alpha_composite(bg, foreground_rgba).convert("RGB")
 
 
-def save_densities(legacy_rgb: Image.Image, foreground_rgba: Image.Image) -> None:
+def rounded_rgba(src: Image.Image) -> Image.Image:
+    """Squircle pixels only, transparent outside (for the splash icon)."""
+    arr = np.array(src.convert("RGB"))
+    inside = squircle_mask(S)
+    rgba = np.zeros((S, S, 4), dtype=np.uint8)
+    rgba[inside, :3] = arr[inside]
+    rgba[inside, 3] = 255
+    return Image.fromarray(rgba, "RGBA")
+
+
+def save_densities(
+    legacy_rgb: Image.Image,
+    foreground_rgba: Image.Image,
+    splash_rgba: Image.Image,
+) -> None:
     legacy = {
         "mipmap-mdpi": 48,
         "mipmap-hdpi": 72,
@@ -99,7 +113,7 @@ def save_densities(legacy_rgb: Image.Image, foreground_rgba: Image.Image) -> Non
         )
     nodpi = RES / "drawable-nodpi"
     nodpi.mkdir(parents=True, exist_ok=True)
-    legacy_rgb.resize((432, 432), Image.Resampling.LANCZOS).save(
+    splash_rgba.resize((432, 432), Image.Resampling.LANCZOS).save(
         nodpi / "splash_icon.png", optimize=True
     )
 
@@ -107,7 +121,8 @@ def save_densities(legacy_rgb: Image.Image, foreground_rgba: Image.Image) -> Non
 if __name__ == "__main__":
     fg = scale_center(squircle_rgba(SRC), ICON_SCALE)
     legacy = bake_legacy_composite(fg)
+    splash = rounded_rgba(legacy)
     out = Path(__file__).resolve().parent / "fanpian-icon.png"
     legacy.save(out, optimize=True)
-    save_densities(legacy, fg)
+    save_densities(legacy, fg, splash)
     print(f"applied scale={ICON_SCALE} (adaptive fg transparent)")

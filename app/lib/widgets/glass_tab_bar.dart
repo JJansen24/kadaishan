@@ -35,11 +35,17 @@ class GlassTabBar extends StatelessWidget {
                     child: InkWell(
                       onTap: () => onChanged(i),
                       borderRadius: BorderRadius.circular(24),
+                      splashFactory: NoSplash.splashFactory,
+                      splashColor: Colors.transparent,
+                      highlightColor: Colors.transparent,
+                      hoverColor: Colors.transparent,
+                      focusColor: Colors.transparent,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           AnimatedContainer(
-                            duration: const Duration(milliseconds: 150),
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
                             decoration: BoxDecoration(
                               color: i == index
                                   ? c.accent.withValues(alpha: .32)
@@ -48,15 +54,33 @@ class GlassTabBar extends StatelessWidget {
                             ),
                             height: 31,
                             width: 54,
-                            child: Icon(
-                              i == index ? items[i].$2 : items[i].$1,
-                              color: i == index ? c.ink : c.ink3,
-                              size: 23,
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 180),
+                              switchInCurve: Curves.easeOut,
+                              switchOutCurve: Curves.easeIn,
+                              transitionBuilder: (child, animation) =>
+                                  FadeTransition(
+                                    opacity: animation,
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(
+                                        begin: .85,
+                                        end: 1,
+                                      ).animate(animation),
+                                      child: child,
+                                    ),
+                                  ),
+                              child: Icon(
+                                i == index ? items[i].$2 : items[i].$1,
+                                key: ValueKey(i == index),
+                                color: i == index ? c.ink : c.ink3,
+                                size: 23,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 3),
-                          Text(
-                            items[i].$3,
+                          AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOut,
                             style: TextStyle(
                               height: 1.15,
                               fontSize: 12,
@@ -65,6 +89,7 @@ class GlassTabBar extends StatelessWidget {
                                   ? FontWeight.w700
                                   : FontWeight.w500,
                             ),
+                            child: Text(items[i].$3),
                           ),
                         ],
                       ),
