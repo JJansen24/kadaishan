@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/user_preferences.dart';
 import '../../data/models/media_item.dart';
 
 /// 保持静态照片、缩放和上层操作栏原位，首帧到达后才覆盖动态画面。
@@ -13,11 +14,13 @@ class MotionPhotoView extends StatefulWidget {
     required this.child,
     required this.builder,
     this.fit = BoxFit.cover,
+    this.fullscreen = false,
   });
 
   final MediaItem item;
   final Widget child;
   final BoxFit fit;
+  final bool fullscreen;
   final Widget Function(Widget photo, Widget badge) builder;
 
   @override
@@ -40,6 +43,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   int? _texture;
   int? _token;
   Timer? _timeout;
+  Timer? _autoplay;
+  bool _foreground = true;
+  bool _started = false;
 
   @override
   void initState() {
@@ -55,11 +61,13 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
         TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
     if (!_visible) _stop(rebuild: false);
+    _scheduleAutoplay();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _stop();
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) _stop();
   }
 
   @override
@@ -78,10 +86,12 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     final run = ++_run;
     final m = widget.item;
     final key = '${m.id}:${m.asset.modifiedDateSecond}:${m.sizeBytes}';
+    _started = false;
     _available = false;
     if (m.isVideo) return;
     if (_cache.containsKey(key)) {
       _available = _cache[key]!;
+      _scheduleAutoplay();
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -93,6 +103,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       _cache[key] = found;
       if (!mounted || run != _run || !found) return;
       setState(() => _available = true);
+      _scheduleAutoplay();
     } on PlatformException {
       return;
     } on MissingPluginException {
@@ -100,8 +111,28 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     }
   }
 
+  // 仅在大图停稳后播放一次。预加载、返回卡片和长按松手都不触发重播。
+  void _scheduleAutoplay() {
+    if (!widget.fullscreen ||
+        !_visible ||
+        !_foreground ||
+        !_available ||
+        _started ||
+        _autoplay != null ||
+        !Preference.motionAutoplay.read(context)) {
+      return;
+    }
+    _autoplay = Timer(
+      const Duration(milliseconds: 300),
+      () => _play(held: false),
+    );
+  }
+
   Future<void> _play({required bool held}) async {
-    if (!_available || !_visible) return;
+    _autoplay?.cancel();
+    _autoplay = null;
+    if (!_available || !_visible || !_foreground) return;
+    _started = true;
     if (_token != null && !held) {
       _stop();
       return;
@@ -131,6 +162,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       final texture = await _live.invokeMethod<int>('play', {
         'id': widget.item.id,
         'token': token,
+        'sound': Preference.motionSound.read(context),
       });
       if (_token != token) return;
       if (texture == null) {
@@ -148,6 +180,8 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   }
 
   void _stop({bool rebuild = true, bool failed = false}) {
+    _autoplay?.cancel();
+    _autoplay = null;
     final token = _token;
     if (token == null) return;
     _timeout?.cancel();

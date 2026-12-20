@@ -1,8 +1,11 @@
+import 'preview_actions.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../core/user_preferences.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../widgets/media_thumb.dart';
@@ -12,16 +15,15 @@ class VideoViewerPage extends StatefulWidget {
   const VideoViewerPage({
     super.key,
     required this.item,
-    this.canDecide = false,
+    this.onDelete,
+    this.onKeep,
   });
   final MediaItem item;
-  final bool canDecide;
+  final VoidCallback? onDelete, onKeep;
 
   @override
   State<VideoViewerPage> createState() => _VideoViewerPageState();
 }
-
-enum VideoAction { keep, mark }
 
 class _VideoViewerPageState extends State<VideoViewerPage>
     with WidgetsBindingObserver {
@@ -59,11 +61,14 @@ class _VideoViewerPageState extends State<VideoViewerPage>
       );
       _player = player;
       await player.initialize().timeout(const Duration(seconds: 15));
-      if (!active()) return;
-      await player.setVolume(0);
+      if (!mounted || !active()) return;
+      await player.setVolume(Preference.videoSound.read(context) ? 1 : 0);
       if (!active()) return;
       setState(() {});
-      if (mounted && _foreground && ModalRoute.of(context)?.isCurrent == true) {
+      if (mounted &&
+          _foreground &&
+          Preference.videoAutoplay.read(context) &&
+          ModalRoute.of(context)?.isCurrent == true) {
         await player.play();
       }
     } catch (_) {
@@ -90,13 +95,6 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     super.dispose();
   }
 
-  void _close([VideoAction? action]) {
-    if (ModalRoute.of(context)?.isCurrent != true) return;
-    _generation++;
-    _player?.pause();
-    Navigator.pop(context, action);
-  }
-
   @override
   Widget build(BuildContext context) {
     final player = _player;
@@ -111,11 +109,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
-                  IconButton(
-                    tooltip: '关闭',
-                    onPressed: _close,
-                    icon: const Icon(Icons.close_rounded, color: Colors.white),
-                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       '${date.year} 年 ${date.month} 月 ${date.day} 日',
@@ -204,39 +198,15 @@ class _VideoViewerPageState extends State<VideoViewerPage>
                       },
                     ),
             ),
-            if (widget.canDecide)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () => _close(VideoAction.mark),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          backgroundColor: const Color(0xff42262b),
-                          foregroundColor: const Color(0xffffb5ba),
-                        ),
-                        icon: const Icon(Icons.delete_outline_rounded),
-                        label: const Text('待删'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () => _close(VideoAction.keep),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          backgroundColor: c.accent,
-                          foregroundColor: c.accentText,
-                        ),
-                        icon: const Icon(Icons.check_rounded),
-                        label: const Text('保留'),
-                      ),
-                    ),
-                  ],
-                ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: PreviewActions(
+                item: widget.item,
+                beforeShare: () => _player?.pause(),
+                onDelete: widget.onDelete,
+                onKeep: widget.onKeep,
               ),
+            ),
           ],
         ),
       ),

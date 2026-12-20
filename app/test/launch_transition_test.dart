@@ -33,4 +33,31 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('点击可跳过，完成回调只执行一次', (tester) async {
+    int calls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: LaunchTransition(onFinished: () => calls++),
+      ),
+    );
+    await tester.tap(find.byType(LaunchTransition));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+  });
+
+  testWidgets('禁用动画时启动直接进入首页', (tester) async {
+    int calls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: LaunchTransition(onFinished: () => calls++),
+        ),
+      ),
+    );
+    expect(calls, 1);
+  });
 }

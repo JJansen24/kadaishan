@@ -15,6 +15,8 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val motionReader by lazy { MotionPhoto(applicationContext) }
+    private val motionCache = android.util.LruCache<String, Boolean>(30000)
     private var playback: MotionPlayback? = null
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -26,7 +28,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        val motion = MotionPhoto(applicationContext)
+        MediaActions(this, messenger)
+        val motion = motionReader
         playback = MotionPlayback(flutterEngine, motion)
         MethodChannel(messenger, "cn.fanpian/motion",
             io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
@@ -64,19 +67,47 @@ class MainActivity : FlutterActivity() {
                 result.error("index", ex.message, null)
             }
         }
+        MethodChannel(messenger,"cn.fanpian/types",io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            try {
+                when(call.method) {
+                    "summary" -> result.success(summary(call))
+                    "motion" -> result.success(readRound(call))
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) { result.error("filter",e.message,null) }
+        }
         val channel = MethodChannel(
             messenger, "cn.fanpian/round",
             io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()
         )
         channel.setMethodCallHandler { call, result ->
-            if (call.method !in setOf("read", "albums", "browse")) {
+            if (call.method !in setOf("read", "albums", "browse", "storage", "sizes")) {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             try {
                 val start = SystemClock.elapsedRealtime()
                 val items = when (call.method) {
+                    "sizes" -> {
+                        val sizes = mutableMapOf<String, Long>()
+                        val uri = MediaStore.Files.getContentUri("external")
+                        // 仅查询本次待删除项的实际大小，不解码照片，不遍历整个媒体库。
+                        call.argument<List<String>>("ids").orEmpty().chunked(300).forEach { ids ->
+                            val query = "_id IN (${ids.joinToString(",") { "?" }})"
+                            contentResolver.query(uri, arrayOf("_id", "_size"), query, ids.toTypedArray(), null)?.use {
+                                while (it.moveToNext()) sizes[it.getString(0)] = it.getLong(1)
+                            }
+                        }
+                        result.success(sizes)
+                        return@setMethodCallHandler
+                    }
+                    "storage" -> {
+                        val disk = android.os.StatFs(android.os.Environment.getDataDirectory().absolutePath)
+                        result.success(mapOf("total" to disk.totalBytes, "available" to disk.availableBytes))
+                        return@setMethodCallHandler
+                    }
                     "albums" -> readAlbums()
                     "browse" -> {
                         var count = 0
@@ -96,15 +127,70 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun special(c: Cursor): String? {
+        val name = c.getString(9).orEmpty().lowercase()
+        val folder = c.getString(11).orEmpty().lowercase()
+        val tag = "$folder/$name"
+        if (c.getInt(1) == 3) return if ("screenrec" in tag || "screen_rec" in tag ||
+            "screen rec" in tag || "录屏" in tag || "屏幕录制" in tag) "recording" else null
+        return when {
+            name.endsWith(".gif") -> "gif"
+            "screenshot" in tag || "screen_shot" in tag || "截屏" in tag || "截图" in tag -> "screenshot"
+            "selfie" in tag || "自拍" in tag || "_front" in name -> "selfie"
+            else -> null
+        }
+    }
+
+    private fun motionKey(c: Cursor) = "${c.getString(0)}:${c.getLong(7)}:${c.getLong(8)}"
+    private fun live(c: Cursor): Boolean {
+        val key = motionKey(c)
+        motionCache.get(key)?.let { return it }
+        val found = try { motionReader.read(c.getString(0)) } catch (_:Exception) { return false }
+        motionCache.put(key,found)
+        return found
+    }
+
+    // 展开菜单只读元数据，实况仅在主动选择时探测原件。
+    private fun summary(call:MethodCall): Map<String,Any> {
+        val counts = mutableMapOf<String,Int>()
+        val covers = mutableMapOf<String,Any>()
+        val album = call.argument<String>("album")
+        val where = "media_type IN (1,3) AND _size > 0" + if(album==null) "" else " AND bucket_id = ?"
+        contentResolver.query(MediaStore.Files.getContentUri("external"), columns + "bucket_display_name",
+            where,album?.let { arrayOf(it) },"_id DESC")!!.use { c ->
+            fun count(key:String) {
+                counts[key] = (counts[key] ?: 0) + 1
+                if (key !in covers) covers[key] = row(c)
+            }
+            var complete = true
+            while(c.moveToNext()) {
+                count("all")
+                if(c.getInt(1)==3) count("video") else {
+                    count("photo")
+                    when (motionCache.get(motionKey(c))) {
+                        true -> count("motion")
+                        null -> complete = false
+                        else -> Unit
+                    }
+                }
+                special(c)?.let { count(it) }
+            }
+            if (!complete) counts["motion"] = -1
+        }
+        return mapOf("counts" to counts,"covers" to covers)
+    }
+
     // 一次查询取回本轮所需的元数据。遇到已处理的项目只读 ID，不传回 Flutter。
     private fun readRound(call: MethodCall, onCount: ((Int) -> Unit)? = null): List<Map<String, Any?>> {
         val limit = (call.argument<Int>("limit") ?: 16).coerceIn(1, 300)
         val excluded = call.argument<List<String>>("excluded").orEmpty().toHashSet()
         val ids = call.argument<List<String>>("ids").orEmpty()
+        val filter = call.argument<String>("filter")
+        val specialized = filter in setOf("recording","gif","screenshot","selfie")
         val clauses = mutableListOf(
             when (call.argument<String>("filter")) {
-                "photo" -> "media_type = 1"
-                "video" -> "media_type = 3"
+                "photo", "screenshot", "selfie", "gif", "motion" -> "media_type = 1"
+                "video", "recording" -> "media_type = 3"
                 else -> "media_type IN (1,3)"
             },
             "_size > 0"
@@ -124,6 +210,11 @@ class MainActivity : FlutterActivity() {
             args.add(it.toString())
             args.add((it / 1000).toString())
         }
+        call.argument<Number>("until")?.toLong()?.let {
+            clauses.add("(datetaken < ? AND datetaken > 0 OR ((datetaken IS NULL OR datetaken = 0) AND date_added < ?))")
+            args.add(it.toString())
+            args.add((it / 1000).toString())
+        }
         val sort = call.argument<String>("sort")
         val direction = if (sort == "oldest") "ASC" else "DESC"
         val order = when {
@@ -134,7 +225,7 @@ class MainActivity : FlutterActivity() {
         val rows = ArrayList<Map<String, Any?>>(limit)
         val uri = MediaStore.Files.getContentUri("external")
         fun query(orderBy: String) = contentResolver.query(
-            uri, columns, clauses.joinToString(" AND "), args.toTypedArray(), orderBy
+            uri, if (specialized) columns + "bucket_display_name" else columns, clauses.joinToString(" AND "), args.toTypedArray(), orderBy
         ) ?: error("MediaStore unavailable")
         val cursor = try {
             query(order)
@@ -166,6 +257,8 @@ class MainActivity : FlutterActivity() {
                 if (wrapped && it.position >= start) break
                 val id = it.getString(0)
                 if (excluded.contains(id)) continue
+                if (specialized && special(it) != filter) continue
+                if (filter == "motion" && !live(it)) continue
                 rows.add(row(it))
             }
         }

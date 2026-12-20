@@ -144,17 +144,21 @@ class MediaRepository {
     required MediaFilter filter,
     required SortMode sort,
     required int days,
+    DateTime? day,
     required int limit,
     required Set<String> excluded,
     required List<String> ids,
     String? album,
   }) async {
     if (!Platform.isAndroid) return null;
-    const channel = MethodChannel('cn.fanpian/round');
+    final live = filter == MediaFilter.motion;
+    final channel = live
+        ? const MethodChannel('cn.fanpian/types')
+        : const MethodChannel('cn.fanpian/round');
     final now = DateTime.now();
     try {
       final rows = await channel.invokeListMethod<Map<Object?, Object?>>(
-        'read',
+        live ? 'motion' : 'read',
         {
           'filter': filter.name,
           'sort': sort.name,
@@ -162,7 +166,15 @@ class MediaRepository {
           'excluded': excluded.toList(),
           'album': album,
           'ids': ids,
-          if (days > 0)
+          if (day != null) ...{
+            'since': day.millisecondsSinceEpoch,
+            'until': DateTime(
+              day.year,
+              day.month,
+              day.day + 1,
+            ).millisecondsSinceEpoch,
+          },
+          if (days > 0 && day == null)
             'since': DateTime(
               now.year,
               now.month,
@@ -174,7 +186,15 @@ class MediaRepository {
     } on MissingPluginException {
       return null;
     } on PlatformException {
-      if (sort == SortMode.largest) rethrow;
+      if (sort == SortMode.largest ||
+          day != null ||
+          ![
+            MediaFilter.all,
+            MediaFilter.photo,
+            MediaFilter.video,
+          ].contains(filter)) {
+        rethrow;
+      }
       return null;
     }
   }
@@ -284,6 +304,19 @@ class MediaRepository {
   }
 
   // ---------------- 删除 ----------------
+
+  Future<Map<String, int>> fileSizes(List<String> ids) async {
+    if (!Platform.isAndroid || ids.isEmpty) return const {};
+    try {
+      return await const MethodChannel('cn.fanpian/round')
+              .invokeMapMethod<String, int>('sizes', {'ids': ids}) ??
+          const {};
+    } on PlatformException {
+      return const {};
+    } on MissingPluginException {
+      return const {};
+    }
+  }
 
   /// 仅由待删箱发起。按系统版本与媒体管理权限选择系统或应用内确认。
   Future<List<String>> deleteByIds(List<String> ids) async {

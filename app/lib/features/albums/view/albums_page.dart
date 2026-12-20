@@ -189,7 +189,7 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 70, 14),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

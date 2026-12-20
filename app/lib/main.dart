@@ -2,6 +2,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/theme/theme_controller.dart';
+import 'core/user_preferences.dart';
 import 'data/repositories/trash_bin.dart';
 import 'data/models/media_item.dart';
 import 'widgets/glass.dart';
@@ -13,20 +14,31 @@ import 'features/similar/view/similar_page.dart';
 import 'features/footprint/view/footprint_page.dart';
 import 'features/albums/view/albums_page.dart';
 import 'features/settings/view/settings_page.dart';
+import 'features/viewer/preview_actions.dart';
 
-void main() {
-  runApp(const FanPianApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final store = await SharedPreferences.getInstance();
+  runApp(
+    PreferenceScope(
+      notifier: UserPreferences(store),
+      child: FanPianApp(store: store),
+    ),
+  );
 }
 
 class FanPianApp extends StatefulWidget {
-  const FanPianApp({super.key});
+  const FanPianApp({super.key, this.store});
+  final SharedPreferences? store;
 
   @override
   State<FanPianApp> createState() => _FanPianAppState();
 }
 
 class _FanPianAppState extends State<FanPianApp> {
-  final _theme = ThemeController();
+  final _library = TrashBin();
+  int _revision = 0;
+  late final _theme = ThemeController(store: widget.store);
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +52,14 @@ class _FanPianAppState extends State<FanPianApp> {
           theme: _theme.themeFor(Brightness.light),
           darkTheme: _theme.themeFor(Brightness.dark),
           // 跟随系统时由 MediaQuery 提供平台亮度，MaterialApp 会自动切换
-          home: RootShell(theme: _theme),
+          builder: (_, child) => PreviewLibrary(
+            trash: _library,
+            changed: () {
+              if (mounted) setState(() => _revision++);
+            },
+            child: child!,
+          ),
+          home: RootShell(theme: _theme, trash: _library, revision: _revision),
         );
       },
     );
@@ -48,7 +67,14 @@ class _FanPianAppState extends State<FanPianApp> {
 }
 
 class RootShell extends StatefulWidget {
-  const RootShell({super.key, required this.theme});
+  const RootShell({
+    super.key,
+    required this.theme,
+    required this.trash,
+    required this.revision,
+  });
+  final TrashBin trash;
+  final int revision;
   final ThemeController theme;
 
   @override
@@ -63,11 +89,11 @@ class _RootShellState extends State<RootShell> {
   String? _albumId;
   String? _albumName;
   MediaFilter _filter = MediaFilter.all;
-  final _trash = TrashBin();
+  TrashBin get _trash => widget.trash;
   int _trashRevision = 0;
 
   /// 整理页的 key，切换相簿时强制重建以重新加载队列
-  Key _organizeKey = UniqueKey();
+  var _organizeKey = GlobalKey<OrganizePageState>();
 
   /// 已经访问过的 Tab —— 没访问过的**不构建**。
   ///
@@ -108,7 +134,7 @@ class _RootShellState extends State<RootShell> {
           albumName: _albumName,
           filter: _filter,
           trash: _trash,
-          trashRevision: _trashRevision,
+          trashRevision: _trashRevision + widget.revision,
           visible: _index == 0,
         )
       else
@@ -135,7 +161,7 @@ class _RootShellState extends State<RootShell> {
               _albumId = (albumId.isEmpty) ? null : albumId;
               _albumName = albumName.isEmpty ? null : albumName;
               _filter = filter;
-              _organizeKey = UniqueKey();
+              _organizeKey = GlobalKey<OrganizePageState>();
               _index = 0;
               _visited.add(0);
             });
@@ -146,12 +172,23 @@ class _RootShellState extends State<RootShell> {
     ];
   }
 
-  void _openSettings() {
-    Navigator.of(context).push(
-      PageRouteBuilder(
-        opaque: false,
+  Future<void> _openSettings() async {
+    final controller = _organizeKey.currentState?.controller;
+    if (controller == null) return;
+    final initial = (
+      limit: controller.roundLimit,
+      sort: controller.sort,
+      favorite: controller.rightFavorite,
+    );
+    var options = initial;
+    await Navigator.of(context).push(
+      PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 260),
-        pageBuilder: (_, _, _) => SettingsPage(theme: widget.theme),
+        pageBuilder: (_, _, _) => SettingsPage(
+          theme: widget.theme,
+          initial: initial,
+          onChanged: (value) => options = value,
+        ),
         transitionsBuilder: (_, anim, _, child) {
           final curved = CurvedAnimation(
             parent: anim,
@@ -170,6 +207,17 @@ class _RootShellState extends State<RootShell> {
         },
       ),
     );
+    // 合并多次拖动和选择，关闭页面时最多重建一次队列。
+    if (mounted &&
+        options != initial &&
+        controller == _organizeKey.currentState?.controller) {
+      await controller.configure(
+        options.limit,
+        options.sort,
+        options.favorite,
+        controller.days,
+      );
+    }
   }
 
   @override
@@ -187,35 +235,13 @@ class _RootShellState extends State<RootShell> {
                   child: Column(
                     children: [
                       Expanded(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            TabSwitcher(
-                              index: _index,
-                              children: [
-                                for (var i = 0; i < pages.length; i++)
-                                  TickerMode(
-                                    enabled: i == _index,
-                                    child: HeroMode(
-                                      enabled: i == _index,
-                                      child: pages[i],
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            Positioned(
-                              right: 18,
-                              top: 12,
-                              child: GlassIconButton(
-                                icon: Icons.settings_outlined,
-                                tooltip: '设置',
-                                onTap: _openSettings,
-                              ),
-                            ),
-                          ],
-                        ),
+                        child: TabSwitcher(index: _index, children: pages),
                       ),
-                      GlassTabBar(index: _index, onChanged: _go),
+                      GlassTabBar(
+                        index: _index,
+                        onChanged: _go,
+                        onProfile: _openSettings,
+                      ),
                     ],
                   ),
                 ),

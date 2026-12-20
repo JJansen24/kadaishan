@@ -1,3 +1,5 @@
+import 'preview_actions.dart';
+
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -23,12 +25,16 @@ class MediaViewerPage extends StatefulWidget {
     this.heroTag,
     this.onDelete,
     this.onKeep,
+    this.position,
+    this.onZoom,
   });
 
   final MediaItem item;
   final Object? heroTag;
   final VoidCallback? onDelete;
   final VoidCallback? onKeep;
+  final String? position;
+  final ValueChanged<bool>? onZoom;
 
   @override
   State<MediaViewerPage> createState() => _MediaViewerPageState();
@@ -48,7 +54,10 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   @override
   void initState() {
     super.initState();
-    _tc = TransformationController();
+    _tc = TransformationController()
+      ..addListener(
+        () => widget.onZoom?.call(_tc.value.getMaxScaleOnAxis() > 1.05),
+      );
     _zoomCtrl =
         AnimationController(
           vsync: this,
@@ -151,24 +160,40 @@ class _MediaViewerPageState extends State<MediaViewerPage>
 
     final progress = (_dragY.abs() / 320).clamp(0.0, 1.0);
 
+    final screen = MediaQuery.sizeOf(context);
+    final asset = widget.item.asset;
+    final ratio = asset.orientatedWidth > 0 && asset.orientatedHeight > 0
+        ? asset.orientatedWidth / asset.orientatedHeight
+        : 1.0;
+    final infoTop =
+        ((screen.height - screen.width / ratio) / 2).clamp(
+          MediaQuery.paddingOf(context).top,
+          screen.height,
+        ) +
+        12;
     return MotionPhotoView(
+      fullscreen: true,
       item: widget.item,
       fit: BoxFit.contain,
       child: image,
       builder: (photo, badge) => Scaffold(
         backgroundColor: Colors.black.withValues(alpha: 0.92 + 0.08 * progress),
         body: GestureDetector(
-          onVerticalDragUpdate: (d) {
-            if (_tc.value.getMaxScaleOnAxis() > 1.05) return; // 放大时让位给平移
-            setState(() => _dragY += d.delta.dy);
-          },
-          onVerticalDragEnd: (_) {
-            if (_dragY.abs() > 110) {
-              Navigator.of(context).maybePop();
-            } else {
-              setState(() => _dragY = 0);
-            }
-          },
+          onVerticalDragUpdate: widget.position != null
+              ? null
+              : (d) {
+                  if (_tc.value.getMaxScaleOnAxis() > 1.05) return; // 放大时让位给平移
+                  setState(() => _dragY += d.delta.dy);
+                },
+          onVerticalDragEnd: widget.position != null
+              ? null
+              : (_) {
+                  if (_dragY.abs() > 110) {
+                    Navigator.of(context).maybePop();
+                  } else {
+                    setState(() => _dragY = 0);
+                  }
+                },
           child: Stack(
             children: [
               Positioned.fill(
@@ -189,128 +214,34 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                   ),
                 ),
               ),
-              // 顶部信息 + 关闭
               Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    8,
-                    4 + MediaQuery.paddingOf(context).top,
-                    8,
-                    4,
-                  ),
-                  child: Row(
-                    children: [
-                      _CircleBtn(
-                        icon: Icons.close_rounded,
-                        onTap: () => Navigator.of(context).maybePop(),
-                      ),
-                      const SizedBox(width: 8),
-                      badge,
-                      const Spacer(),
-                      if (widget.item.width > 0)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '${widget.item.width}×${widget.item.height}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Colors.white70,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                left: 14,
+                right: 14,
+                top: infoTop,
+                child: Row(
+                  children: [badge, const Spacer(), MediaInfo(widget.item)],
                 ),
               ),
-              // 底部时间 + 快捷操作
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: 0,
-                child: Container(
-                  padding: EdgeInsets.fromLTRB(
-                    22,
-                    26,
-                    22,
-                    14 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.transparent,
-                        Colors.black.withValues(alpha: 0.75),
-                      ],
+                bottom: MediaQuery.paddingOf(context).bottom + 14,
+                child: Column(
+                  children: [
+                    if (widget.position != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          widget.position!,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    PreviewActions(
+                      item: widget.item,
+                      onDelete: widget.onDelete,
+                      onKeep: widget.onKeep,
                     ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _dateLine(widget.item.createdAt),
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _timeLine(widget.item.createdAt),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.white60,
-                          letterSpacing: 0.6,
-                        ),
-                      ),
-                      if (widget.onDelete != null || widget.onKeep != null) ...[
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            if (widget.onDelete != null)
-                              Expanded(
-                                child: _ActionBtn(
-                                  icon: Icons.close_rounded,
-                                  label: '待删',
-                                  color: const Color(0xFFE8536A),
-                                  onTap: () {
-                                    Navigator.of(context).maybePop();
-                                    widget.onDelete!();
-                                  },
-                                ),
-                              ),
-                            if (widget.onDelete != null &&
-                                widget.onKeep != null)
-                              const SizedBox(width: 12),
-                            if (widget.onKeep != null)
-                              Expanded(
-                                child: _ActionBtn(
-                                  icon: Icons.check_rounded,
-                                  label: '保留',
-                                  color: const Color(0xFF39CE8F),
-                                  onTap: () {
-                                    Navigator.of(context).maybePop();
-                                    widget.onKeep!();
-                                  },
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
+                  ],
                 ),
               ),
             ],
@@ -319,81 +250,54 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       ),
     );
   }
-
-  static const _weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-
-  static String _dateLine(DateTime t) => '${t.year} 年 ${t.month} 月 ${t.day} 日';
-
-  static String _timeLine(DateTime t) =>
-      '${_weekdays[t.weekday - 1]} · ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
 
-class _CircleBtn extends StatelessWidget {
-  const _CircleBtn({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
+/// 仅构建相邻页面，放大后纵向手势由照片接管。
+class SimilarViewer extends StatefulWidget {
+  const SimilarViewer({super.key, required this.items, required this.initial});
+  final List<MediaItem> items;
+  final int initial;
   @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: 0.12),
-        ),
-        child: Icon(icon, size: 19, color: Colors.white),
-      ),
-    );
-  }
+  State<SimilarViewer> createState() => _SimilarViewerState();
 }
 
-class _ActionBtn extends StatelessWidget {
-  const _ActionBtn({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
+class _SimilarViewerState extends State<SimilarViewer> {
+  late int _index = widget.initial;
+  late final _pages = PageController(initialPage: _index);
+  bool _zoomed = false;
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        height: 46,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: color.withValues(alpha: 0.18),
-          border: Border.all(color: color.withValues(alpha: 0.55), width: 1.2),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 17, color: color),
-            const SizedBox(width: 7),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => ColoredBox(
+    color: Colors.black,
+    child: PageView.builder(
+      controller: _pages,
+      scrollDirection: Axis.vertical,
+      itemCount: widget.items.length,
+      physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+      onPageChanged: (i) => setState(() {
+        _index = i;
+        _zoomed = false;
+      }),
+      itemBuilder: (_, i) => TickerMode(
+        enabled: i == _index,
+        child: MediaViewerPage(
+          item: widget.items[i],
+          position: '${i + 1} / ${widget.items.length}',
+          heroTag: i == _index ? 'similar-${widget.items[i].id}' : null,
+          onZoom: (v) {
+            if (mounted && _index == i && _zoomed != v) {
+              setState(() => _zoomed = v);
+            }
+          },
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// 打开查看器。任何列表里点图片都走这里，保证交互一致。
@@ -405,17 +309,12 @@ Future<void> openMediaViewer(
   VoidCallback? onKeep,
 }) async {
   if (item.isVideo) {
-    final action = await Navigator.of(context).push<VideoAction>(
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => VideoViewerPage(
-          item: item,
-          canDecide: onDelete != null && onKeep != null,
-        ),
+        builder: (_) =>
+            VideoViewerPage(item: item, onDelete: onDelete, onKeep: onKeep),
       ),
     );
-    if (!context.mounted) return;
-    if (action == VideoAction.mark) onDelete?.call();
-    if (action == VideoAction.keep) onKeep?.call();
     return;
   }
   await Navigator.of(context).push<void>(

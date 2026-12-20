@@ -132,6 +132,20 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
     }
   }
 
+  Future<void> _preview(MediaItem item, String tag) async {
+    await openMediaViewer(context, item, heroTag: tag);
+    if (!mounted || !_favorites) return;
+    final ids = await FavoriteStore.load();
+    if (!mounted || ids.contains(item.id)) return;
+    setState(() {
+      _removed.add(item.id);
+      for (final feed in _feeds.values) {
+        feed.items.removeWhere((m) => m.id == item.id);
+        feed.layout.reset();
+      }
+    });
+  }
+
   void _toggle(String id) {
     if (_saving) return;
     setState(() {
@@ -299,11 +313,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                                     child: GestureDetector(
                                       onTap: () => _selecting
                                           ? _toggle(item.id)
-                                          : openMediaViewer(
-                                              context,
-                                              item,
-                                              heroTag: tag,
-                                            ),
+                                          : _preview(item, tag),
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(16),
                                         child: Stack(

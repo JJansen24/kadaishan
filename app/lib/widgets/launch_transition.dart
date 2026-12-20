@@ -5,13 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme/app_theme.dart';
 import 'book_splash_icon.dart';
 
-/// 启动页 → 首页的完整过渡：
-/// 图标交叉淡入 → 缓慢放大 → 书页翻动 → 整页翻到首页。
+/// 首页在下方并行准备。展开的内页成为窗口，最后延伸到四个屏幕边角。
 class LaunchTransition extends StatefulWidget {
   const LaunchTransition({
     super.key,
     required this.onFinished,
-    this.duration = const Duration(milliseconds: 1900),
+    this.duration = const Duration(milliseconds: 1650),
   });
 
   final VoidCallback onFinished;
@@ -23,146 +22,131 @@ class LaunchTransition extends StatefulWidget {
 
 class _LaunchTransitionState extends State<LaunchTransition>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+  late final _clock =
+      AnimationController(vsync: this, duration: widget.duration)
+        ..addStatusListener((status) {
+          if (status == AnimationStatus.completed) _finish();
+        });
+  bool _started = false;
+  bool _finished = false;
 
-  static const _vectorFade = Interval(.02, .10, curve: Curves.easeOut);
-  static const _grow = Interval(.10, .34, curve: Curves.easeOutCubic);
-  static const _pageTurn = Interval(.34, .68, curve: Curves.easeInOutCubic);
-  static const _finalTurn = Interval(.68, 1, curve: Curves.easeInOutCubic);
+  void _finish() {
+    if (!mounted || _finished) return;
+    _finished = true;
+    _clock.stop();
+    widget.onFinished();
+  }
 
   @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(vsync: this, duration: widget.duration)
-      ..addStatusListener((status) {
-        if (status == AnimationStatus.completed) widget.onFinished();
-      })
-      ..forward();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context) ||
+        widget.duration == Duration.zero) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
+    } else if (!_started) {
+      _started = true;
+      _clock.forward();
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _clock.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = context.c;
-    return AbsorbPointer(
-      child: LayoutBuilder(
-        builder: (context, box) {
-          return AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) {
-              final t = _controller.value;
-              final vector = _vectorFade.transform(t);
-              final grow = _grow.transform(t);
-              final pageTurn = _pageTurn.transform(t);
-              final finalTurn = _finalTurn.transform(t);
-
-              final iconScale = 1 + .32 * grow;
-              final starPulse = math.sin(math.pi * pageTurn);
-
-              final finalAngle = -math.pi / 2 * finalTurn;
-              final finalLift = math.sin(math.pi * finalTurn);
-              final edge = box.maxWidth * math.cos(math.pi / 2 * finalTurn);
-              final finalMatrix = Matrix4.identity()
-                ..setEntry(3, 2, .0012)
-                ..rotateY(finalAngle);
-
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  // 翻页时投在首页上的阴影
-                  Positioned(
-                    left: edge - 70,
-                    width: 140,
-                    top: 0,
-                    bottom: 0,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              Colors.transparent,
-                              Colors.black.withValues(alpha: .22 * finalLift),
-                              Colors.transparent,
-                            ],
+    if (MediaQuery.disableAnimationsOf(context)) return const SizedBox.shrink();
+    final paper = context.c.paper;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _finish,
+      child: RepaintBoundary(
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final side = math.min(300.0, box.biggest.shortestSide);
+            return AnimatedBuilder(
+              animation: _clock,
+              builder: (context, _) {
+                final t = _clock.value;
+                final turn = const Interval(.035, .69).transform(t);
+                final reveal = const Interval(
+                  .705,
+                  1,
+                  curve: Curves.easeInOutCubic,
+                ).transform(t);
+                final dissolve = const Interval(
+                  .702,
+                  .855,
+                  curve: Curves.easeInOut,
+                ).transform(t);
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CustomPaint(
+                      painter: _PageWindow(paper, side, reveal, t >= .702),
+                    ),
+                    if (dissolve < 1)
+                      Center(
+                        child: Transform.scale(
+                          scale: 1 + reveal * .65,
+                          child: Opacity(
+                            opacity: 1 - dissolve,
+                            child: SizedBox.square(
+                              dimension: side,
+                              child: BookSplashIcon(
+                                pageTurn: turn,
+                                starPulse: math.sin(turn * math.pi),
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                  Transform(
-                    alignment: Alignment.centerLeft,
-                    transform: finalMatrix,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ColoredBox(color: c.paper),
-                        Center(
-                          child: SizedBox(
-                            width: 128,
-                            height: 128,
-                            child: Transform.scale(
-                              scale: iconScale,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (vector < 1)
-                                    Opacity(
-                                      opacity: 1 - vector,
-                                      child: Image.asset(
-                                        'assets/splash_icon.png',
-                                        fit: BoxFit.contain,
-                                        filterQuality: FilterQuality.high,
-                                      ),
-                                    ),
-                                  Opacity(
-                                    opacity: vector,
-                                    child: BookSplashIcon(
-                                      pageTurn: pageTurn,
-                                      starPulse: starPulse,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                                colors: [
-                                  Colors.black.withValues(
-                                    alpha: .34 * finalTurn,
-                                  ),
-                                  Colors.transparent,
-                                  Colors.white.withValues(
-                                    alpha: .10 * finalLift,
-                                  ),
-                                  Colors.black.withValues(
-                                    alpha: .18 * finalTurn,
-                                  ),
-                                ],
-                                stops: const [0, .22, .80, 1],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
-          );
-        },
+                  ],
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
+}
+
+class _PageWindow extends CustomPainter {
+  const _PageWindow(this.color, this.side, this.progress, this.open);
+  final Color color;
+  final double side, progress;
+  final bool open;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final screen = Offset.zero & size;
+    final paint = Paint()..color = color;
+    if (!open) {
+      canvas.drawRect(screen, paint);
+      return;
+    }
+    final pages = Rect.fromCenter(
+      center: screen.center,
+      width: side * .70,
+      height: side * .39,
+    );
+    final window = Rect.lerp(pages, screen.inflate(1), progress)!;
+    final mask = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(screen.inflate(2))
+      ..addRRect(
+        RRect.fromRectAndRadius(window, Radius.circular(12 * (1 - progress))),
+      );
+    canvas.drawPath(mask, paint);
+  }
+
+  @override
+  bool shouldRepaint(_PageWindow old) =>
+      progress != old.progress ||
+      color != old.color ||
+      side != old.side ||
+      open != old.open;
 }

@@ -16,6 +16,7 @@ import 'package:fanpian/features/organize/widgets/report_sheet.dart';
 import 'package:fanpian/features/organize/widgets/round_grid.dart';
 import 'package:fanpian/features/organize/widgets/swipe_card_stack.dart';
 import 'package:fanpian/features/viewer/motion_badge.dart';
+import 'package:fanpian/features/viewer/media_viewer_page.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -78,6 +79,7 @@ class _DirectLibrary extends _Library {
     required MediaFilter filter,
     required SortMode sort,
     required int days,
+    DateTime? day,
     required int limit,
     required Set<String> excluded,
     required List<String> ids,
@@ -102,6 +104,39 @@ class _DirectLibrary extends _Library {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('随机换组避开当前队列且不标记已看', () async {
+    final repo = _DirectLibrary(List.generate(40, (i) => photo('$i')));
+    final controller = OrganizeController(repo: repo);
+    await controller.init();
+    final first = controller.queueSnapshot.toSet();
+    await controller.shuffleRound();
+    expect(controller.queueSnapshot.where(first.contains), isEmpty);
+    expect(controller.seenCount, 0);
+    expect(controller.sort, SortMode.newest);
+    controller.dispose();
+  });
+
+  testWidgets('相似大图可以上下翻页', (tester) async {
+    final items = [photo('8821'), photo('8822')];
+    for (final m in items) {
+      thumbCache.put(m.id, 2048, makePhoto());
+    }
+    addTearDown(thumbCache.clear);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: SimilarViewer(items: items, initial: 0),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    for (final dy in [-420.0, 420.0]) {
+      await tester.drag(find.byType(PageView), Offset(0, dy));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(dy < 0 ? '2 / 2' : '1 / 2'), findsOneWidget);
+    }
+  });
 
   test('快速滚动跳过过期缩略图，共享请求仍有可见使用者时只解码一次', () async {
     final gate = Completer<void>();

@@ -140,7 +140,7 @@ class _FootprintPageState extends State<FootprintPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(22, 12, 70, 12),
+              padding: const EdgeInsets.fromLTRB(22, 12, 22, 12),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

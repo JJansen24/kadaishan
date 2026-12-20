@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_colors.dart';
@@ -6,7 +7,18 @@ import 'app_theme.dart';
 /// 主题控制器：浅色 / 深色 / 跟随系统
 /// 跟随系统时会监听系统深浅色变化并实时响应。
 class ThemeController extends ChangeNotifier {
-  ThemeController({ThemeMode initial = ThemeMode.light}) : _mode = initial;
+  ThemeController({ThemeMode initial = ThemeMode.light, this.store})
+    : _mode = initial {
+    final mode = store?.getString('theme_mode');
+    _mode =
+        ThemeMode.values.where((m) => m.name == mode).firstOrNull ?? initial;
+    final color = store?.getInt('theme_accent');
+    _accent =
+        AppThemePresets.all.where((c) => c.toARGB32() == color).firstOrNull ??
+        _accent;
+  }
+
+  final SharedPreferences? store;
 
   ThemeMode _mode;
   ThemeMode get mode => _mode;
@@ -17,12 +29,14 @@ class ThemeController extends ChangeNotifier {
   void setMode(ThemeMode m) {
     if (_mode == m) return;
     _mode = m;
+    store?.setString('theme_mode', m.name);
     notifyListeners();
   }
 
   void setAccent(Color c) {
     if (_accent == c) return;
     _accent = c;
+    store?.setInt('theme_accent', c.toARGB32());
     notifyListeners();
   }
 

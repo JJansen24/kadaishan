@@ -1,5 +1,6 @@
 package cn.fanpian.fanpian
 
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.HandlerThread
@@ -24,7 +25,10 @@ internal class MotionPlayback(engine: FlutterEngine, private val photo: MotionPh
                 "play" -> {
                     current?.stop()
                     val id = call.argument<String>("id")!!
-                    val session = Session(call.argument<Number>("token")!!.toLong())
+                    val session = Session(
+                        call.argument<Number>("token")!!.toLong(),
+                        call.argument<Boolean>("sound") ?: true
+                    )
                     current = session
                     result.success(session.texture.id())
                     worker.post { session.play(id) }
@@ -44,7 +48,7 @@ internal class MotionPlayback(engine: FlutterEngine, private val photo: MotionPh
         if (thread.isAlive) thread.quitSafely()
     }
 
-    private inner class Session(val token: Long) {
+    private inner class Session(val token: Long, val sound: Boolean) {
         val texture = textures.createSurfaceTexture()
         private val surface = Surface(texture.surfaceTexture())
         private var player: MediaPlayer? = null
@@ -61,7 +65,12 @@ internal class MotionPlayback(engine: FlutterEngine, private val photo: MotionPh
                 }
                 if (stopped) return
                 p.setSurface(surface)
-                p.setVolume(0f, 0f)
+                p.setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build())
+                val volume = if (sound) 1f else 0f
+                p.setVolume(volume, volume)
                 p.setOnErrorListener { _, _, _ -> send("failed"); true }
                 p.setOnCompletionListener { send("ended") }
                 p.setOnInfoListener { _, info, _ ->

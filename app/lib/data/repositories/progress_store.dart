@@ -65,6 +65,33 @@ class OrganizeProgress {
   int get seenCount => seenIds.length;
 }
 
+/// 日历用本地年月日计算，不受夏令时影响。只保存每日计数，不留媒体 ID。
+class CleanupStats {
+  const CleanupStats({
+    required this.total,
+    this.bytes = 0,
+    this.measured = 0,
+    this.days = const {},
+  });
+  final int total, bytes, measured;
+  final Map<int, int> days;
+  static const weeks = 18;
+
+  static int day(DateTime date) =>
+      DateTime.utc(date.year, date.month, date.day).millisecondsSinceEpoch ~/
+      Duration.millisecondsPerDay;
+
+  static int firstDay(DateTime today) =>
+      day(today) - (today.weekday - 1) - 7 * (weeks - 1);
+
+  Map<String, Object> toJson() => {
+    'total': total,
+    'bytes': bytes,
+    'measured': measured,
+    'days': days.map((key, value) => MapEntry(key.toString(), value)),
+  };
+}
+
 /// 进度存储 —— 用 SharedPreferences 存，轻量够用
 class ProgressStore {
   const ProgressStore();
@@ -73,15 +100,62 @@ class ProgressStore {
   static const _seenKey = 'seen_ids_v1';
   static const _deletedTotalKey = 'deleted_total_v1';
 
-  /// 累计删除总数（跨会话）
-  Future<int> loadDeletedTotal() async {
-    final sp = await SharedPreferences.getInstance();
-    return sp.getInt(_deletedTotalKey) ?? 0;
+  static const _statsKey = 'cleanup_stats_v1';
+
+  CleanupStats cleanup(SharedPreferences sp) {
+    final raw = sp.getString(_statsKey);
+    if (raw != null) {
+      try {
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        return CleanupStats(
+          total: data['total'] as int,
+          bytes: data['bytes'] as int,
+          measured: data['measured'] as int,
+          days: (data['days'] as Map<String, dynamic>).map(
+            (key, value) => MapEntry(int.parse(key), value as int),
+          ),
+        );
+      } on FormatException {
+        // 无法解析时保留旧版累计值。
+      } on TypeError {
+        // 数据字段残缺。
+      }
+    }
+    return CleanupStats(total: sp.getInt(_deletedTotalKey) ?? 0);
   }
+
+  Future<int> loadDeletedTotal() async =>
+      cleanup(await SharedPreferences.getInstance()).total;
 
   Future<void> saveDeletedTotal(int v) async {
     final sp = await SharedPreferences.getInstance();
-    await sp.setInt(_deletedTotalKey, v);
+    final stats = cleanup(sp);
+    await sp.setString(_statsKey, jsonEncode({...stats.toJson(), 'total': v}));
+  }
+
+  Future<int> recordCleanup(
+    Iterable<String> deleted,
+    Map<String, int> sizes, {
+    DateTime? now,
+  }) async {
+    final sp = await SharedPreferences.getInstance();
+    final previous = cleanup(sp);
+    final ids = deleted.toSet();
+    if (ids.isEmpty) return previous.total;
+    final date = now ?? DateTime.now();
+    final start = CleanupStats.firstDay(date);
+    final day = CleanupStats.day(date);
+    final days = {...previous.days}..removeWhere((key, _) => key < start);
+    days[day] = (days[day] ?? 0) + ids.length;
+    final known = ids.map((id) => sizes[id] ?? 0).where((size) => size > 0);
+    final stats = CleanupStats(
+      total: previous.total + ids.length,
+      bytes: known.fold<int>(previous.bytes, (sum, size) => sum + size),
+      measured: previous.measured + known.length,
+      days: days,
+    );
+    await sp.setString(_statsKey, jsonEncode(stats.toJson()));
+    return stats.total;
   }
 
   // ---------------- 本轮进度 ----------------

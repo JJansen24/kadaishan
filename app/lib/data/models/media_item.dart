@@ -15,7 +15,16 @@ String formatBytes(int bytes) {
 }
 
 /// 媒体类型筛选
-enum MediaFilter { all, photo, video, screenshot, selfie }
+enum MediaFilter {
+  all,
+  photo,
+  video,
+  screenshot,
+  selfie,
+  motion,
+  recording,
+  gif,
+}
 
 extension MediaFilterLabel on MediaFilter {
   String get label => switch (this) {
@@ -24,6 +33,9 @@ extension MediaFilterLabel on MediaFilter {
     MediaFilter.video => '视频',
     MediaFilter.screenshot => '截图',
     MediaFilter.selfie => '自拍',
+    MediaFilter.motion => '实况',
+    MediaFilter.recording => '录屏',
+    MediaFilter.gif => '动图',
   };
 }
 
@@ -76,7 +88,7 @@ class MediaItem {
 
   String get monthLabel => '${createdAt.year} 年 ${createdAt.month} 月';
 
-  factory MediaItem.fromAsset(AssetEntity a) => MediaItem(
+  factory MediaItem.fromAsset(AssetEntity a, {int? sizeBytes}) => MediaItem(
     id: a.id,
     asset: a,
     createdAt: a.createDateTime,
@@ -85,6 +97,7 @@ class MediaItem {
     height: a.height,
     durationMs: a.duration * 1000,
     title: a.title,
+    sizeBytes: sizeBytes,
   );
 
   factory MediaItem.fromStore(Map<Object?, Object?> row) {

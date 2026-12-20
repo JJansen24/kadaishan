@@ -1,3 +1,12 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+import '../../../data/repositories/media_repository.dart';
+import '../../viewer/preview_actions.dart';
+import 'album_tray.dart';
+import '../../../core/user_preferences.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -16,7 +25,8 @@ SwipeDecision? resolveSwipe(
   Size size, {
   bool rightFavorite = false,
 }) {
-  final threshold = (size.shortestSide * .22).clamp(80.0, 130.0);
+  if (travel.dy > travel.dx.abs()) return null;
+  final threshold = (size.shortestSide * .19).clamp(56.0, 108.0);
   bool passes(double distance, double speed, double limit) =>
       speed >= -150 && (distance > limit || (distance > 28 && speed > 450));
   final horizontal = passes(
@@ -63,7 +73,126 @@ class SwipeCardStackState extends State<SwipeCardStack>
   late final AnimationController _ctrl = AnimationController(vsync: this)
     ..addListener(_tick);
   Offset _from = Offset.zero, _to = Offset.zero;
-  bool get busy => _ctrl.isAnimating;
+  bool _copying = false, _tray = false, _consumed = false;
+  Offset? _start;
+  Offset _finger = Offset.zero;
+  int? _target;
+  Timer? _hover;
+  Future<List<AlbumItem>>? _pending;
+  List<AlbumItem> _albums = [];
+  bool get busy => _ctrl.isAnimating || _copying || _tray;
+
+  Future<List<AlbumItem>> _loadAlbums() => _pending ??= MediaRepository()
+      .loadAlbums()
+      .then((items) {
+        if (mounted) {
+          setState(() => _albums = items);
+          if (_tray && _start != null && context.size != null) {
+            _hover?.cancel();
+            _target = null;
+            _move(_finger, context.size!);
+          }
+        }
+        return items;
+      })
+      .catchError((Object _) {
+        _pending = null;
+        return <AlbumItem>[];
+      });
+
+  double _height(Size size) => (size.width * .22).clamp(76.0, 98.0);
+  void _move(Offset point, Size size) {
+    if (_start == null || _copying || _ctrl.isAnimating) return;
+    final delta = point - _start!;
+    final threshold = (size.height * .105).clamp(44.0, 78.0);
+    if (!_tray) {
+      if (_consumed ||
+          delta.dy < threshold ||
+          delta.dy < delta.dx.abs() * 1.2) {
+        return;
+      }
+      _consumed = true;
+      _loadAlbums();
+      setState(() => _tray = true);
+    }
+    if (delta.dy < threshold * .45) {
+      _clear();
+      setState(() {});
+      return;
+    }
+    _finger = point;
+    final last = _albums.length.clamp(0, 4);
+    final inside =
+        point.dy >= size.height - _height(size) - 32 &&
+        point.dy <= size.height + 20 &&
+        point.dx >= 0 &&
+        point.dx < size.width;
+    final target = inside ? (point.dx / size.width * (last + 1)).floor() : null;
+    if (target != _target) {
+      _target = target;
+      _hover?.cancel();
+      if (target != null && Preference.haptics.read(context)) {
+        HapticFeedback.selectionClick();
+      }
+      if (target == last) {
+        _hover = Timer(
+          const Duration(milliseconds: 150),
+          () => _drop(more: true),
+        );
+      }
+    }
+    _drag.value = delta;
+  }
+
+  void _clear() {
+    _start = null;
+    _tray = false;
+    _target = null;
+    _hover?.cancel();
+    _drag.value = Offset.zero;
+  }
+
+  Future<void> _drop({bool more = false}) async {
+    if (!_tray && !more || _copying) return;
+    final current = widget.current;
+    final target = _target;
+    final showAll = more || target == _albums.length.clamp(0, 4);
+    setState(_clear);
+    if (current == null || target == null && !showAll) return;
+    setState(() => _copying = true);
+    try {
+      final album = showAll
+          ? await chooseAlbum(context, _loadAlbums())
+          : _albums[target!];
+      if (album == null || !mounted || current != widget.current) return;
+      final added = await const MethodChannel('cn.fanpian/archive')
+          .invokeMethod<bool>('copy', {'id': current.id, 'album': album.id});
+      if (!mounted) return;
+      if (added == true) {
+        _pending = null;
+        _albums = [];
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(milliseconds: 1400),
+          content: Text(
+            added == true ? '已复制到「${album.displayName}」' : '已在该相簿中',
+          ),
+        ),
+      );
+      if (added == true && current == widget.current) {
+        widget.onDecision(SwipeDecision.keep);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('此文件夹无法写入，请换个相簿。原件已保留')));
+      }
+    } finally {
+      if (mounted) setState(() => _copying = false);
+    }
+  }
 
   void _tick() {
     final t = Curves.easeOutCubic.transform(_ctrl.value);
@@ -80,11 +209,12 @@ class SwipeCardStackState extends State<SwipeCardStack>
 
   void cancelMotion() {
     _ctrl.stop();
-    _drag.value = Offset.zero;
+    _clear();
   }
 
   @override
   void dispose() {
+    _hover?.cancel();
     _ctrl.dispose();
     _drag.dispose();
     super.dispose();
@@ -119,127 +249,155 @@ class SwipeCardStackState extends State<SwipeCardStack>
   Widget build(BuildContext context) {
     final front = widget.current;
     if (front == null) return const SizedBox.shrink();
+    final showHints = Preference.swipeHints.enabled(context);
+    final fit = Preference.fullCard.enabled(context)
+        ? BoxFit.contain
+        : BoxFit.cover;
     final c = context.c;
     return LayoutBuilder(
       builder: (context, box) {
         final size = box.biggest;
-        final radius = BorderRadius.circular(AppRadius.card);
-        return Stack(
-          fit: StackFit.expand,
-          clipBehavior: Clip.none,
-          children: [
-            if (widget.next2 != null)
-              Positioned(
-                left: 24,
-                right: 24,
-                top: 16,
-                bottom: 0,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: c.accent.withValues(alpha: .4),
-                    borderRadius: radius,
-                  ),
-                ),
-              ),
-            if (widget.next1 != null)
-              Positioned(
-                left: 12,
-                right: 12,
-                top: 8,
-                bottom: 7,
-                child: RepaintBoundary(
-                  child: ClipRRect(
-                    borderRadius: radius,
-                    child: MediaThumb(
-                      item: widget.next1!,
-                      size: DeviceProfile.cardThumb(context.sw),
-                      showVideoBadge: false,
-                    ),
-                  ),
-                ),
-              ),
-            Positioned.fill(
-              bottom: 14,
-              child: GestureDetector(
-                onTap: () {
-                  if (!busy) widget.onTapCard?.call();
-                },
-                onPanUpdate: (d) {
-                  if (!busy) _drag.value += d.delta;
-                },
-                onPanCancel: () => trigger(null),
-                onPanEnd: (d) => trigger(
+        final ratio = front.asset.orientatedHeight > 0
+            ? front.asset.orientatedWidth / front.asset.orientatedHeight
+            : front.aspectRatio;
+        final displayRatio = ratio.clamp(.25, 4.0);
+        final width = fit == BoxFit.contain
+            ? (size.height * displayRatio).clamp(1.0, size.width)
+            : size.width;
+        final height = fit == BoxFit.contain
+            ? width / displayRatio
+            : size.height;
+        return Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) {
+            if (!busy) {
+              _start = e.localPosition;
+              _consumed = false;
+            }
+          },
+          onPointerMove: (e) => _move(e.localPosition, size),
+          onPointerUp: (_) {
+            _start = null;
+            if (_tray) _drop();
+          },
+          onPointerCancel: (_) {
+            if (_tray) setState(_clear);
+            _start = null;
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (!busy && !_consumed) widget.onTapCard?.call();
+            },
+            onPanUpdate: (d) {
+              if (!busy && !_consumed) _drag.value += d.delta;
+            },
+            onPanCancel: () {
+              if (!_consumed) trigger(null);
+            },
+            onPanEnd: (d) {
+              if (!_consumed) {
+                trigger(
                   resolveSwipe(
                     _drag.value,
                     d.velocity.pixelsPerSecond,
                     size,
                     rightFavorite: widget.rightFavorite,
                   ),
-                ),
-                child: ValueListenableBuilder(
-                  valueListenable: _drag,
-                  child: RepaintBoundary(
-                    child: _Photo(
-                      item: front,
-                      index: widget.index,
-                      total: widget.total,
-                    ),
+                );
+              }
+            },
+            child: ValueListenableBuilder(
+              valueListenable: _drag,
+              child: RepaintBoundary(
+                child: TickerMode(
+                  enabled: !_tray,
+                  child: SizedBox(
+                    width: width,
+                    height: height,
+                    child: _Photo(item: front, fit: fit, compact: _tray),
                   ),
-                  builder: (context, offset, photo) {
-                    final up = -offset.dy > offset.dx.abs();
-                    final distance = up ? -offset.dy : offset.dx.abs();
-                    final deleting = !up && offset.dx < 0;
-                    final favorite = !deleting && up != widget.rightFavorite;
-                    return Transform.translate(
-                      offset: offset,
-                      child: Transform.rotate(
-                        angle: (offset.dx / size.width).clamp(-1.0, 1.0) * .14,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            photo!,
-                            if (distance > 8)
-                              Positioned(
-                                top: 60,
-                                left: deleting ? 18 : null,
-                                right: deleting ? null : 18,
-                                child: Opacity(
-                                  opacity: (distance / 80).clamp(0.0, 1.0),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 9,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: deleting ? c.danger : c.accent,
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      deleting
-                                          ? '待删'
-                                          : favorite
-                                          ? '收藏'
-                                          : '保留',
-                                      style: TextStyle(
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w800,
-                                        color: deleting
-                                            ? Colors.white
-                                            : c.accentText,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
                 ),
               ),
+              builder: (_, offset, photo) {
+                final up = -offset.dy > offset.dx.abs();
+                final deleting = !up && offset.dx < 0;
+                final favorite = !deleting && up != widget.rightFavorite;
+                final hint =
+                    showHints &&
+                    offset.distance > 18 &&
+                    offset.dy < offset.dx.abs();
+                final trayHeight = _height(size);
+                final scale = (110 / width).clamp(.18, .52);
+                final center = Offset(
+                  _finger.dx.clamp(56.0, size.width - 56),
+                  (_finger.dy - 72).clamp(
+                    0.0,
+                    (size.height - trayHeight - height * scale / 2 - 42).clamp(
+                      0.0,
+                      size.height,
+                    ),
+                  ),
+                );
+                return Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned.fill(
+                      child: Center(
+                        child: Transform.translate(
+                          offset: _tray
+                              ? center - size.center(Offset.zero)
+                              : offset,
+                          child: Transform.rotate(
+                            angle: _tray
+                                ? 0
+                                : (offset.dx / size.width).clamp(-1.0, 1.0) *
+                                      .13,
+                            child: Transform.scale(
+                              scale: _tray ? scale : 1,
+                              child: photo,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_tray)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: AlbumTray(
+                          albums: _albums,
+                          active: _target,
+                          height: trayHeight,
+                        ),
+                      ),
+                    if (!_tray && hint)
+                      Positioned(
+                        top: 24,
+                        child: Chip(
+                          backgroundColor: deleting ? c.danger : c.accent,
+                          side: BorderSide.none,
+                          label: Text(
+                            deleting
+                                ? '待删'
+                                : favorite
+                                ? '收藏'
+                                : '保留',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: deleting ? Colors.white : c.accentText,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_copying) const CircularProgressIndicator(),
+                  ],
+                );
+              },
             ),
-          ],
+          ),
         );
       },
     );
@@ -247,156 +405,65 @@ class SwipeCardStackState extends State<SwipeCardStack>
 }
 
 class _Photo extends StatelessWidget {
-  const _Photo({required this.item, required this.index, required this.total});
-  final int index, total;
+  const _Photo({required this.item, required this.fit, required this.compact});
+  final bool compact;
   final MediaItem item;
-
+  final BoxFit fit;
   @override
-  Widget build(BuildContext context) {
-    final date = item.createdAt;
-    final time =
-        '${date.hour.toString().padLeft(2, "0")}:${date.minute.toString().padLeft(2, "0")}';
-    final day = '${date.year} 年 ${date.month} 月 ${date.day} 日';
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(AppRadius.card),
-      child: MotionPhotoView(
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(AppRadius.card),
+    child: MotionPhotoView(
+      item: item,
+      fit: fit,
+      child: MediaThumb(
         item: item,
-        child: MediaThumb(
-          item: item,
-          size: DeviceProfile.cardThumb(context.sw),
-          showVideoBadge: false,
-          heroTag: item.id,
-        ),
-        builder: (photo, badge) => Stack(
-          fit: StackFit.expand,
-          children: [
-            photo,
-            const IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: [0, .23, .62, 1],
-                    colors: [
-                      Color(0x6600120D),
-                      Colors.transparent,
-                      Colors.transparent,
-                      Color(0xCA071512),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+        size: DeviceProfile.cardThumb(context.sw),
+        fit: fit,
+        showVideoBadge: false,
+        heroTag: item.id,
+      ),
+      builder: (photo, badge) => Stack(
+        fit: StackFit.expand,
+        children: [
+          photo,
+          if (!compact)
             Positioned(
-              top: 14,
-              left: 21,
-              right: 21,
+              top: 12,
+              left: 12,
+              right: 12,
               child: Row(
                 children: [
-                  for (var i = 0; i < (total > 16 ? 1 : total); i++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                        child: LinearProgressIndicator(
-                          minHeight: 3,
-                          borderRadius: BorderRadius.circular(3),
-                          backgroundColor: Colors.white38,
-                          color: Colors.white,
-                          value: total > 16
-                              ? (index + 1) / total
-                              : (i <= index ? 1 : 0),
-                        ),
+                  if (item.isVideo)
+                    _Pill(
+                      text: mediaDuration(item.durationMs),
+                      icon: Icons.play_arrow_rounded,
+                    )
+                  else
+                    badge,
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: MediaInfo(item),
                       ),
                     ),
-                ],
-              ),
-            ),
-            Positioned(
-              top: 28,
-              right: 16,
-              child: _Pill(text: '${index + 1} / $total'),
-            ),
-            if (!item.isVideo) Positioned(left: 16, top: 26, child: badge),
-            if (item.isVideo) ...[
-              Positioned(
-                left: 16,
-                top: 28,
-                child: _Pill(
-                  text: mediaDuration(item.durationMs),
-                  icon: Icons.videocam_rounded,
-                ),
-              ),
-              const Center(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color(0x77001410),
-                    shape: BoxShape.circle,
-                    border: Border.fromBorderSide(
-                      BorderSide(color: Colors.white54),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.all(9),
-                    child: Icon(
-                      Icons.play_arrow_rounded,
-                      color: Colors.white,
-                      size: 44,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            Positioned(
-              left: 18,
-              right: 18,
-              bottom: 18,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          day,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 20,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '周${"一二三四五六日"[date.weekday - 1]}  $time   ·   ${item.width} × ${item.height}${(item.sizeBytes ?? 0) > 0 ? '   ·   ${formatBytes(item.sizeBytes!)}' : ''}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontFeatures: AppText.tnum,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    item.isVideo
-                        ? Icons.videocam_outlined
-                        : Icons.open_in_full_rounded,
-                    color: Colors.white,
-                    size: 21,
                   ),
                 ],
               ),
             ),
-          ],
-        ),
+          if (item.isVideo && !compact)
+            const Center(
+              child: Icon(
+                Icons.play_circle_fill_rounded,
+                color: Colors.white,
+                size: 62,
+              ),
+            ),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _Pill extends StatelessWidget {

@@ -128,6 +128,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
         _scanning = false;
         _scanned = true;
       });
+      _syncTrash();
     } catch (e) {
       if (!mounted || run != _run) return;
       setState(() {
@@ -138,29 +139,64 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
     }
   }
 
-  int get _totalDeletable => _groups
-      .where((g) => !g.ignored)
-      .fold(0, (s, g) => s + g.selectedIds.length);
+  int? _year;
+  List<SimilarGroupView> get _shown => _year == null
+      ? _groups
+      : _groups.where((g) => g.items.first.createdAt.year == _year).toList();
+  List<MediaItem> _selected(Iterable<SimilarGroupView> groups) => [
+    for (final group in groups)
+      if (!group.ignored)
+        for (final item in group.items)
+          if (group.selectedIds.contains(item.id)) item,
+  ];
+  int _bytes(List<MediaItem> items) =>
+      items.fold(0, (n, item) => n + (item.sizeBytes ?? 3 * 1024 * 1024));
 
-  double get _totalMb => _totalDeletable * 3.0;
+  void _syncTrash() {
+    _lastRevision = _trash.revision;
+    setState(() {
+      for (final group in _groups) {
+        group.items.removeWhere((item) => _trash.contains(item.id));
+        group.selectedIds.removeWhere(_trash.contains);
+        if (group.items.isNotEmpty && group.selectedIds.length >= group.count) {
+          group.selectedIds.remove(group.items.first.id);
+        }
+      }
+      _groups.removeWhere((g) => g.items.length < 2);
+      if (_shown.isEmpty) _year = null;
+    });
+  }
 
-  Future<void> _deleteSelected() async {
-    final ids = <String>[];
-    for (final g in _groups) {
-      if (!g.ignored) ids.addAll(g.selectedIds);
-    }
-    if (ids.isEmpty) return;
+  Future<void> _preview(SimilarGroupView group, int i) async {
+    final before = _trash.revision;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SimilarViewer(items: List.of(group.items), initial: i),
+      ),
+    );
+    if (mounted && _trash.revision != before) _syncTrash();
+  }
 
+  Future<void> _deleteSelected([SimilarGroupView? group]) async {
+    final items = _selected(group == null ? _shown : [group]);
+    if (items.isEmpty) return;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => _ConfirmDialog(count: ids.length, mb: _totalMb),
+      builder: (_) =>
+          _ConfirmDialog(count: items.length, mb: _bytes(items) / (1 << 20)),
     );
     if (!mounted || ok != true) return;
 
     final now = DateTime.now();
     await _trash.addAll(
-      ids.map(
-        (id) => PendingDelete(id: id, addedAt: now, sizeBytes: 3 * 1024 * 1024),
+      items.map(
+        (item) => PendingDelete(
+          id: item.id,
+          title: item.title,
+          addedAt: now,
+          sizeBytes: item.sizeBytes ?? 3 * 1024 * 1024,
+        ),
       ),
     );
     _lastRevision = _trash.revision;
@@ -168,17 +204,11 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('已加入待删箱 ${ids.length} 张'),
+        content: Text('已加入待删箱 ${items.length} 张'),
         behavior: SnackBarBehavior.floating,
       ),
     );
-    setState(() {
-      for (final group in _groups.where((g) => !g.ignored)) {
-        group.items.removeWhere((item) => group.selectedIds.contains(item.id));
-        group.selectedIds.clear();
-      }
-      _groups.removeWhere((group) => group.items.length < 2);
-    });
+    _syncTrash();
   }
 
   @override
@@ -216,7 +246,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
                           ? '扫描已暂停'
                           : _error != null
                           ? '未完成扫描'
-                          : '${_groups.length} 组 · 已比对 ${_repo.indexed} 张 · 复用 ${_repo.reused} 张',
+                          : '${_shown.length} 组 · 已选 ${_selected(_shown).length} 张',
                       style: AppText.sub(c),
                     ),
                   ],
@@ -227,14 +257,40 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
                 icon: _scanning ? Icons.pause_rounded : Icons.refresh_rounded,
                 onTap: _scanning ? _cancel : _scan,
               ),
-              const SizedBox(width: 44),
             ],
           ),
         ),
         const SizedBox(height: 16),
-        Expanded(child: _buildBody(context)),
-        if (_scanned && _error == null && _groups.isNotEmpty)
+        if (_scanned && _error == null && _groups.isNotEmpty) ...[
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              children: [
+                for (final year in <int?>[
+                  null,
+                  ...(_groups
+                      .map((g) => g.items.first.createdAt.year)
+                      .toSet()
+                      .toList()
+                    ..sort((a, b) => b.compareTo(a))),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      showCheckmark: false,
+                      selected: _year == year,
+                      label: Text(year?.toString() ?? '全部'),
+                      onSelected: (_) => setState(() => _year = year),
+                    ),
+                  ),
+              ],
+            ),
+          ),
           _buildFooter(context),
+        ],
+        Expanded(child: _buildBody(context)),
       ],
     );
   }
@@ -344,18 +400,31 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
       );
     }
 
+    final shown = _shown;
     return ListView.separated(
+      key: ValueKey(_year),
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageH),
-      itemCount: _groups.length,
+      itemCount: shown.length,
       separatorBuilder: (_, _) => const SizedBox(height: 14),
       itemBuilder: (context, i) {
-        final g = _groups[i];
+        final g = shown[i];
         return _GroupCard(
+          key: ValueKey(g.items.first.id),
           group: g,
+          onPreview: (i) => _preview(g, i),
+          onDelete: () => _deleteSelected(g),
           preview: _scanning,
           onToggle: (id) {
             setState(() {
-              if (!g.selectedIds.remove(id)) g.selectedIds.add(id);
+              if (!g.selectedIds.remove(id)) {
+                if (g.selectedIds.length == g.count - 1) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('每组至少留一张，请先取消另一张的勾选')),
+                  );
+                } else {
+                  g.selectedIds.add(id);
+                }
+              }
             });
           },
           onToggleOthers: () => setState(() {
@@ -373,35 +442,40 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
 
   Widget _buildFooter(BuildContext context) {
     final c = context.c;
+    final items = _selected(_shown);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpace.pageH,
-        12,
-        AppSpace.pageH,
-        18,
-      ),
-      child: GestureDetector(
-        onTap: _totalDeletable == 0 ? null : _deleteSelected,
-        child: Container(
-          height: 56,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            color: _totalDeletable == 0
-                ? c.ink.withValues(alpha: 0.06)
-                : c.danger,
-          ),
-          child: Center(
-            child: Text(
-              _totalDeletable == 0
-                  ? '已全部保留'
-                  : '移入待删箱 $_totalDeletable 张 · 约 ${_totalMb.toStringAsFixed(1)} MB',
-              style: TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w800,
-                color: _totalDeletable == 0 ? c.ink3 : Colors.white,
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+      child: GlassCard(
+        tint: Color.alphaBlend(c.accent.withValues(alpha: .15), c.glass),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('预计可释放', style: AppText.sub(c)),
+                  Text(
+                    formatBytes(_bytes(items)),
+                    style: TextStyle(
+                      color: c.accentDeep,
+                      fontSize: 21,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: c.accent,
+                foregroundColor: c.accentText,
+              ),
+              onPressed: items.isEmpty ? null : () => _deleteSelected(),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+              label: const Text('清理选中'),
+            ),
+          ],
         ),
       ),
     );
@@ -410,6 +484,9 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
 
 class _GroupCard extends StatelessWidget {
   const _GroupCard({
+    super.key,
+    required this.onPreview,
+    required this.onDelete,
     required this.group,
     required this.preview,
     required this.onToggle,
@@ -417,6 +494,8 @@ class _GroupCard extends StatelessWidget {
     required this.onToggleOthers,
   });
 
+  final ValueChanged<int> onPreview;
+  final VoidCallback onDelete;
   final SimilarGroupView group;
   final bool preview;
   final ValueChanged<String> onToggle;
@@ -431,6 +510,9 @@ class _GroupCard extends StatelessWidget {
         ((context.sw.clamp(300.0, 640.0) - 80) / (group.count == 2 ? 2 : 2.65))
             .clamp(88.0, 174.0);
     final date = group.items.first.createdAt;
+    final bytes = group.items
+        .where((m) => group.selectedIds.contains(m.id))
+        .fold<int>(0, (n, m) => n + (m.sizeBytes ?? 0));
 
     return Opacity(
       opacity: ignored ? 0.45 : 1,
@@ -451,7 +533,13 @@ class _GroupCard extends StatelessWidget {
                 ),
                 const Spacer(),
                 Text(
-                  preview ? '长按预览' : '已选 ${group.selectedIds.length} 张',
+                  preview
+                      ? '点按预览'
+                      : ignored
+                      ? '已忽略'
+                      : bytes > 0
+                      ? '可释放 ${formatBytes(bytes)}'
+                      : '已选 ${group.selectedIds.length} 张',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -474,7 +562,8 @@ class _GroupCard extends StatelessWidget {
                   best: i == group.bestIndex,
                   selected:
                       !preview && group.selectedIds.contains(group.items[i].id),
-                  onTap: preview || ignored || i == group.bestIndex
+                  onPreview: () => onPreview(i),
+                  onTap: preview || ignored
                       ? null
                       : () => onToggle(group.items[i].id),
                 ),
@@ -486,15 +575,22 @@ class _GroupCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _Action(
-                      label: ignored ? '恢复此项' : '忽略此项',
+                      label: ignored ? '恢复此组' : '忽略此组',
                       onTap: onIgnore,
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: _Action(
-                      label: group.selectedIds.isEmpty ? '选择其余照片' : '取消选择',
-                      onTap: ignored ? null : onToggleOthers,
+                      destructive: group.selectedIds.isNotEmpty,
+                      label: group.selectedIds.isEmpty
+                          ? '选择其余照片'
+                          : '待删 ${group.selectedIds.length} 张',
+                      onTap: ignored
+                          ? null
+                          : group.selectedIds.isEmpty
+                          ? onToggleOthers
+                          : onDelete,
                     ),
                   ),
                 ],
@@ -508,7 +604,9 @@ class _GroupCard extends StatelessWidget {
 
 class _Thumb extends StatelessWidget {
   final double width;
+  final VoidCallback onPreview;
   const _Thumb({
+    required this.onPreview,
     required this.width,
     required this.item,
     required this.best,
@@ -524,15 +622,13 @@ class _Thumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final borderColor = best
+    final borderColor = selected
+        ? c.danger
+        : best
         ? c.accent
-        : (selected ? c.danger : Colors.transparent);
-
+        : Colors.transparent;
     return GestureDetector(
-      onTap: onTap,
-      // 点按=选中/取消，长按=看大图，两者不冲突
-      onLongPress: () =>
-          openMediaViewer(context, item, heroTag: 'similar-${item.id}'),
+      onTap: onPreview,
       child: SizedBox(
         width: width,
         height: width * 1.25,
@@ -555,7 +651,7 @@ class _Thumb extends StatelessWidget {
                 ),
               ),
             ),
-            if (best)
+            if (best && !selected)
               Positioned(
                 left: 0,
                 top: 0,
@@ -580,28 +676,41 @@ class _Thumb extends StatelessWidget {
                   ),
                 ),
               ),
-            Positioned(
-              right: 6,
-              bottom: 6,
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: best
-                      ? Colors.white
-                      : (selected ? c.danger : Colors.black26),
-                  border: best ? Border.all(color: c.accent, width: 2) : null,
-                ),
-                child: Icon(
-                  best
-                      ? Icons.lock_outline_rounded
-                      : (selected ? Icons.check_rounded : Icons.remove_rounded),
-                  size: best ? 12 : 14,
-                  color: best ? c.accentDeep : Colors.white,
+            if (onTap != null)
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Semantics(
+                  label: '选择照片',
+                  checked: selected,
+                  button: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onTap,
+                    child: SizedBox.square(
+                      dimension: 44,
+                      child: Center(
+                        child: Container(
+                          width: 25,
+                          height: 25,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: selected ? c.danger : Colors.black38,
+                            border: Border.all(color: Colors.white, width: 1.6),
+                          ),
+                          child: selected
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  size: 17,
+                                  color: Colors.white,
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -610,7 +719,12 @@ class _Thumb extends StatelessWidget {
 }
 
 class _Action extends StatelessWidget {
-  const _Action({required this.label, required this.onTap});
+  const _Action({
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+  final bool destructive;
   final String label;
 
   final VoidCallback? onTap;
@@ -619,6 +733,7 @@ class _Action extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final disabled = onTap == null;
+    final color = destructive ? c.danger : c.accentDeep;
     return GestureDetector(
       onTap: onTap,
       child: Opacity(
@@ -627,8 +742,8 @@ class _Action extends StatelessWidget {
           height: 40,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            color: c.paper,
-            border: Border.all(color: c.glassLine),
+            color: color.withValues(alpha: .04),
+            border: Border.all(color: color.withValues(alpha: .28)),
           ),
           child: Center(
             child: Text(
@@ -636,7 +751,7 @@ class _Action extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: c.ink2,
+                color: color,
               ),
             ),
           ),

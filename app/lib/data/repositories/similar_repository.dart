@@ -156,6 +156,21 @@ class SimilarRepository {
     final result = await _match(candidates, hashes, exclude);
     await writing;
     if (!active()) return [];
+    // 仅补齐最终相似组的大小，避免每张照片都发起文件请求。
+    final sizes = await _repo.fileSizes([
+      for (final group in result)
+        for (final m in group.items)
+          if (m.sizeBytes == null) m.id,
+    ]);
+    if (!active()) return [];
+    for (final group in result) {
+      for (final (i, item) in group.items.indexed) {
+        final bytes = sizes[item.id];
+        if (bytes != null) {
+          group.items[i] = MediaItem.fromAsset(item.asset, sizeBytes: bytes);
+        }
+      }
+    }
     if (kDebugMode) {
       debugPrint(
         'FanPian scan indexed=$indexed reused=$reused skipped=$skipped elapsedMs=${clock.elapsedMilliseconds}',

@@ -57,6 +57,7 @@ class OrganizeController extends ChangeNotifier {
 
   int roundLimit = 16;
   int days = 0;
+  DateTime? selectedDay;
   static const periods = {0: '全部时间', 1: '今天', 7: '近 7 天', 30: '近 30 天'};
 
   bool rightFavorite = false;
@@ -67,12 +68,22 @@ class OrganizeController extends ChangeNotifier {
     int limit,
     SortMode sort,
     bool favoriteRight,
-    int period,
-  ) async {
-    final reload = limit != roundLimit || sort != _sort || period != days;
+    int period, {
+    MediaFilter? type,
+    DateTime? date,
+    bool updateDate = false,
+  }) async {
+    final reload =
+        (type != null && type != _filter) ||
+        (updateDate && selectedDay != date) ||
+        limit != roundLimit ||
+        sort != _sort ||
+        period != days;
     if (reload) await flush();
     if (_disposed) return;
     roundLimit = limit;
+    if (type != null) _filter = type;
+    if (updateDate || days != period) selectedDay = date;
     days = period;
     _sort = sort;
     rightFavorite = favoriteRight;
@@ -80,10 +91,14 @@ class OrganizeController extends ChangeNotifier {
     await Future.wait([
       sp.setInt('round_limit', limit),
       sp.setInt('round_days', period),
+      if (selectedDay == null)
+        sp.remove('round_date')
+      else
+        sp.setString('round_date', selectedDay!.toIso8601String()),
       sp.setBool('right_favorite', favoriteRight),
       sp.setString('organize_sort', sort.name),
     ]);
-    if (reload) {
+    if (reload && _access.canRead) {
       _resumable = null;
       await nextRound();
     } else {
@@ -152,7 +167,11 @@ class OrganizeController extends ChangeNotifier {
       m.sizeBytes ?? (m.isVideo ? 12 * 1024 * 1024 : 3 * 1024 * 1024);
 
   String get _signature =>
-      '${albumId ?? ""}:${_filter.name}:${_sort.name}:$roundLimit${days == 0 ? "" : ":$days"}';
+      '${albumId ?? ""}:${_filter.name}:${_sort.name}:$roundLimit${selectedDay != null
+          ? ":${selectedDay!.toIso8601String()}"
+          : days == 0
+          ? ""
+          : ":$days"}';
   int _generation = 0;
 
   // ---------------- 生命周期 ----------------
@@ -174,10 +193,11 @@ class OrganizeController extends ChangeNotifier {
     final sp = await SharedPreferences.getInstance();
     _favorites = FavoriteStore(sp);
     rightFavorite = sp.getBool('right_favorite') ?? false;
+    selectedDay = DateTime.tryParse(sp.getString('round_date') ?? '');
     final period = sp.getInt('round_days');
     if (periods.containsKey(period)) days = period!;
     final limit = sp.getInt('round_limit');
-    if (const [16, 50, 300].contains(limit)) roundLimit = limit!;
+    if (limit != null && limit >= 10 && limit <= 300) roundLimit = limit;
     _sort =
         SortMode.values
             .where((s) => s.name == sp.getString('organize_sort'))
@@ -278,12 +298,14 @@ class OrganizeController extends ChangeNotifier {
   Future<List<MediaItem>> _readRound(
     int run,
     Set<String> excluded,
-    List<String> ids,
-  ) async {
+    List<String> ids, {
+    bool random = false,
+  }) async {
     final direct = await _repo.readRound(
       filter: _filter,
-      sort: _sort,
+      sort: random ? SortMode.random : _sort,
       days: days,
+      day: selectedDay,
       limit: roundLimit,
       excluded: excluded,
       ids: ids,
@@ -315,7 +337,16 @@ class OrganizeController extends ChangeNotifier {
     return items;
   }
 
+  Future<void> shuffleRound() async {
+    if (_stage == OrganizeStage.loading) return;
+    await flush();
+    _resumable = null;
+    await _progress.clearProgress();
+    await _buildRound(shuffle: true);
+  }
+
   Future<void> _buildRound({
+    bool shuffle = false,
     OrganizeProgress? saved,
     bool review = false,
   }) async {
@@ -331,7 +362,16 @@ class OrganizeController extends ChangeNotifier {
         if (saved == null && skipSeen && !review) ..._seen,
       };
       final ids = saved?.queueIds ?? const <String>[];
-      final items = await _readRound(run, excluded, ids);
+      final previous = shuffle
+          ? _queue.skip(_cursor).where((m) => !excluded.contains(m.id)).toList()
+          : <MediaItem>[];
+      var items = await _readRound(
+        run,
+        {...excluded, ...previous.map((m) => m.id)},
+        ids,
+        random: shuffle,
+      );
+      if (shuffle && items.isEmpty) items = previous;
       if (run != _generation) return;
       _queue.clear();
       _marked.clear();
@@ -347,7 +387,13 @@ class OrganizeController extends ChangeNotifier {
         _cursor = ids.take(saved!.cursor).where(byId.containsKey).length;
       } else {
         _queue.addAll(items);
-        if (_sort == SortMode.random) _queue.shuffle();
+        if (shuffle || _sort == SortMode.random) _queue.shuffle();
+        if (shuffle &&
+            _queue.length > 1 &&
+            previous.isNotEmpty &&
+            _queue.first == previous.first) {
+          _queue.add(_queue.removeAt(0));
+        }
         if (saved != null) _cursor = saved.cursor.clamp(0, total);
       }
       _marked.addAll(_queue.take(_cursor).where((m) => marked.contains(m.id)));
@@ -536,12 +582,12 @@ class OrganizeController extends ChangeNotifier {
 
   /// 物理删除
   Future<int> commitDelete(List<String> ids) async {
+    final sizes = await _repo.fileSizes(ids);
     final ok = await _repo.deleteByIds(ids);
     if (ok.isEmpty) return 0;
     await _trash.removeDeleted(ok);
     await FavoriteStore.remove(ok);
-    _deletedTotal += ok.length;
-    await _progress.saveDeletedTotal(_deletedTotal);
+    _deletedTotal = await _progress.recordCleanup(ok, sizes);
     await _repo.clearCache();
     _notify();
     return ok.length;

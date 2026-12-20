@@ -68,6 +68,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pump();
       expect(calls.single.method, 'play');
+      expect(calls.single.arguments['sound'], isTrue);
       final token = calls.first.arguments['token'];
       Future<void> frame() async {
         await messenger.handlePlatformMessage(

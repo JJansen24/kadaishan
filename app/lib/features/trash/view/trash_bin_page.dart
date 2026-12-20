@@ -245,6 +245,7 @@ class _TrashBinPageState extends State<TrashBinPage>
                                   return;
                                 }
                                 await openMediaViewer(context, item);
+                                if (mounted) _reload();
                               }
                             },
                             onRestore: () {

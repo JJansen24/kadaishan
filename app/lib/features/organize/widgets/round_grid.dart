@@ -19,6 +19,8 @@ class RoundGrid extends StatefulWidget {
 
 class _RoundGridState extends State<RoundGrid> {
   final _selected = <String>{};
+  void finishSingle(String id) =>
+      Navigator.pop(context, (ids: {id}, mark: true));
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -94,6 +96,7 @@ class _RoundGridState extends State<RoundGrid> {
                             context,
                             m,
                             heroTag: 'round-${m.id}',
+                            onDelete: () => finishSingle(m.id),
                           ),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(12),

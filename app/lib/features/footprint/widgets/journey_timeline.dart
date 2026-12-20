@@ -484,16 +484,27 @@ class _VisitPageState extends State<_VisitPage> {
     super.dispose();
   }
 
-  List<MediaItem> _items(MediaFilter filter) {
-    final items = widget.region.items;
-    return switch (filter) {
-      MediaFilter.video =>
-        items.where((m) => m.isVideo).toList(growable: false),
-      MediaFilter.photo =>
-        items.where((m) => !m.isVideo).toList(growable: false),
-      _ => items,
-    };
+  @override
+  void didUpdateWidget(_VisitPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.region != widget.region) {
+      _filtered.clear();
+      _layouts.clear();
+    }
   }
+
+  final _filtered = <MediaFilter, List<MediaItem>>{};
+  List<MediaItem> _items(MediaFilter filter) =>
+      _filtered.putIfAbsent(filter, () {
+        final items = widget.region.items;
+        return switch (filter) {
+          MediaFilter.video =>
+            items.where((m) => m.isVideo).toList(growable: false),
+          MediaFilter.photo =>
+            items.where((m) => !m.isVideo).toList(growable: false),
+          _ => items,
+        };
+      });
 
   @override
   Widget build(BuildContext context) {
