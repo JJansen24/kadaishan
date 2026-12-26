@@ -170,9 +170,12 @@ class OrganizePageState extends State<OrganizePage>
     return switch (_c.stage) {
       OrganizeStage.needPermission => PermissionStateView(
         access: _c.access,
-        onRequest: () => _c.retryPermission(),
+        permissions: _c.repo.permission,
+        onRequest: ({required includeLocation}) =>
+            _c.retryPermission(includeLocation: includeLocation),
         onOpenSettings: () => _c.repo.permission.openSettings(),
         onSelectMore: () => _c.repo.permission.presentLimited(),
+        onRefresh: () => _c.refreshPermission(),
       ),
       OrganizeStage.loading => const LoadingStateView(),
       OrganizeStage.empty => _buildSwiping(context),

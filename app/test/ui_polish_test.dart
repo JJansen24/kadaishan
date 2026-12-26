@@ -7,8 +7,10 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/models/media_item.dart';
+import 'package:fanpian/data/services/media_permission_service.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
 import 'package:fanpian/features/organize/widgets/date_picker_sheet.dart';
+import 'package:fanpian/features/organize/widgets/empty_states.dart';
 import 'package:fanpian/features/viewer/media_viewer_page.dart';
 import 'package:fanpian/features/viewer/preview_actions.dart';
 import 'package:fanpian/features/viewer/video_viewer_page.dart';
@@ -483,4 +485,64 @@ void main() {
     expect(currentPage, 1);
     expect(find.text('下一页'), findsOneWidget);
   });
+
+  testWidgets('首次启动权限清单清晰展示相册、足迹位置与快捷删除选项并按用户选择触发授权', (tester) async {
+    final perm = _FakePermService();
+    bool? requestedWithLocation;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.dark),
+        home: Scaffold(
+          body: PermissionStateView(
+            access: MediaAccess.notDetermined,
+            permissions: perm,
+            onRequest: ({required includeLocation}) =>
+                requestedWithLocation = includeLocation,
+            onOpenSettings: () {},
+            onSelectMore: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('开始前，需要你的授权'), findsOneWidget);
+    expect(find.text('照片与视频'), findsOneWidget);
+    expect(find.text('照片拍摄地点'), findsOneWidget);
+    expect(find.text('应用内快捷删除'), findsOneWidget);
+
+    // 点击「去开启」引导开启系统媒体管理（快捷删除）
+    await tester.tap(find.text('去开启'));
+    await tester.pumpAndSettle();
+    expect(perm.manageRequested, isTrue);
+
+    // 默认开启照片拍摄地点 -> 点击同意并开启应传入 includeLocation=true
+    await tester.tap(find.text('同意并开启'));
+    await tester.pumpAndSettle();
+    expect(requestedWithLocation, isTrue);
+
+    // 关闭拍摄地点开关后再次点击 -> 应传入 includeLocation=false
+    await tester.tap(find.byType(AppSwitch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同意并开启'));
+    await tester.pumpAndSettle();
+    expect(requestedWithLocation, isFalse);
+  });
+}
+
+class _FakePermService extends MediaPermissionService {
+  bool manageRequested = false;
+
+  @override
+  Future<bool> supportsManageMedia() async => true;
+
+  @override
+  Future<bool> canManageMedia() async => false;
+
+  @override
+  Future<bool> requestManageMedia() async {
+    manageRequested = true;
+    return true;
+  }
 }

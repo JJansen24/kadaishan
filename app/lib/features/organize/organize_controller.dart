@@ -272,9 +272,17 @@ class OrganizeController extends ChangeNotifier {
     }
   }
 
-  Future<void> retryPermission() async {
+  Future<void> retryPermission({bool includeLocation = true}) async {
     _access = await _repo.permission.request();
     if (_access.canRead) {
+      // 核心相册授权拿到后再按用户选择补申请照片位置权限（分步请求避免部分 MIUI 机型异常）
+      if (includeLocation) {
+        try {
+          await _repo.permission.requestForFootprint();
+        } catch (_) {
+          // 位置权限拒绝或系统异常不影响核心相册整理
+        }
+      }
       await _buildRound();
     } else {
       _stage = OrganizeStage.needPermission;

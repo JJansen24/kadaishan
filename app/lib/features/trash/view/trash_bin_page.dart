@@ -123,15 +123,10 @@ class _TrashBinPageState extends State<TrashBinPage>
         return;
       }
       if (mode.askInApp) {
-        final ok = await showAppConfirmDialog(
-          context: context,
-          title: '删除 ${ids.length} 项？',
-          message: '所选项目会从这台设备上永久移除，\n之后无法在翻篇里恢复。',
-          icon: Icons.warning_amber_rounded,
-          cancelLabel: '再想想',
-          confirmLabel: '永久删除',
-          destructive: true,
-        );
+        final targets = !_selecting
+            ? _items
+            : _items.where((e) => _selected.contains(e.id)).toList();
+        final ok = await _showPermanentDeleteSheet(context, targets);
         if (!mounted || ok != true) return;
       }
       setState(() => _deleting = true);
@@ -532,5 +527,253 @@ class _TrashThumbState extends State<_TrashThumb> {
       return ColoredBox(color: c.ink.withValues(alpha: 0.06));
     }
     return MediaThumb(item: _item!, size: DeviceProfile.thumbRow);
+  }
+}
+
+/// 待删箱专属底部悬浮确认卡：用真实照片微缩叠影替代呆板警告图标，
+/// 贴合单手拇指操作区，克制直接、零说教感。
+Future<bool?> _showPermanentDeleteSheet(
+  BuildContext context,
+  List<PendingDelete> targets,
+) {
+  final count = targets.length;
+  final bytes = targets.fold<int>(0, (sum, e) => sum + e.sizeBytes);
+  final title = count == 1 ? '彻底删除这项内容' : '彻底删除这 $count 项';
+  final subtitle = bytes > 0
+      ? '将释放约 ${formatBytes(bytes)} · 删除后无法找回'
+      : '将从本机相册移除 · 删除后无法找回';
+
+  return showModalBottomSheet<bool>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: context.isDark ? context.c.scrim : Colors.black45,
+    builder: (ctx) {
+      final c = ctx.c;
+      final dark = ctx.isDark;
+      final confirmBg = dark ? c.danger.withValues(alpha: 0.16) : c.danger;
+      final confirmFg = dark ? c.danger : Colors.white;
+      final confirmBorder = dark
+          ? BorderSide(color: c.danger.withValues(alpha: 0.36))
+          : BorderSide.none;
+
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 18),
+            decoration: BoxDecoration(
+              color: c.popover,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: c.rim),
+              boxShadow: [
+                BoxShadow(
+                  color: c.shadow.withValues(alpha: dark ? 0.55 : 0.22),
+                  blurRadius: 32,
+                  offset: const Offset(0, 14),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: c.ink3.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _DeletePreviewStack(targets: targets),
+                    const SizedBox(width: 15),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: AppText.h1Small(c).copyWith(
+                              fontSize: 18.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            subtitle,
+                            style: AppText.sub(c).copyWith(
+                              fontSize: 13.5,
+                              height: 1.45,
+                              color: c.ink2,
+                              fontFeatures: AppText.tnum,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Divider(height: 1, thickness: 0.7, color: c.rim),
+                const SizedBox(height: 16),
+                Material(
+                  color: confirmBg,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: confirmBorder,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => Navigator.of(ctx).pop(true),
+                    child: SizedBox(
+                      height: 50,
+                      child: Center(
+                        child: Text(
+                          '永久删除',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            color: confirmFg,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Material(
+                  color: c.raised,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => Navigator.of(ctx).pop(false),
+                    child: SizedBox(
+                      height: 46,
+                      child: Center(
+                        child: Text(
+                          '再想想',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: c.ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// 待删照片微缩叠卡预览（最多叠放前 3 张真实缩略图，超量显示 +N）。
+class _DeletePreviewStack extends StatelessWidget {
+  const _DeletePreviewStack({required this.targets});
+
+  final List<PendingDelete> targets;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final sample = targets.take(3).toList(growable: false);
+    final extra = targets.length - sample.length;
+
+    Widget card(String id, {bool badge = false}) => Container(
+      width: 46,
+      height: 46,
+      decoration: BoxDecoration(
+        color: c.raised,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.popover, width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: c.shadow.withValues(alpha: 0.22),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _TrashThumb(id: id),
+            if (badge && extra > 0)
+              ColoredBox(
+                color: Colors.black.withValues(alpha: 0.52),
+                child: Center(
+                  child: Text(
+                    '+$extra',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: AppText.tnum,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    if (sample.length == 1) {
+      return SizedBox(
+        width: 56,
+        height: 56,
+        child: Center(child: card(sample.first.id)),
+      );
+    }
+
+    return SizedBox(
+      width: 64,
+      height: 56,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          if (sample.length >= 3)
+            Positioned(
+              left: 0,
+              top: 4,
+              child: Transform.rotate(
+                angle: -0.10,
+                child: card(sample[2].id),
+              ),
+            ),
+          Positioned(
+            left: sample.length >= 3 ? 8 : 3,
+            top: 2,
+            child: Transform.rotate(
+              angle: sample.length >= 3 ? 0.03 : -0.07,
+              child: card(sample[1].id),
+            ),
+          ),
+          Positioned(
+            left: sample.length >= 3 ? 16 : 12,
+            top: 6,
+            child: Transform.rotate(
+              angle: 0.06,
+              child: card(sample[0].id, badge: true),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

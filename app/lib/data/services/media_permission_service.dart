@@ -113,6 +113,15 @@ class MediaPermissionService {
     }
   }
 
+  /// Android 12 (API 31)+ 是否支持 MANAGE_MEDIA（应用内快捷删除）特殊权限
+  Future<bool> supportsManageMedia() async {
+    try {
+      return int.parse(await PhotoManager.systemVersion()) >= 31;
+    } on Exception {
+      return false;
+    }
+  }
+
   /// Android 12+：MANAGE_MEDIA 特殊权限
   Future<bool> canManageMedia() => PhotoManager.canManageMedia();
 

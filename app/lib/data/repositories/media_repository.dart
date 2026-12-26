@@ -20,13 +20,8 @@ class MediaRepository {
 
   // ---------------- 权限 ----------------
 
-  Future<MediaAccess> ensurePermission() async {
-    var st = await _perm.current();
-    if (st == MediaAccess.notDetermined || st == MediaAccess.denied) {
-      st = await _perm.request();
-    }
-    return st;
-  }
+  /// 检查当前相册授权状态（首次未授权时交由引导页清楚展示权限清单，不突兀直弹系统框）。
+  Future<MediaAccess> ensurePermission() => _perm.current();
 
   // ---------------- 相簿 ----------------
 

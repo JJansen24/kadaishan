@@ -138,6 +138,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除 1 项'));
     await tester.pumpAndSettle();
+    expect(find.text('彻底删除这项内容'), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     expect(find.text('永久删除'), findsOneWidget);
     expect(calls, 1);
     await tester.tap(find.text('再想想'));

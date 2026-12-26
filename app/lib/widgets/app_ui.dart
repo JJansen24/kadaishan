@@ -837,12 +837,12 @@ class _SheetOptionTile<T> extends StatelessWidget {
   }
 }
 
-/// 统一玻璃圆角确认弹窗（替代原生 AlertDialog）。
+/// 统一克制编辑风确认弹窗（左对齐紧凑排版，摒弃突兀的大圆盘警告图标）。
 Future<bool?> showAppConfirmDialog({
   required BuildContext context,
   required String title,
   required String message,
-  required IconData icon,
+  IconData? icon,
   String cancelLabel = '取消',
   required String confirmLabel,
   bool destructive = false,
@@ -853,67 +853,84 @@ Future<bool?> showAppConfirmDialog({
     builder: (ctx) {
       final c = ctx.c;
       final dark = ctx.isDark;
-      final badgeColor = destructive ? c.danger : c.accentDeep;
+      final accentTone = destructive ? c.danger : c.accentDeep;
+      final confirmBg = destructive
+          ? (dark ? c.danger.withValues(alpha: 0.16) : c.danger)
+          : c.accent;
+      final confirmFg = destructive
+          ? (dark ? c.danger : Colors.white)
+          : c.accentText;
+      final confirmBorder = destructive && dark
+          ? BorderSide(color: c.danger.withValues(alpha: 0.35))
+          : BorderSide.none;
+
       return Dialog(
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.symmetric(horizontal: 28),
         child: Container(
-          padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
           decoration: BoxDecoration(
             color: c.popover,
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(24),
             border: Border.all(color: c.rim),
             boxShadow: [
               BoxShadow(
-                color: c.shadow.withValues(alpha: dark ? 0.55 : 0.25),
-                blurRadius: 34,
-                offset: const Offset(0, 14),
+                color: c.shadow.withValues(alpha: dark ? 0.55 : 0.22),
+                blurRadius: 30,
+                offset: const Offset(0, 12),
               ),
             ],
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: dark ? 0.18 : 0.12),
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: Icon(icon, size: 28, color: badgeColor),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: AppText.h1Small(c).copyWith(fontSize: 19.5),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 20, color: accentTone),
+                    const SizedBox(width: 9),
+                  ],
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: AppText.h1Small(c).copyWith(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               Text(
                 message,
-                textAlign: TextAlign.center,
-                style: AppText.sub(c).copyWith(height: 1.55),
+                style: AppText.sub(c).copyWith(
+                  fontSize: 14,
+                  height: 1.55,
+                  color: c.ink2,
+                ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 20),
               Row(
                 children: [
                   Expanded(
                     child: Material(
                       color: c.raised,
-                      borderRadius: BorderRadius.circular(15),
+                      borderRadius: BorderRadius.circular(14),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () => Navigator.of(ctx).pop(false),
                         child: SizedBox(
-                          height: 46,
+                          height: 44,
                           child: Center(
                             child: Text(
                               cancelLabel,
                               style: TextStyle(
                                 fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                                 color: c.ink2,
                               ),
                             ),
@@ -925,22 +942,23 @@ Future<bool?> showAppConfirmDialog({
                   const SizedBox(width: 10),
                   Expanded(
                     child: Material(
-                      color: destructive ? c.danger : c.accent,
-                      borderRadius: BorderRadius.circular(15),
+                      color: confirmBg,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: confirmBorder,
+                      ),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () => Navigator.of(ctx).pop(true),
                         child: SizedBox(
-                          height: 46,
+                          height: 44,
                           child: Center(
                             child: Text(
                               confirmLabel,
                               style: TextStyle(
                                 fontSize: 14.5,
-                                fontWeight: FontWeight.w800,
-                                color: destructive
-                                    ? Colors.white
-                                    : c.accentText,
+                                fontWeight: FontWeight.w700,
+                                color: confirmFg,
                               ),
                             ),
                           ),
