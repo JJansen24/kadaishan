@@ -83,13 +83,22 @@ class MainActivity : FlutterActivity() {
             messenger.makeBackgroundTaskQueue()
         )
         channel.setMethodCallHandler { call, result ->
-            if (call.method !in setOf("read", "albums", "browse", "storage", "sizes", "details", "onThisDay")) {
+            if (call.method !in setOf("read", "albums", "browse", "storage", "sizes", "details", "onThisDay", "appStorage", "clearAppCache")) {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             try {
                 val start = SystemClock.elapsedRealtime()
                 val items = when (call.method) {
+                    "appStorage" -> {
+                        result.success(appStorageBreakdown())
+                        return@setMethodCallHandler
+                    }
+                    "clearAppCache" -> {
+                        clearAppCaches()
+                        result.success(appStorageBreakdown())
+                        return@setMethodCallHandler
+                    }
                     "onThisDay" -> readOnThisDay(call)
                     "details" -> {
                         result.success(mediaDetails(call))
@@ -508,5 +517,47 @@ class MainActivity : FlutterActivity() {
             }
         }
         return found
+    }
+
+    private fun dirBytes(file: java.io.File?): Long {
+        if (file == null || !file.exists()) return 0L
+        if (file.isFile) return file.length()
+        var sum = 0L
+        file.listFiles()?.forEach { sum += dirBytes(it) }
+        return sum
+    }
+
+    // 统计应用私有目录各项体积：可清理缓存（含地图瓦片、图片缓存与临时副本）vs 业务索引数据。
+    private fun appStorageBreakdown(): Map<String, Long> {
+        val cacheRoot = applicationContext.cacheDir
+        val mapCache = dirBytes(java.io.File(cacheRoot, "fm_cache"))
+        val totalCache = dirBytes(cacheRoot)
+        val imageCache = (totalCache - mapCache).coerceAtLeast(0L)
+        val dataRoot = applicationContext.filesDir?.parentFile
+        val indexBytes = dirBytes(applicationContext.filesDir) +
+            dirBytes(applicationContext.noBackupFilesDir) +
+            dirBytes(if (dataRoot != null) java.io.File(dataRoot, "databases") else null) +
+            dirBytes(if (dataRoot != null) java.io.File(dataRoot, "shared_prefs") else null)
+        return mapOf(
+            "cacheBytes" to totalCache,
+            "mapCacheBytes" to mapCache,
+            "imageCacheBytes" to imageCache,
+            "indexBytes" to indexBytes,
+            "totalBytes" to (totalCache + indexBytes),
+        )
+    }
+
+    // 清理可重建缓存（Glide 缩略图缓存、地图瓦片缓存、photo_manager 临时副本），绝不影响本机索引与用户配置。
+    private fun clearAppCaches() {
+        try {
+            com.bumptech.glide.Glide.get(applicationContext).clearDiskCache()
+        } catch (_: Throwable) {
+        }
+        applicationContext.cacheDir?.listFiles()?.forEach { child ->
+            try {
+                child.deleteRecursively()
+            } catch (_: Throwable) {
+            }
+        }
     }
 }

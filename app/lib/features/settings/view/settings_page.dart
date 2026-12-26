@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -7,8 +8,10 @@ import '../../../core/user_preferences.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/progress_store.dart';
 import '../../../data/services/media_permission_service.dart';
+import '../../../data/services/thumb_cache.dart';
 import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
+import '../../footprint/widgets/journey_map.dart';
 import 'cleanup_card.dart';
 
 typedef RoundOptions = ({int limit, SortMode sort, bool favorite});
@@ -31,12 +34,17 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage>
     with WidgetsBindingObserver {
   static const _media = MediaPermissionService();
+  static const _storageChannel = MethodChannel('cn.fanpian/round');
   late Future<MediaAccess> _permission = _media.current();
   late final UserPreferences _prefs;
   late final CleanupStats _stats;
   late var _limit = widget.initial.limit;
   late var _sort = widget.initial.sort;
   late var _favorite = widget.initial.favorite;
+  int? _cacheBytes;
+  int? _mapCacheBytes;
+  int? _indexBytes;
+  bool _clearingCache = false;
 
   @override
   void initState() {
@@ -46,6 +54,72 @@ class _SettingsPageState extends State<SettingsPage>
         .notifier!;
     _stats = const ProgressStore().cleanup(_prefs.store);
     WidgetsBinding.instance.addObserver(this);
+    _loadAppStorage();
+  }
+
+  Future<void> _loadAppStorage() async {
+    try {
+      final raw = await _storageChannel.invokeMapMethod<String, dynamic>(
+        'appStorage',
+      );
+      if (!mounted || raw == null) return;
+      setState(() {
+        _cacheBytes = (raw['cacheBytes'] as num?)?.toInt();
+        _mapCacheBytes = (raw['mapCacheBytes'] as num?)?.toInt();
+        _indexBytes = (raw['indexBytes'] as num?)?.toInt();
+      });
+    } on MissingPluginException {
+      // 测试环境无原生实现时静默忽略
+    } on PlatformException {
+      // 忽略读取异常
+    }
+  }
+
+  Future<void> _clearCache() async {
+    if (_clearingCache) return;
+    final before = _cacheBytes ?? 0;
+    final confirmed = await showAppConfirmDialog(
+      context: context,
+      title: '清理应用缓存？',
+      message:
+          '将清除地图瓦片与临时缩略图缓存（约 ${formatBytes(before)}）。\n不会删除你的照片原件、收藏、足迹索引或清理日历。',
+      icon: Icons.cleaning_services_outlined,
+      cancelLabel: '取消',
+      confirmLabel: '清理缓存',
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _clearingCache = true);
+    try {
+      thumbCache.clear();
+      await clearFootprintMapCache();
+      final afterRaw = await _storageChannel.invokeMapMethod<String, dynamic>(
+        'clearAppCache',
+      );
+      if (!mounted) return;
+      final after = (afterRaw?['cacheBytes'] as num?)?.toInt() ?? 0;
+      setState(() {
+        _cacheBytes = after;
+        _mapCacheBytes = (afterRaw?['mapCacheBytes'] as num?)?.toInt() ?? 0;
+        _indexBytes =
+            (afterRaw?['indexBytes'] as num?)?.toInt() ?? _indexBytes;
+      });
+      final freed = (before - after).clamp(0, before);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            freed > 1024 ? '已清理缓存，释放 ${formatBytes(freed)}' : '缓存已清理干净',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('清理缓存失败，请稍后重试')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
   }
 
   @override
@@ -420,13 +494,29 @@ class _SettingsPageState extends State<SettingsPage>
                               onTap: _media.openSettings,
                             ),
                           ),
+                          _row(
+                            '清理缓存',
+                            hint: _cacheBytes == null
+                                ? '地图瓦片与临时缩略图缓存（不影响照片原件）'
+                                : '地图 ${formatBytes(_mapCacheBytes ?? 0)} · 本机索引 ${formatBytes(_indexBytes ?? 0)}',
+                            trailing: _value(
+                              _clearingCache
+                                  ? '清理中…'
+                                  : _cacheBytes == null
+                                  ? '计算中'
+                                  : _cacheBytes! < 1024
+                                  ? '0 B'
+                                  : formatBytes(_cacheBytes!),
+                            ),
+                            onTap: _clearingCache ? null : _clearCache,
+                          ),
                           _row('待删箱保留 7 天', hint: '到期仅移出清单，原文件仍保留'),
                           _row('仅在本机处理', hint: '照片、视频和拍摄地点均在本机分析。清理日历仅记录每日数量。'),
                         ]),
                         Padding(
                           padding: const EdgeInsets.only(top: 24),
                           child: Text(
-                            '翻篇  1.0.13',
+                            '翻篇  1.0.14',
                             textAlign: TextAlign.center,
                             style: AppText.sub(c),
                           ),

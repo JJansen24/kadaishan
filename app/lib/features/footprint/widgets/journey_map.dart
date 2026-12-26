@@ -16,7 +16,7 @@ import '../../../data/services/region_lookup.dart';
 import '../../../widgets/media_thumb.dart';
 import 'journey_timeline.dart';
 
-/// 共享的地图瓦片磁盘缓存实例（将 webrd01~04 归一化到同一缓存键，二次进入 0ms 秒开）。
+/// 共享的地图瓦片磁盘缓存实例（将 webrd01~04 归一化到同一缓存键，上限严控 28MB，兼顾秒开与轻量占用）。
 MapCachingProvider? _sharedTileCache;
 final _subdomainRe = RegExp(r'webrd0[1-4]');
 
@@ -24,8 +24,8 @@ MapCachingProvider _resolveTileCache() {
   if (_sharedTileCache != null) return _sharedTileCache!;
   try {
     _sharedTileCache = BuiltInMapCachingProvider.getOrCreateInstance(
-      maxCacheSize: 160 * 1024 * 1024,
-      overrideFreshAge: const Duration(days: 14),
+      maxCacheSize: 28 * 1024 * 1024,
+      overrideFreshAge: const Duration(days: 7),
       tileKeyGenerator: (url) => BuiltInMapCachingProvider.uuidTileKeyGenerator(
         url.replaceFirst(_subdomainRe, 'webrd0x'),
       ),
@@ -34,6 +34,19 @@ MapCachingProvider _resolveTileCache() {
     _sharedTileCache = const DisabledMapCachingProvider();
   }
   return _sharedTileCache!;
+}
+
+/// 安全清空地图瓦片磁盘缓存（用于设置页一键清理缓存）。
+Future<void> clearFootprintMapCache() async {
+  final current = _sharedTileCache;
+  _sharedTileCache = null;
+  if (current is BuiltInMapCachingProvider) {
+    try {
+      await current.destroy(deleteCache: true);
+    } catch (_) {
+      // 忽略测试环境或缓存未初始化时的异常
+    }
+  }
 }
 
 /// 提前预热地图离线几何索引与瓦片缓存目录（空闲调用，不阻塞主流程）。

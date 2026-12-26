@@ -23,7 +23,7 @@
 
     <application
         android:label="翻篇"
-        android:name="${applicationName}"
+        android:name=".FanPianApplication"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:requestLegacyExternalStorage="false">
