@@ -39,6 +39,19 @@ class AppColors {
   Color get favorite => const Color(0xFFE65389);
   final Color shadow;
 
+  // Keep the OLED canvas black. Sheets, floating menus, and their controls
+  // each have a distinct opaque surface even above photos and map tiles.
+  bool get _dark => paper.computeLuminance() < .3;
+  Color get sheet => _dark ? const Color(0xff1c1c1c) : paper;
+  Color get popover => _dark ? const Color(0xff2b2b2b) : glass;
+  Color get raised => _dark ? const Color(0xff393939) : paper2;
+  Color get rim => _dark ? const Color(0x38ffffff) : glassLine;
+  Color get scrim => _dark ? const Color(0xa6000000) : Colors.black38;
+  RoundedRectangleBorder sheetShape(double radius) => RoundedRectangleBorder(
+    borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+    side: _dark ? BorderSide(color: rim, width: .8) : BorderSide.none,
+  );
+
   static const light = AppColors(
     paper: Color(0xFFF7F8F4),
     paper2: Color(0xFFEFF2EC),

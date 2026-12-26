@@ -10,6 +10,8 @@ import 'preview_actions.dart';
 import 'pull_to_close.dart';
 import 'video_viewer_page.dart';
 
+export 'pull_to_close.dart' show PreviewRoute;
+
 /// 图片查看器 —— 全屏看大图
 ///
 /// 设计要点：
@@ -188,7 +190,9 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       fit: BoxFit.contain,
       child: image,
       builder: (photo, badge) => Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: ModalRoute.of(context) is PreviewRoute
+            ? Colors.transparent
+            : Colors.black,
         body: Stack(
           children: [
             Positioned.fill(
@@ -298,50 +302,47 @@ class _MediaPagerState extends State<MediaPager> {
   }
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Colors.black,
-    child: PageView.builder(
-      controller: _pages,
-      scrollDirection: Axis.horizontal,
-      itemCount: widget.items.length,
-      physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-      onPageChanged: (i) {
-        setState(() {
-          _index = i;
-          _zoomed = false;
-        });
-        widget.onChanged?.call(i);
-      },
-      itemBuilder: (context, i) {
-        final item = widget.items[i];
-        final active = i == _index;
-        final position = '${i + 1} / ${widget.total ?? widget.items.length}';
-        if (item.isVideo) {
-          // 邻页只显示封面，滑出当前页即释放播放器，避免相邻视频同时出声。
-          return active
-              ? VideoViewerPage(item: item, position: position)
-              : MediaThumb(
-                  item: item,
-                  size: MediaViewSize.fullscreen(context),
-                  fit: BoxFit.contain,
-                  showVideoBadge: false,
-                );
-        }
-        return TickerMode(
-          enabled: active,
-          child: MediaViewerPage(
-            item: item,
-            position: position,
-            heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
-            onZoom: (v) {
-              if (mounted && _index == i && _zoomed != v) {
-                setState(() => _zoomed = v);
-              }
-            },
-          ),
-        );
-      },
-    ),
+  Widget build(BuildContext context) => PageView.builder(
+    controller: _pages,
+    scrollDirection: Axis.horizontal,
+    itemCount: widget.items.length,
+    physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+    onPageChanged: (i) {
+      setState(() {
+        _index = i;
+        _zoomed = false;
+      });
+      widget.onChanged?.call(i);
+    },
+    itemBuilder: (context, i) {
+      final item = widget.items[i];
+      final active = i == _index;
+      final position = '${i + 1} / ${widget.total ?? widget.items.length}';
+      if (item.isVideo) {
+        // 邻页只显示封面，滑出当前页即释放播放器，避免相邻视频同时出声。
+        return active
+            ? VideoViewerPage(item: item, position: position)
+            : MediaThumb(
+                item: item,
+                size: MediaViewSize.fullscreen(context),
+                fit: BoxFit.contain,
+                showVideoBadge: false,
+              );
+      }
+      return TickerMode(
+        enabled: active,
+        child: MediaViewerPage(
+          item: item,
+          position: position,
+          heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
+          onZoom: (v) {
+            if (mounted && _index == i && _zoomed != v) {
+              setState(() => _zoomed = v);
+            }
+          },
+        ),
+      );
+    },
   );
 }
 
@@ -353,33 +354,16 @@ Future<void> openMediaViewer(
   VoidCallback? onDelete,
   VoidCallback? onKeep,
 }) async {
-  if (item.isVideo) {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) =>
-            VideoViewerPage(item: item, onDelete: onDelete, onKeep: onKeep),
-      ),
-    );
-    return;
-  }
   await Navigator.of(context).push<void>(
-    PageRouteBuilder<void>(
-      opaque: false,
-      barrierColor: Colors.black,
-      transitionDuration: const Duration(milliseconds: 260),
-      reverseTransitionDuration: const Duration(milliseconds: 220),
-      pageBuilder: (_, _, _) => MediaViewerPage(
-        item: item,
-        heroTag: heroTag,
-        onDelete: onDelete,
-        onKeep: onKeep,
-      ),
-      transitionsBuilder: (_, anim, _, child) {
-        return FadeTransition(
-          opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
-          child: child,
-        );
-      },
+    PreviewRoute(
+      builder: (_) => item.isVideo
+          ? VideoViewerPage(item: item, onDelete: onDelete, onKeep: onKeep)
+          : MediaViewerPage(
+              item: item,
+              heroTag: heroTag,
+              onDelete: onDelete,
+              onKeep: onKeep,
+            ),
     ),
   );
 }

@@ -14,6 +14,7 @@ import 'package:fanpian/features/viewer/preview_actions.dart';
 import 'package:fanpian/features/viewer/video_viewer_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_map/flutter_map.dart' as fm;
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -387,6 +388,46 @@ void main() {
     await tester.tap(find.text('2'));
     await tester.pumpAndSettle();
     expect(find.text('在大理的 2 个瞬间'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('高分屏放大到街道级仍显示地图，瓦片失败不重置相机', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.runAsync(loadMapAtlas);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.dark),
+        home: Scaffold(
+          body: JourneyMap(
+            topInset: 80,
+            regions: const [],
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final map = tester.widget<fm.FlutterMap>(find.byType(fm.FlutterMap));
+    final layer = tester.widget<fm.TileLayer>(find.byType(fm.TileLayer));
+    final zoom = map.options.maxZoom!;
+    expect(layer.maxZoom, greaterThanOrEqualTo(zoom));
+    expect(layer.maxNativeZoom, greaterThanOrEqualTo(zoom));
+    final controller = map.mapController!;
+    controller.move(controller.camera.center, zoom);
+    // Widget tests return HTTP 400 for all network requests.
+    for (var i = 0; i < 7; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(find.byType(fm.TileLayer), findsOneWidget);
+    expect(controller.camera.zoom, zoom);
+    expect(find.byTooltip('切换离线矢量图'), findsOneWidget);
+    await tester.tap(find.byTooltip('切换离线矢量图'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('切换高清地图'));
+    await tester.pump();
+    expect(find.byType(fm.TileLayer), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
   });
 

@@ -339,7 +339,7 @@ class _Print extends StatelessWidget {
     angle: angle,
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.isDark ? context.c.raised : Colors.white,
         borderRadius: BorderRadius.circular(20),
         boxShadow: const [
           BoxShadow(

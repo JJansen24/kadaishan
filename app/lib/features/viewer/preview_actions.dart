@@ -81,7 +81,7 @@ class _MediaInfoState extends State<MediaInfo> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      barrierColor: Colors.black26,
+      barrierColor: context.isDark ? context.c.scrim : Colors.black26,
       builder: (_) => _MediaDetailsSheet(
         item: item,
         initialBytes: _size ?? item.sizeBytes,
@@ -269,10 +269,10 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
     ];
 
     final sheetSurface = isDark
-        ? c.glass.withValues(alpha: DeviceProfile.lowEnd ? 0.96 : 0.80)
+        ? c.sheet
         : Colors.white.withValues(alpha: DeviceProfile.lowEnd ? 0.96 : 0.82);
     final cardSurface = isDark
-        ? Colors.white.withValues(alpha: 0.06)
+        ? c.popover
         : Colors.black.withValues(alpha: 0.045);
     final dividerColor = isDark
         ? Colors.white.withValues(alpha: 0.08)
@@ -283,9 +283,7 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
         color: sheetSurface,
         borderRadius: BorderRadius.circular(30),
         border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.14)
-              : Colors.white.withValues(alpha: 0.65),
+          color: isDark ? c.rim : Colors.white.withValues(alpha: 0.65),
         ),
         boxShadow: [
           BoxShadow(
@@ -467,7 +465,7 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
       ),
     );
 
-    if (!DeviceProfile.lowEnd) {
+    if (!isDark && !DeviceProfile.lowEnd) {
       panel = ClipRRect(
         borderRadius: BorderRadius.circular(30),
         child: BackdropFilter(

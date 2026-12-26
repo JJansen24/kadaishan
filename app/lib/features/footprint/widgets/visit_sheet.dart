@@ -14,7 +14,7 @@ Future<void> openFootprintVisit(
     useSafeArea: true,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black38,
+    barrierColor: context.c.scrim,
     builder: (_) => FractionallySizedBox(
       heightFactor: .96,
       child: _VisitSheet(
@@ -74,7 +74,9 @@ class _VisitSheetState extends State<_VisitSheet> {
     if (_gridReady || _routeAnim != null) return;
     final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final anim = ModalRoute.of(context)?.animation;
-    if (disableAnim || anim == null || anim.status == AnimationStatus.completed) {
+    if (disableAnim ||
+        anim == null ||
+        anim.status == AnimationStatus.completed) {
       _markGridReady();
       return;
     }
@@ -207,18 +209,18 @@ class _VisitSheetState extends State<_VisitSheet> {
     final enabled = _shown.isNotEmpty;
     return RepaintBoundary(
       child: Material(
-        color: c.paper,
+        color: c.sheet,
         clipBehavior: Clip.antiAlias,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+        shape: c.sheetShape(32),
+        elevation: context.isDark ? 14 : 0,
+        shadowColor: c.shadow,
         child: Stack(
           children: [
             Column(
               children: [
                 _header(context, compact),
                 if (hasPlaces) _placeStrip(context),
-                Expanded(
-                  child: enabled ? _grid(bottom) : _empty(context),
-                ),
+                Expanded(child: enabled ? _grid(bottom) : _empty(context)),
               ],
             ),
             Positioned(
@@ -273,11 +275,10 @@ class _VisitSheetState extends State<_VisitSheet> {
           begin: Alignment.topRight,
           end: Alignment.bottomRight,
           colors: [
-            Color.alphaBlend(
-              widget.ink.withValues(alpha: context.isDark ? .26 : .24),
-              c.paper,
-            ),
-            c.paper,
+            context.isDark
+                ? c.popover
+                : Color.alphaBlend(widget.ink.withValues(alpha: .24), c.sheet),
+            c.sheet,
           ],
         ),
       ),
@@ -461,10 +462,14 @@ class _VisitSheetState extends State<_VisitSheet> {
                         margin: const EdgeInsets.only(right: 7),
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         decoration: BoxDecoration(
-                          color: selected ? c.ink : c.glass,
+                          color: selected
+                              ? (context.isDark ? c.accent : c.ink)
+                              : c.popover,
                           borderRadius: BorderRadius.circular(22),
                           border: Border.all(
-                            color: selected ? c.ink : c.glassLine,
+                            color: selected
+                                ? (context.isDark ? c.accent : c.ink)
+                                : c.glassLine,
                           ),
                         ),
                         child: Text(
@@ -555,7 +560,7 @@ class _VisitSheetState extends State<_VisitSheet> {
                     button: true,
                     child: GestureDetector(
                       onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute(
+                        PreviewRoute(
                           builder: (_) => MediaPager(
                             items: items,
                             initial: index,
@@ -600,10 +605,10 @@ class _VisitButton extends StatelessWidget {
       duration: const Duration(milliseconds: 180),
       opacity: onTap == null ? .4 : 1,
       child: Material(
-        color: c.glass.withValues(alpha: 0.94),
+        color: c.popover.withValues(alpha: 0.98),
         elevation: 6,
         shadowColor: c.shadow.withValues(alpha: 0.45),
-        shape: CircleBorder(side: BorderSide(color: c.glassLine)),
+        shape: CircleBorder(side: BorderSide(color: c.rim)),
         clipBehavior: Clip.antiAlias,
         child: IconButton(
           tooltip: label,

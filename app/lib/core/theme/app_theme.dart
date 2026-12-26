@@ -65,7 +65,7 @@ class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: isDark ? const Color(0xFF26302D) : c.ink,
+        backgroundColor: isDark ? c.raised : c.ink,
         contentTextStyle: const TextStyle(
           color: Colors.white,
           fontSize: 13.5,
@@ -75,26 +75,30 @@ class AppTheme {
         elevation: 6,
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: c.glass,
+        color: c.popover,
+        surfaceTintColor: Colors.transparent,
         elevation: 12,
         shadowColor: c.shadow,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: c.glassLine),
+          side: BorderSide(color: c.rim),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: c.glass,
+        backgroundColor: c.popover,
+        surfaceTintColor: Colors.transparent,
         elevation: 14,
         shadowColor: c.shadow,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(26),
-          side: BorderSide(color: c.glassLine),
+          side: BorderSide(color: c.rim),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: c.glass,
-        modalBackgroundColor: Colors.transparent,
+        modalBackgroundColor: c.sheet,
+        modalBarrierColor: c.scrim,
+        surfaceTintColor: Colors.transparent,
         dragHandleColor: c.ink3.withValues(alpha: 0.35),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),

@@ -109,9 +109,17 @@ void main() {
     final colors = AppColors.dark.copyWithAccent(Colors.orange);
     final theme = AppTheme.build(colors);
     expect(theme.scaffoldBackgroundColor, Colors.black);
+    expect(colors.sheet.r, greaterThan(colors.paper2.r));
+    expect(colors.popover.r, greaterThan(colors.sheet.r));
+    expect(colors.raised.r, greaterThan(colors.popover.r));
+    expect(theme.dialogTheme.backgroundColor, colors.popover);
+    expect(theme.bottomSheetTheme.modalBackgroundColor, colors.sheet);
     for (final c in [
       colors.glass,
       colors.glass2,
+      colors.sheet,
+      colors.popover,
+      colors.raised,
       theme.colorScheme.surfaceContainerHigh,
     ]) {
       expect(c.r, c.g);
@@ -190,12 +198,21 @@ void main() {
     final center = tester.getCenter(find.byType(InteractiveViewer));
     final image = find.byType(Image);
     final origin = tester.getCenter(image);
+    double displayedWidth() =>
+        tester.getTopRight(image).dx - tester.getTopLeft(image).dx;
+    final width = displayedWidth();
     final drag = await tester.startGesture(center);
-    await drag.moveBy(const Offset(0, 150));
+    await drag.moveBy(const Offset(0, 60));
     await tester.pump();
+    final halfway = displayedWidth();
+    expect(halfway, lessThan(width));
+    await drag.moveBy(const Offset(0, 90));
+    await tester.pump();
+    expect(displayedWidth(), lessThan(halfway));
     expect(tester.getCenter(image).dy, greaterThan(origin.dy + 90));
     await drag.cancel();
     await tester.pumpAndSettle();
+    expect(displayedWidth(), closeTo(width, .01));
     expect(tester.getCenter(image), origin);
     await tester.dragFrom(center, const Offset(0, 32));
     await tester.pumpAndSettle();

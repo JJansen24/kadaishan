@@ -51,10 +51,13 @@ class _TypePanelState extends State<TypePanel> {
   Widget build(BuildContext context) {
     final c = context.c;
     return Material(
-      color: c.glass,
+      color: context.isDark ? c.sheet : c.glass,
       elevation: 10,
       shadowColor: c.shadow,
-      borderRadius: BorderRadius.circular(26),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(26),
+        side: BorderSide(color: c.rim),
+      ),
       clipBehavior: Clip.antiAlias,
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(10),
@@ -77,7 +80,9 @@ class _TypePanelState extends State<TypePanel> {
                 behavior: HitTestBehavior.opaque,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: active ? c.accent.withValues(alpha: .25) : c.paper2,
+                    color: active
+                        ? c.accent.withValues(alpha: .25)
+                        : (context.isDark ? c.popover : c.paper2),
                     borderRadius: BorderRadius.circular(16),
                   ),
                   foregroundDecoration: BoxDecoration(
@@ -214,7 +219,9 @@ class _TypePanelState extends State<TypePanel> {
                     tile(MediaFilter.recording, icon: Icons.videocam_outlined),
                     tile(MediaFilter.gif, icon: Icons.gif_box_outlined),
                     Material(
-                      color: _day != null ? c.accent : c.paper2,
+                      color: _day != null
+                          ? c.accent
+                          : (context.isDark ? c.popover : c.paper2),
                       borderRadius: BorderRadius.circular(16),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
@@ -330,8 +337,7 @@ class _TypePanelState extends State<TypePanel> {
                                 icon: switch (s) {
                                   SortMode.newest => Icons.south_rounded,
                                   SortMode.oldest => Icons.north_rounded,
-                                  SortMode.largest =>
-                                    Icons.data_usage_rounded,
+                                  SortMode.largest => Icons.data_usage_rounded,
                                   SortMode.random => Icons.shuffle_rounded,
                                 },
                                 selected: s == _sort,

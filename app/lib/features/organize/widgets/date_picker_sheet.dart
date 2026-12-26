@@ -20,7 +20,7 @@ Future<DatePickResult?> showOrganizeDateSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black45,
+    barrierColor: context.isDark ? context.c.scrim : Colors.black45,
     builder: (_) => _OrganizeDateSheet(initialDate: initialDate),
   );
 }
@@ -155,9 +155,9 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
       child: Container(
         margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
         decoration: BoxDecoration(
-          color: c.glass,
+          color: context.isDark ? c.sheet : c.glass,
           borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: c.glassLine),
+          border: Border.all(color: c.rim),
           boxShadow: [
             BoxShadow(
               color: c.shadow,
@@ -214,7 +214,7 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                           Navigator.pop(context, const DatePickResult(null)),
                       style: TextButton.styleFrom(
                         foregroundColor: c.ink2,
-                        backgroundColor: c.paper2,
+                        backgroundColor: context.isDark ? c.popover : c.paper2,
                         shape: const StadiumBorder(),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -360,7 +360,8 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                       icon: AppChevron(
                         direction: AppChevronDirection.right,
                         size: 17,
-                        color: currentMonthIdx < _maxMonthIndex && !_pickingMonth
+                        color:
+                            currentMonthIdx < _maxMonthIndex && !_pickingMonth
                             ? c.ink
                             : c.ink3.withValues(alpha: 0.3),
                       ),
@@ -389,7 +390,7 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: c.ink2,
                         side: BorderSide(color: c.glassLine),
-                        backgroundColor: c.paper2,
+                        backgroundColor: context.isDark ? c.popover : c.paper2,
                         minimumSize: const Size(0, 46),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(15),
@@ -655,7 +656,10 @@ class _MonthGrid extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: isToday && !isSelected
-              ? BorderSide(color: c.accentDeep.withValues(alpha: 0.7), width: 1.3)
+              ? BorderSide(
+                  color: c.accentDeep.withValues(alpha: 0.7),
+                  width: 1.3,
+                )
               : BorderSide.none,
         ),
         clipBehavior: Clip.antiAlias,

@@ -116,7 +116,9 @@ Future<AlbumItem?> chooseAlbum(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: context.c.paper,
+    backgroundColor: context.c.sheet,
+    shape: context.c.sheetShape(28),
+    barrierColor: context.c.scrim,
     showDragHandle: true,
     builder: (context) => StatefulBuilder(
       builder: (context, update) {
@@ -156,7 +158,7 @@ Future<AlbumItem?> chooseAlbum(
                         prefixIcon: const Icon(Icons.search_rounded),
                         hintText: '搜索相簿',
                         filled: true,
-                        fillColor: c.glass,
+                        fillColor: c.popover,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(18),
                           borderSide: BorderSide(color: c.glassLine),
@@ -212,7 +214,7 @@ Future<AlbumItem?> chooseAlbum(
                             itemBuilder: (_, i) {
                               final album = rows[i];
                               return Material(
-                                color: c.glass,
+                                color: c.popover,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(18),
                                   side: BorderSide(color: c.glassLine),

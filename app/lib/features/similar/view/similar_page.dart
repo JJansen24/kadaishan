@@ -172,7 +172,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
     final before = _trash.revision;
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(
+      PreviewRoute(
         builder: (_) => SimilarViewer(items: List.of(group.items), initial: i),
       ),
     );

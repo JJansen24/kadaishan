@@ -18,6 +18,8 @@ import 'journey_timeline.dart';
 
 /// 共享的地图瓦片磁盘缓存实例（将 webrd01~04 归一化到同一缓存键，上限严控 28MB，兼顾秒开与轻量占用）。
 MapCachingProvider? _sharedTileCache;
+final _cacheRevision = ValueNotifier<int>(0);
+const _maxMapZoom = 18;
 final _subdomainRe = RegExp(r'webrd0[1-4]');
 
 MapCachingProvider _resolveTileCache() {
@@ -47,6 +49,7 @@ Future<void> clearFootprintMapCache() async {
       // 忽略测试环境或缓存未初始化时的异常
     }
   }
+  _cacheRevision.value++;
 }
 
 /// 提前预热地图离线几何索引与瓦片缓存目录（空闲调用，不阻塞主流程）。
@@ -116,18 +119,163 @@ class _MapCluster {
 
   _MapPin get lead => pins.first;
 
-  Set<String> get distinctProvinces => {
-    for (final p in pins) p.region.name,
-  };
+  Set<String> get distinctProvinces => {for (final p in pins) p.region.name};
 }
 
-// 深色夜间地图滤镜：仅在深色模式下对单层矢量瓦片做柔和暗海青反色，浅色模式零滤镜零 saveLayer
+// Preserve blue water and separate it from graphite land and light labels.
 const _darkMapFilter = ColorFilter.matrix(<double>[
-  -0.78, 0.00, 0.00, 0, 212,
-  0.00, -0.74, 0.00, 0, 216,
-  0.00, 0.00, -0.68, 0, 214,
-  0.00, 0.00, 0.00, 1, 0,
+  .36,
+  -.70,
+  -.49,
+  0,
+  237,
+  .16,
+  -.63,
+  -.36,
+  0,
+  240,
+  -.12,
+  -.53,
+  -.16,
+  0,
+  241,
+  0,
+  0,
+  0,
+  1,
+  0,
 ]);
+
+// A TileLayer owns and closes its provider. Remount both together when
+// switching from offline mode or clearing the on-disk cache.
+class _StreetTiles extends StatefulWidget {
+  const _StreetTiles({super.key});
+
+  @override
+  State<_StreetTiles> createState() => _StreetTilesState();
+}
+
+class _StreetTilesState extends State<_StreetTiles> {
+  static const _url =
+      'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}';
+  late final _provider = NetworkTileProvider(
+    cachingProvider: _resolveTileCache(),
+    attemptDecodeOfHttpErrorResponses: false,
+  );
+  final _attempt = <TileImage, int>{};
+  final _timers = <TileImage, Timer>{};
+  final _failed = <TileImage>{};
+  final _updates = TileUpdateTransformers.throttle(
+    const Duration(milliseconds: 85),
+  );
+
+  void _onError(TileImage tile, Object error, StackTrace? stack) {
+    if (!mounted || tile.cancelLoading.isCompleted) return;
+    final attempt = _attempt[tile] ?? 0;
+    if (attempt == 0) {
+      tile.cancelLoading.future.then((_) {
+        _timers.remove(tile)?.cancel();
+        _attempt.remove(tile);
+        if (_failed.remove(tile) && _failed.isEmpty && mounted) setState(() {});
+      });
+    }
+    if (attempt >= 2) {
+      if (_failed.add(tile) && _failed.length == 1) setState(() {});
+      return;
+    }
+    _timers[tile] = Timer(
+      Duration(milliseconds: attempt == 0 ? 240 : 1050),
+      () {
+        _timers.remove(tile);
+        _retry(tile);
+      },
+    );
+  }
+
+  void _retry(TileImage tile) {
+    if (!mounted || tile.cancelLoading.isCompleted || !tile.loadError) return;
+    final attempt = (_attempt[tile] ?? 0) + 1;
+    _attempt[tile] = attempt;
+    final xyz = tile.coordinates;
+    final wrapped = TileCoordinates(xyz.x % (1 << xyz.z), xyz.y, xyz.z);
+    // A different host gives the failed image a fresh stream key. Disk
+    // cache keys still match across hosts. Never reset neighbouring tiles.
+    final host = (wrapped.x + wrapped.y + attempt) % 4 + 1;
+    final options = TileLayer(
+      urlTemplate: _url,
+      subdomains: ['$host'],
+      tileProvider: _provider,
+    );
+    tile.imageProvider = _provider.getImageWithCancelLoadingSupport(
+      wrapped,
+      options,
+      tile.cancelLoading.future,
+    );
+    tile.load();
+  }
+
+  @override
+  void dispose() {
+    for (final timer in _timers.values) {
+      timer.cancel();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        TileLayer(
+          urlTemplate: _url,
+          subdomains: const ['1', '2', '3', '4'],
+          userAgentPackageName: 'cn.fanpian.fanpian',
+          tileProvider: _provider,
+          // Native 256px XYZ tiles. Simulated retina reduces the layer's
+          // maximum zoom by one, hiding the entire map at street level.
+          minZoom: 3,
+          minNativeZoom: 3,
+          maxNativeZoom: _maxMapZoom,
+          keepBuffer: 2,
+          panBuffer: 1,
+          tileUpdateTransformer: _updates,
+          tileDisplay: const TileDisplay.fadeIn(
+            duration: Duration(milliseconds: 145),
+          ),
+          evictErrorTileStrategy: EvictErrorTileStrategy.notVisible,
+          errorTileCallback: _onError,
+          tileBuilder: context.isDark
+              ? (_, child, _) =>
+                    ColorFiltered(colorFilter: _darkMapFilter, child: child)
+              : null,
+        ),
+        if (_failed.isNotEmpty)
+          Positioned(
+            left: 16,
+            bottom: MediaQuery.paddingOf(context).bottom + 110,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                backgroundColor: c.popover,
+                foregroundColor: c.ink,
+                side: BorderSide(color: c.rim),
+              ),
+              onPressed: () {
+                final missing = _failed.toList();
+                setState(_failed.clear);
+                for (final tile in missing) {
+                  _retry(tile);
+                }
+              },
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('部分地图未加载 · 重试'),
+            ),
+          ),
+      ],
+    );
+  }
+}
 
 class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   // 在线高清地图控制器
@@ -140,8 +288,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   double _flyFromZoom = 4.5, _flyToZoom = 4.5;
   bool _mapReady = false;
   double _onlineZoom = 4.5;
-  int _tileErrors = 0;
-  TileProvider? _tileProvider;
 
   // 离线矢量地图兜底控制器
   final TransformationController _offlineTc = TransformationController();
@@ -166,11 +312,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _offlineTc.addListener(_onOfflineCameraChanged);
-    if (!widget.offlineOnly) {
-      _tileProvider = NetworkTileProvider(
-        cachingProvider: _resolveTileCache(),
-      );
-    }
     final cached = cachedMapAtlas;
     if (cached != null) {
       _buildPaths(cached);
@@ -186,8 +327,10 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(JourneyMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.offlineOnly != widget.offlineOnly && widget.offlineOnly) {
-      _useOffline = true;
+    if (oldWidget.offlineOnly != widget.offlineOnly) {
+      _geoFlyCtrl.stop();
+      _mapReady = false;
+      _useOffline = widget.offlineOnly;
     }
     if (oldWidget.regions != widget.regions) {
       _rebuildPins(_atlas);
@@ -205,7 +348,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     _offlineTc.removeListener(_onOfflineCameraChanged);
     _offlineTc.dispose();
     _mapCtrl.dispose();
-    _tileProvider?.dispose();
     super.dispose();
   }
 
@@ -266,12 +408,15 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
       final region = widget.regions[i];
       // 1) 有真实 GPS 经纬度的照片：先转 GCJ-02，再按约 80 米微网格聚合并取平均真实坐标
       final exactBuckets =
-          <(int, int, String?), ({
-            List<MediaItem> items,
-            double latSum,
-            double lngSum,
-            String? place,
-          })>{};
+          <
+            (int, int, String?),
+            ({
+              List<MediaItem> items,
+              double latSum,
+              double lngSum,
+              String? place,
+            })
+          >{};
       // 2) 无真实经纬度的照片（历史旧缓存或测试构造数据）：按城市兜底
       final fallbackBuckets = <String?, List<MediaItem>>{};
 
@@ -401,7 +546,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
 
   void _flyOnlineTo(LatLng center, double zoom, {bool animate = true}) {
     if (!_mapReady) return;
-    final clamped = zoom.clamp(3.0, 17.5);
+    final clamped = zoom.clamp(3.0, _maxMapZoom.toDouble());
     final instant =
         !animate || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     if (instant) {
@@ -441,9 +586,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   }
 
   LatLngBounds _initialOnlineBounds() {
-    final points = <LatLng>[
-      for (final p in _pins) p.latLng,
-    ];
+    final points = <LatLng>[for (final p in _pins) p.latLng];
     if (points.isEmpty) {
       final atlas = _atlas;
       for (final r in widget.regions) {
@@ -751,9 +894,12 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
         if (spanX < 12 && spanY < 12) {
           _zoomOfflineBy(2.6, focalScreen: cluster.screenPos);
         } else {
-          final target = Rect.fromLTRB(minX, minY, maxX, maxY).inflate(
-            math.max(math.max(spanX, spanY) * 0.45, 16.0),
-          );
+          final target = Rect.fromLTRB(
+            minX,
+            minY,
+            maxX,
+            maxY,
+          ).inflate(math.max(math.max(spanX, spanY) * 0.45, 16.0));
           _animateOfflineCamera(
             _matrixForWorldRect(target, minWorldSpan: 18, maxScale: 16),
           );
@@ -801,24 +947,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     );
   }
 
-  void _onTileError(TileImage tile, Object error, StackTrace? stackTrace) {
-    if (_useOffline || widget.offlineOnly) return;
-    _tileErrors++;
-    // 断网时短时间连续拉取瓦片失败，自动切回离线矢量地图，永不白屏
-    if (_tileErrors >= 6 && mounted) {
-      setState(() => _useOffline = true);
-      if (_atlas == null) {
-        _loadAtlasInBackground();
-      } else if (_viewport != Size.zero && !_initializedOffline) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_initializedOffline) {
-            _fitOfflineOverview(animate: false);
-          }
-        });
-      }
-    }
-  }
-
   List<Polygon> _selectedHighlightPolygons(MapAtlas? atlas, AppColors c) {
     final name = _selectedProvince;
     if (name == null || atlas == null) return const [];
@@ -836,7 +964,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
       polygons.add(
         Polygon(
           points: pts,
-          color: c.accent.withValues(alpha: 0.14),
+          color: c.accent.withValues(alpha: 0.07),
           borderColor: c.accentDeep.withValues(alpha: 0.72),
           borderStrokeWidth: 2.0,
         ),
@@ -890,18 +1018,16 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
-        if (_viewport != size) {
-          _viewport = size;
-          if (_useOffline &&
-              atlas != null &&
-              !_initializedOffline &&
-              !size.isEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && !_initializedOffline) {
-                _fitOfflineOverview(animate: false);
-              }
-            });
-          }
+        _viewport = size;
+        if (_useOffline &&
+            atlas != null &&
+            !_initializedOffline &&
+            !size.isEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_initializedOffline) {
+              _fitOfflineOverview(animate: false);
+            }
+          });
         }
 
         return Stack(
@@ -925,18 +1051,17 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
               ),
             ),
 
-            // 离线兜底提示条（无网自动切换时温和提示）
+            // 离线兜底提示条
             if (_useOffline && !widget.offlineOnly)
               Positioned(
                 left: 16,
                 bottom: bottom + 96,
                 child: Material(
-                  color: c.glass.withValues(alpha: 0.92),
-                  shape: StadiumBorder(side: BorderSide(color: c.glassLine)),
+                  color: c.popover.withValues(alpha: 0.96),
+                  shape: StadiumBorder(side: BorderSide(color: c.rim)),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(99),
                     onTap: () {
-                      _tileErrors = 0;
                       setState(() => _useOffline = false);
                     },
                     child: Padding(
@@ -1000,16 +1125,11 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
                           ? Icons.map_rounded
                           : Icons.layers_outlined,
                       onTap: () {
-                        _tileErrors = 0;
+                        _geoFlyCtrl.stop();
+                        _mapReady = false;
                         setState(() => _useOffline = !_useOffline);
-                        if (_useOffline) {
-                          if (_atlas == null) {
-                            _loadAtlasInBackground();
-                          } else if (!_initializedOffline) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) _fitOfflineOverview(animate: false);
-                            });
-                          }
+                        if (_useOffline && _atlas == null) {
+                          _loadAtlasInBackground();
                         }
                       },
                     ),
@@ -1040,9 +1160,9 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
           minZoom: 3.2,
         ),
         minZoom: 3.0,
-        maxZoom: 17.0,
+        maxZoom: _maxMapZoom.toDouble(),
         backgroundColor: dark
-            ? const Color(0xFF0E1D24)
+            ? const Color(0xFF192A40)
             : const Color(0xFFA7D2F7),
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
@@ -1062,27 +1182,47 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
         },
       ),
       children: [
-        // 单层国内高速 Retina 超清矢量底图（高德 GCJ-02，高分屏自动 512px 4 倍像素密度渲染 + 160MB 本地持久化缓存）
-        TileLayer(
-          urlTemplate:
-              'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}',
-          subdomains: const ['1', '2', '3', '4'],
-          userAgentPackageName: 'cn.fanpian.fanpian',
-          tileProvider: _tileProvider,
-          retinaMode: RetinaMode.isHighDensity(context),
-          minZoom: 3,
-          maxZoom: 17,
-          minNativeZoom: 3,
-          maxNativeZoom: 18,
-          keepBuffer: 3,
-          panBuffer: 1,
-          errorTileCallback: _onTileError,
-          tileBuilder: dark
-              ? (_, child, _) => ColorFiltered(
-                  colorFilter: _darkMapFilter,
-                  child: child,
-                )
-              : null,
+        // Same Mercator camera as the tiles: slow or missing requests reveal
+        // actual local geography without moving the user's pins or camera.
+        if (atlas != null)
+          Builder(
+            builder: (context) {
+              final camera = MapCamera.of(context);
+              final scale = camera.getWorldWidthAtZoom() / _atlasWorldWidth;
+              final center = projectGeoToMap(
+                camera.center.latitude,
+                camera.center.longitude,
+              );
+              final origin = viewport.center(Offset.zero) - center * scale;
+              final visible = Rect.fromLTWH(
+                -origin.dx / scale,
+                -origin.dy / scale,
+                viewport.width / scale,
+                viewport.height / scale,
+              );
+              return IgnorePointer(
+                child: CustomPaint(
+                  size: viewport,
+                  painter: _AtlasPainter(
+                    atlas: atlas,
+                    provincePaths: _provincePaths,
+                    cityPaths: _cityPaths,
+                    visitedProvinces: const {},
+                    visitedCities: const {},
+                    selectedProvince: null,
+                    scale: scale,
+                    visibleWorld: visible,
+                    colors: c,
+                    dark: dark,
+                    origin: origin,
+                  ),
+                ),
+              );
+            },
+          ),
+        ValueListenableBuilder<int>(
+          valueListenable: _cacheRevision,
+          builder: (_, revision, _) => _StreetTiles(key: ValueKey(revision)),
         ),
 
         // 选中省份柔和边界高亮（与高德 GCJ-02 底图严格同源重合）
@@ -1144,7 +1284,8 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
           );
     final clusters = _clusterByScreen(
       viewport,
-      (pin) => Offset(pin.worldPos.dx * scale + tx, pin.worldPos.dy * scale + ty),
+      (pin) =>
+          Offset(pin.worldPos.dx * scale + tx, pin.worldPos.dy * scale + ty),
     );
 
     return Stack(
@@ -1156,7 +1297,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: dark
-                  ? const [Color(0xFF0E202B), Color(0xFF0A1720)]
+                  ? const [Color(0xFF1B2B40), Color(0xFF101925)]
                   : const [
                       Color(0xFFBBE3F7),
                       Color(0xFF93CCF0),
@@ -1290,9 +1431,7 @@ class _ProvinceChipStrip extends StatelessWidget {
   }) {
     final bg = active
         ? (dark ? c.accent : const Color(0xFF172E29))
-        : (dark
-              ? c.glass.withValues(alpha: 0.90)
-              : Colors.white.withValues(alpha: 0.92));
+        : (dark ? c.popover : Colors.white.withValues(alpha: 0.92));
     final fg = active ? (dark ? c.accentText : Colors.white) : c.ink;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
@@ -1405,7 +1544,7 @@ class _PhotoBubble extends StatelessWidget {
                         height: 50,
                         padding: const EdgeInsets.all(2.5),
                         decoration: BoxDecoration(
-                          color: dark ? const Color(0xFF23342F) : Colors.white,
+                          color: dark ? const Color(0xFF353539) : Colors.white,
                           borderRadius: BorderRadius.circular(11),
                           boxShadow: const [
                             BoxShadow(
@@ -1427,7 +1566,7 @@ class _PhotoBubble extends StatelessWidget {
                       CustomPaint(
                         size: const Size(12, 6),
                         painter: _PointerTriangle(
-                          dark ? const Color(0xFF23342F) : Colors.white,
+                          dark ? const Color(0xFF353539) : Colors.white,
                         ),
                       ),
                     ],
@@ -1442,7 +1581,7 @@ class _PhotoBubble extends StatelessWidget {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xEB141B19),
+                      color: const Color(0xEB141416),
                       borderRadius: BorderRadius.circular(99),
                       border: Border.all(
                         color: Colors.white.withValues(alpha: 0.78),
@@ -1503,10 +1642,10 @@ class _MapToolButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     return Material(
-      color: c.glass.withValues(alpha: 0.92),
+      color: c.popover.withValues(alpha: 0.96),
       elevation: 3,
       shadowColor: Colors.black26,
-      shape: CircleBorder(side: BorderSide(color: c.glassLine)),
+      shape: CircleBorder(side: BorderSide(color: c.rim)),
       clipBehavior: Clip.antiAlias,
       child: IconButton(
         tooltip: tooltip,
@@ -1519,9 +1658,13 @@ class _MapToolButton extends StatelessWidget {
   }
 }
 
+final _atlasWorldWidth =
+    projectGeoToMap(0, 180).dx - projectGeoToMap(0, -180).dx;
+
 class _AtlasPainter extends CustomPainter {
   const _AtlasPainter({
     required this.atlas,
+    this.origin,
     required this.provincePaths,
     required this.cityPaths,
     required this.visitedProvinces,
@@ -1534,6 +1677,7 @@ class _AtlasPainter extends CustomPainter {
   });
 
   final MapAtlas atlas;
+  final Offset? origin;
   final Map<String, ui.Path> provincePaths;
   final Map<String, ui.Path> cityPaths;
   final Set<String> visitedProvinces;
@@ -1546,20 +1690,25 @@ class _AtlasPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final invScale = (1.0 / scale.clamp(0.45, 24.0));
-    _paintGraticule(canvas, size, invScale);
+    final invScale = 1.0 / scale;
+    canvas.save();
+    if (origin != null) {
+      canvas.clipRect(Offset.zero & size);
+      canvas.translate(origin!.dx, origin!.dy);
+      canvas.scale(scale);
+    }
 
     final unvisitedFill = Paint()
-      ..color = dark ? const Color(0xFF1A2A27) : const Color(0xFFDDEBD0)
+      ..color = dark ? const Color(0xFF23252A) : const Color(0xFFDDEBD0)
       ..style = PaintingStyle.fill;
     final visitedFill = Paint()
-      ..color = dark ? const Color(0xFF21473E) : const Color(0xFFC3E8BD)
+      ..color = dark ? const Color(0xFF363D49) : const Color(0xFFC3E8BD)
       ..style = PaintingStyle.fill;
     final selectedFill = Paint()
       ..color = dark
           ? Color.alphaBlend(
               colors.accent.withValues(alpha: 0.34),
-              const Color(0xFF1E3B35),
+              const Color(0xFF303440),
             )
           : Color.alphaBlend(
               colors.accent.withValues(alpha: 0.38),
@@ -1583,14 +1732,15 @@ class _AtlasPainter extends CustomPainter {
       ..strokeWidth = 1.15 * invScale
       ..strokeJoin = StrokeJoin.round;
 
+    final nearViewport = visibleWorld.inflate(4 * invScale);
     for (final e in atlas.provinces.entries) {
-      if (!e.value.bounds.overlaps(visibleWorld.inflate(80))) continue;
+      if (!e.value.bounds.overlaps(nearViewport)) continue;
       final path = provincePaths[e.key];
       if (path != null) canvas.drawPath(path, coastShadow);
     }
 
     for (final e in atlas.provinces.entries) {
-      if (!e.value.bounds.overlaps(visibleWorld.inflate(80))) continue;
+      if (!e.value.bounds.overlaps(nearViewport)) continue;
       final path = provincePaths[e.key];
       if (path == null) continue;
       final isSelected = e.key == selectedProvince;
@@ -1653,34 +1803,7 @@ class _AtlasPainter extends CustomPainter {
     }
 
     _paintLabels(canvas, invScale, cityDetailAlpha);
-  }
-
-  void _paintGraticule(Canvas canvas, Size size, double invScale) {
-    final grid = Paint()
-      ..color = Colors.white.withValues(alpha: dark ? 0.05 : 0.18)
-      ..strokeWidth = 0.7 * invScale;
-    for (var lng = 80.0; lng <= 130.0; lng += 10.0) {
-      final x = projectGeoToMap(35, lng).dx;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-    }
-    for (var lat = 20.0; lat <= 50.0; lat += 10.0) {
-      final y = projectGeoToMap(lat, 105).dy;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-    final tropicY = projectGeoToMap(23.437, 105).dy;
-    final tropicPaint = Paint()
-      ..color = (dark ? Colors.white : const Color(0xFF1F6A8C)).withValues(
-        alpha: dark ? 0.16 : 0.30,
-      )
-      ..strokeWidth = 0.9 * invScale;
-    final dash = 8 * invScale;
-    for (var x = 0.0; x < size.width; x += dash * 2) {
-      canvas.drawLine(
-        Offset(x, tropicY),
-        Offset(math.min(x + dash, size.width), tropicY),
-        tropicPaint,
-      );
-    }
+    canvas.restore();
   }
 
   void _paintLabels(Canvas canvas, double invScale, double cityDetailAlpha) {
@@ -1728,7 +1851,7 @@ class _AtlasPainter extends CustomPainter {
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2.6 * invScale
               ..strokeJoin = StrokeJoin.round
-              ..color = (dark ? const Color(0xFF0E1D24) : Colors.white)
+              ..color = (dark ? const Color(0xFF192A40) : Colors.white)
                   .withValues(alpha: 0.88),
           ),
         ),
@@ -1766,16 +1889,19 @@ class _AtlasPainter extends CustomPainter {
         return b.areaScore.compareTo(a.areaScore);
       });
       for (final city in cityList) {
-        final isVisited = visitedCities.contains('${city.province}/${city.name}');
+        final isVisited = visitedCities.contains(
+          '${city.province}/${city.name}',
+        );
         drawLabel(
           city.name,
           city.anchor,
           fontSize: isVisited ? 10.5 : 9.5,
           weight: isVisited ? FontWeight.w800 : FontWeight.w600,
-          color: (isVisited
-                  ? (dark ? colors.accent : const Color(0xFF0E4D37))
-                  : (dark ? Colors.white70 : const Color(0xFF28463B)))
-              .withValues(alpha: cityDetailAlpha),
+          color:
+              (isVisited
+                      ? (dark ? colors.accent : const Color(0xFF0E4D37))
+                      : (dark ? Colors.white70 : const Color(0xFF28463B)))
+                  .withValues(alpha: cityDetailAlpha),
           dot: isVisited,
         );
       }
@@ -1798,16 +1924,19 @@ class _AtlasPainter extends CustomPainter {
         prov.anchor,
         fontSize: isVisited ? 11.5 : 10.5,
         weight: isVisited ? FontWeight.w800 : FontWeight.w600,
-        color: (isVisited
-                ? (dark ? Colors.white : const Color(0xFF12362B))
-                : (dark ? Colors.white54 : const Color(0xFF426256)))
-            .withValues(alpha: provAlpha),
+        color:
+            (isVisited
+                    ? (dark ? Colors.white : const Color(0xFF12362B))
+                    : (dark ? Colors.white54 : const Color(0xFF426256)))
+                .withValues(alpha: provAlpha),
       );
     }
   }
 
   @override
   bool shouldRepaint(_AtlasPainter oldDelegate) =>
+      oldDelegate.origin != origin ||
+      oldDelegate.colors != colors ||
       oldDelegate.scale != scale ||
       oldDelegate.visibleWorld != visibleWorld ||
       oldDelegate.selectedProvince != selectedProvince ||

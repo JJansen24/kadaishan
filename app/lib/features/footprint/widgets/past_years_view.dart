@@ -47,8 +47,7 @@ class _PastYearsViewState extends State<PastYearsView> {
 
   DateTime get _today => widget.now ?? DateTime.now();
 
-  bool get _isToday =>
-      widget.month == _today.month && widget.day == _today.day;
+  bool get _isToday => widget.month == _today.month && widget.day == _today.day;
 
   @override
   void initState() {
@@ -117,7 +116,7 @@ class _PastYearsViewState extends State<PastYearsView> {
       useSafeArea: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      barrierColor: Colors.black38,
+      barrierColor: context.c.scrim,
       builder: (_) => FractionallySizedBox(
         heightFactor: 0.92,
         child: _YearMemoriesSheet(
@@ -137,12 +136,9 @@ class _PastYearsViewState extends State<PastYearsView> {
 
   void _openViewer(List<MediaItem> items, int index, int year) {
     Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => MediaPager(
-          items: items,
-          initial: index,
-          heroPrefix: 'past-$year',
-        ),
+      PreviewRoute(
+        builder: (_) =>
+            MediaPager(items: items, initial: index, heroPrefix: 'past-$year'),
       ),
     );
   }
@@ -157,7 +153,10 @@ class _PastYearsViewState extends State<PastYearsView> {
           children: [
             CircularProgressIndicator(color: c.accentDeep, strokeWidth: 2.4),
             const SizedBox(height: 12),
-            Text('正在翻阅 ${widget.month}月${widget.day}日 的时光', style: AppText.sub(c)),
+            Text(
+              '正在翻阅 ${widget.month}月${widget.day}日 的时光',
+              style: AppText.sub(c),
+            ),
           ],
         ),
       );
@@ -172,7 +171,10 @@ class _PastYearsViewState extends State<PastYearsView> {
             children: [
               Icon(Icons.history_toggle_off_rounded, size: 42, color: c.danger),
               const SizedBox(height: 12),
-              Text('读取往年回忆失败', style: AppText.h1Small(c).copyWith(fontSize: 19)),
+              Text(
+                '读取往年回忆失败',
+                style: AppText.h1Small(c).copyWith(fontSize: 19),
+              ),
               const SizedBox(height: 14),
               FilledButton(
                 onPressed: _load,
@@ -222,8 +224,7 @@ class _PastYearsViewState extends State<PastYearsView> {
               if (!_isToday) ...[
                 const SizedBox(height: 18),
                 TextButton(
-                  onPressed: () =>
-                      widget.onPickDate(_today.month, _today.day),
+                  onPressed: () => widget.onPickDate(_today.month, _today.day),
                   child: Text(
                     '回到今天',
                     style: TextStyle(
@@ -320,17 +321,13 @@ class _YearTimelineSection extends StatelessWidget {
                   height: 10,
                   child: isFirst
                       ? null
-                      : Center(
-                          child: Container(width: 1.8, color: railColor),
-                        ),
+                      : Center(child: Container(width: 1.8, color: railColor)),
                 ),
                 _TimelineDot(highlight: isTodayCard, colors: c, dark: dark),
                 Expanded(
                   child: isLast
                       ? const SizedBox.shrink()
-                      : Center(
-                          child: Container(width: 1.8, color: railColor),
-                        ),
+                      : Center(child: Container(width: 1.8, color: railColor)),
                 ),
               ],
             ),
@@ -404,10 +401,8 @@ class _YearTimelineSection extends StatelessWidget {
                     padding: const EdgeInsets.only(left: 2),
                     child: Text(
                       subtitle,
-                      style: AppText.sub(c).copyWith(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
+                      style: AppText.sub(c)
+                          .copyWith(fontSize: 13, fontWeight: FontWeight.w500),
                     ),
                   ),
                   const SizedBox(height: 11),
@@ -474,10 +469,7 @@ class _TimelineDot extends StatelessWidget {
       child: Container(
         width: 4,
         height: 4,
-        decoration: BoxDecoration(
-          color: colors.ink2,
-          shape: BoxShape.circle,
-        ),
+        decoration: BoxDecoration(color: colors.ink2, shape: BoxShape.circle),
       ),
     );
   }
@@ -587,10 +579,7 @@ class _MemoryCollage extends StatelessWidget {
         height: 226,
         child: Row(
           children: [
-            Expanded(
-              flex: 56,
-              child: _tile(context, 0, thumbSize: thumbLarge),
-            ),
+            Expanded(flex: 56, child: _tile(context, 0, thumbSize: thumbLarge)),
             const SizedBox(width: 7),
             Expanded(
               flex: 44,
@@ -637,9 +626,7 @@ class DayStepperPill extends StatelessWidget {
     final dark = context.isDark;
     return Container(
       decoration: BoxDecoration(
-        color: dark
-            ? c.glass.withValues(alpha: 0.92)
-            : Colors.white.withValues(alpha: 0.88),
+        color: dark ? c.popover : Colors.white.withValues(alpha: 0.88),
         borderRadius: BorderRadius.circular(99),
         border: Border.all(color: c.glassLine),
         boxShadow: [
@@ -708,19 +695,14 @@ Future<(int, int)?> showMonthDaySheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black38,
-    builder: (_) => _MonthDaySheet(
-      initialMonth: initialMonth,
-      initialDay: initialDay,
-    ),
+    barrierColor: context.c.scrim,
+    builder: (_) =>
+        _MonthDaySheet(initialMonth: initialMonth, initialDay: initialDay),
   );
 }
 
 class _MonthDaySheet extends StatefulWidget {
-  const _MonthDaySheet({
-    required this.initialMonth,
-    required this.initialDay,
-  });
+  const _MonthDaySheet({required this.initialMonth, required this.initialDay});
 
   final int initialMonth;
   final int initialDay;
@@ -745,9 +727,9 @@ class _MonthDaySheetState extends State<_MonthDaySheet> {
         margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
         decoration: BoxDecoration(
-          color: c.glass,
+          color: context.isDark ? c.sheet : c.glass,
           borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: c.glassLine),
+          border: Border.all(color: c.rim),
           boxShadow: [
             BoxShadow(
               color: c.shadow,
@@ -806,7 +788,9 @@ class _MonthDaySheetState extends State<_MonthDaySheet> {
                     final m = i + 1;
                     final active = m == _month;
                     return Material(
-                      color: active ? c.accent : c.paper2,
+                      color: active
+                          ? c.accent
+                          : (context.isDark ? c.popover : c.paper2),
                       borderRadius: BorderRadius.circular(12),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
@@ -855,7 +839,11 @@ class _MonthDaySheetState extends State<_MonthDaySheet> {
                   final d = i + 1;
                   final active = d == _day;
                   return Material(
-                    color: active ? c.accent : c.paper2.withValues(alpha: 0.7),
+                    color: active
+                        ? c.accent
+                        : (context.isDark
+                              ? c.popover
+                              : c.paper2.withValues(alpha: 0.7)),
                     borderRadius: BorderRadius.circular(11),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
@@ -950,8 +938,7 @@ class _YearMemoriesSheetState extends State<_YearMemoriesSheet> {
     _layout = AlbumLayout();
   }
 
-  String get _title =>
-      '${widget.group.year}年 ${widget.month}月${widget.day}日';
+  String get _title => '${widget.group.year}年 ${widget.month}月${widget.day}日';
 
   Future<void> _review() async {
     final library = context.getInheritedWidgetOfExactType<PreviewLibrary>();
@@ -991,9 +978,11 @@ class _YearMemoriesSheetState extends State<_YearMemoriesSheet> {
         : '$diff年前  ·  ${_items.length} 条回忆';
 
     return Material(
-      color: c.paper,
+      color: c.sheet,
       clipBehavior: Clip.antiAlias,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+      shape: c.sheetShape(30),
+      elevation: context.isDark ? 14 : 0,
+      shadowColor: c.shadow,
       child: Column(
         children: [
           const SizedBox(height: 10),
@@ -1071,11 +1060,12 @@ class _YearMemoriesSheetState extends State<_YearMemoriesSheet> {
                                 final item = _items[index];
                                 return GestureDetector(
                                   onTap: () => Navigator.of(context).push<void>(
-                                    MaterialPageRoute(
+                                    PreviewRoute(
                                       builder: (_) => MediaPager(
                                         items: _items,
                                         initial: index,
-                                        heroPrefix: 'past-sheet-${widget.group.year}',
+                                        heroPrefix:
+                                            'past-sheet-${widget.group.year}',
                                       ),
                                     ),
                                   ),

@@ -1,6 +1,81 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// 黑色遮罩和媒体分层绘制，拖动中透出真实的来源页。松手以后沿用
+/// Navigator 的反向动画，从当前缩放继续收起，不额外等待一次退出动画。
+class PreviewRoute extends PageRouteBuilder<void> {
+  PreviewRoute({required WidgetBuilder builder})
+    : super(
+        opaque: false,
+        allowSnapshotting: false,
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 225),
+        pageBuilder: (context, _, _) => builder(context),
+      );
+
+  late final AnimationController _pull;
+
+  @override
+  void install() {
+    super.install();
+    _pull = AnimationController.unbounded(vsync: navigator!);
+  }
+
+  @override
+  void dispose() {
+    _pull.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final height = MediaQuery.sizeOf(context).height;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return AnimatedBuilder(
+      animation: _pull,
+      child: child,
+      builder: (_, page) {
+        final dy = _pull.value;
+        final pulling = dy > 0;
+        final leaving = pulling && animation.status == AnimationStatus.reverse;
+        final end = leaving
+            ? Curves.easeOutCubic.transform(1 - animation.value)
+            : 0.0;
+        // 渐进阻尼，拖过阈值仍会变小，手指往回移则沿原曲线放大。
+        final progress = dy / (height * .38 + dy);
+        final scale = reduced ? 1.0 : (1 - .62 * progress) * (1 - .74 * end);
+        final offset =
+            dy * (1 - .30 * progress) + (reduced ? 0 : height * .09 * end);
+        final opacity = leaving
+            ? 1 - Curves.easeIn.transform(1 - animation.value)
+            : Curves.easeOut.transform(animation.value);
+        return ColoredBox(
+          color: Colors.black.withValues(
+            alpha: opacity * (1 - progress * 1.22).clamp(0, 1) * (1 - end),
+          ),
+          child: Transform.translate(
+            transformHitTests: false,
+            offset: Offset(0, offset),
+            child: Transform.scale(
+              transformHitTests: false,
+              scale: scale,
+              child: Opacity(
+                opacity: opacity,
+                child: HeroMode(enabled: !pulling, child: page!),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// 在图片缩放层内部或视频画面上识别单指下拉，播放器控制条不参与。
 class PullToClose extends StatefulWidget {
   const PullToClose({
@@ -18,19 +93,16 @@ class PullToClose extends StatefulWidget {
   State<PullToClose> createState() => _PullToCloseState();
 }
 
-class _PullToCloseState extends State<PullToClose>
-    with SingleTickerProviderStateMixin {
-  late final _offset = AnimationController.unbounded(vsync: this);
+class _PullToCloseState extends State<PullToClose> {
+  AnimationController? get _pull {
+    final route = ModalRoute.of(context);
+    return route is PreviewRoute ? route._pull : null;
+  }
+
   int _pointers = 0;
   bool _multi = false;
   bool _dragging = false;
   double _distance = 0;
-
-  @override
-  void dispose() {
-    _offset.dispose();
-    super.dispose();
-  }
 
   void _reset() {
     _distance = 0;
@@ -38,10 +110,11 @@ class _PullToCloseState extends State<PullToClose>
       _dragging = false;
       widget.onDragging?.call(false);
     }
-    if (_offset.value > 0) {
-      _offset.animateTo(
+    final pull = _pull;
+    if (pull != null && pull.value > 0) {
+      pull.animateTo(
         0,
-        duration: const Duration(milliseconds: 190),
+        duration: const Duration(milliseconds: 235),
         curve: Curves.easeOutCubic,
       );
     }
@@ -61,8 +134,8 @@ class _PullToCloseState extends State<PullToClose>
 
   void _update(DragUpdateDetails details) {
     if (_multi || !widget.enabled) return;
-    _distance += details.delta.dy;
-    _offset.value = _distance.clamp(0.0, double.infinity);
+    _distance = (_distance + details.delta.dy).clamp(0.0, double.infinity);
+    _pull?.value = _distance;
     if (!_dragging && _distance > 8) {
       _dragging = true;
       widget.onDragging?.call(true);
@@ -100,20 +173,17 @@ class _PullToCloseState extends State<PullToClose>
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         dragStartBehavior: DragStartBehavior.down,
+        onVerticalDragStart: enabled
+            ? (_) {
+                final pull = _pull;
+                pull?.stop();
+                _distance = pull?.value ?? 0;
+              }
+            : null,
         onVerticalDragUpdate: enabled ? _update : null,
         onVerticalDragEnd: enabled ? _end : null,
         onVerticalDragCancel: enabled ? _reset : null,
-        child: AnimatedBuilder(
-          animation: _offset,
-          child: widget.child,
-          builder: (context, child) => Transform.translate(
-            offset: Offset(0, _offset.value),
-            child: Transform.scale(
-              scale: 1 - (_offset.value / 320).clamp(0.0, 1.0) * .16,
-              child: child,
-            ),
-          ),
-        ),
+        child: widget.child,
       ),
     );
   }

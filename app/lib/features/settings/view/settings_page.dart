@@ -516,7 +516,7 @@ class _SettingsPageState extends State<SettingsPage>
                         Padding(
                           padding: const EdgeInsets.only(top: 24),
                           child: Text(
-                            '翻篇  1.0.14',
+                            '翻篇  1.0.15',
                             textAlign: TextAlign.center,
                             style: AppText.sub(c),
                           ),

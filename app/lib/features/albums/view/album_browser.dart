@@ -150,7 +150,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
     focus(index);
     try {
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
+        PreviewRoute(
           builder: (_) => ValueListenableBuilder(
             valueListenable: feed.revision,
             builder: (_, _, _) => MediaPager(
@@ -247,8 +247,10 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
     return FractionallySizedBox(
       heightFactor: .975,
       child: Material(
-        color: c.paper,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+        color: c.sheet,
+        shape: c.sheetShape(32),
+        elevation: context.isDark ? 14 : 0,
+        shadowColor: c.shadow,
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [

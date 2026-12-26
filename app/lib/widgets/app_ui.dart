@@ -27,7 +27,8 @@ class AppChevron extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveColor = color ?? IconTheme.of(context).color ?? context.c.ink2;
+    final effectiveColor =
+        color ?? IconTheme.of(context).color ?? context.c.ink2;
     return SizedBox.square(
       dimension: size,
       child: CustomPaint(
@@ -127,7 +128,8 @@ Future<T?> showAppPopoverMenu<T>({
   bool alignRight = false,
 }) async {
   final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
-  final overlay = Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+  final overlay =
+      Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
   if (box == null || !box.hasSize || overlay == null) return null;
 
   final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
@@ -139,7 +141,9 @@ Future<T?> showAppPopoverMenu<T>({
     context: context,
     barrierDismissible: true,
     barrierLabel: '关闭菜单',
-    barrierColor: Colors.black.withValues(alpha: 0.08),
+    barrierColor: context.isDark
+        ? Colors.black45
+        : Colors.black.withValues(alpha: 0.08),
     transitionDuration: const Duration(milliseconds: 210),
     pageBuilder: (dialogCtx, _, _) => const SizedBox.shrink(),
     transitionBuilder: (dialogCtx, animation, _, _) {
@@ -148,19 +152,26 @@ Future<T?> showAppPopoverMenu<T>({
         curve: Curves.easeOutCubic,
         reverseCurve: Curves.easeInCubic,
       );
-      final menuWidth = math.min(maxWidth, screen.width - 28).clamp(minWidth, maxWidth);
+      final menuWidth = math
+          .min(maxWidth, screen.width - 28)
+          .clamp(minWidth, maxWidth);
       final estHeight = options.length * 46.0 + 14.0;
 
       double left = alignRight ? anchorRect.right - menuWidth : anchorRect.left;
       left = left.clamp(14.0, math.max(14.0, screen.width - menuWidth - 14.0));
 
-      final spaceBelow = screen.height - padding.bottom - anchorRect.bottom - 14;
-      final openUpward = spaceBelow < estHeight && anchorRect.top - padding.top > spaceBelow;
+      final spaceBelow =
+          screen.height - padding.bottom - anchorRect.bottom - 14;
+      final openUpward =
+          spaceBelow < estHeight && anchorRect.top - padding.top > spaceBelow;
       final top = openUpward
           ? math.max(padding.top + 10.0, anchorRect.top - estHeight - 8)
           : math.min(
               anchorRect.bottom + 8,
-              math.max(padding.top + 10.0, screen.height - padding.bottom - estHeight - 10),
+              math.max(
+                padding.top + 10.0,
+                screen.height - padding.bottom - estHeight - 10,
+              ),
             );
 
       final alignX = alignRight ? 1.0 : -1.0;
@@ -217,14 +228,10 @@ class _AppPopoverMenuSurface<T> extends StatelessWidget {
         width: width,
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
-          color: dark
-              ? const Color(0xF51F2422)
-              : Colors.white.withValues(alpha: 0.97),
+          color: dark ? c.popover : Colors.white.withValues(alpha: 0.97),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: dark
-                ? Colors.white.withValues(alpha: 0.12)
-                : c.ink.withValues(alpha: 0.08),
+            color: dark ? c.rim : c.ink.withValues(alpha: 0.08),
           ),
           boxShadow: [
             BoxShadow(
@@ -299,7 +306,9 @@ class _AppPopoverMenuSurface<T> extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
-                        fontWeight: opt.selected ? FontWeight.w700 : FontWeight.w600,
+                        fontWeight: opt.selected
+                            ? FontWeight.w700
+                            : FontWeight.w600,
                         color: textColor,
                       ),
                     ),
@@ -461,9 +470,7 @@ class AppTitleDropdown<T> extends StatelessWidget {
                 direction: AppChevronDirection.down,
                 size: 13,
                 strokeWidth: 2.1,
-                color: isOpen
-                    ? c.accentText
-                    : (dark ? c.ink : Colors.white),
+                color: isOpen ? c.accentText : (dark ? c.ink : Colors.white),
               ),
             ),
           ),
@@ -510,7 +517,7 @@ class AppPillDropdown<T> extends StatelessWidget {
         final active = highlighted || isOpen;
         final bg = active
             ? c.accent.withValues(alpha: dark ? 0.20 : 0.24)
-            : c.paper2;
+            : (dark ? c.popover : c.paper2);
         final fg = active ? (dark ? c.accent : c.accentDeep) : c.ink2;
         return AnimatedContainer(
           duration: const Duration(milliseconds: 160),
@@ -599,9 +606,7 @@ class AppIconDropdown<T> extends StatelessWidget {
               : c.glass.withValues(alpha: 0.90),
           shape: BoxShape.circle,
           border: Border.all(
-            color: isOpen
-                ? c.accentDeep.withValues(alpha: 0.45)
-                : c.glassLine,
+            color: isOpen ? c.accentDeep.withValues(alpha: 0.45) : c.glassLine,
           ),
         ),
         alignment: Alignment.center,
@@ -627,7 +632,7 @@ Future<T?> showAppActionSheet<T>({
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black38,
+    barrierColor: context.c.scrim,
     builder: (sheetCtx) {
       final c = sheetCtx.c;
       final dark = sheetCtx.isDark;
@@ -637,9 +642,9 @@ Future<T?> showAppActionSheet<T>({
           margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
           decoration: BoxDecoration(
-            color: c.glass,
+            color: dark ? c.sheet : c.glass,
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: c.glassLine),
+            border: Border.all(color: c.rim),
             boxShadow: [
               BoxShadow(
                 color: c.shadow,
@@ -684,7 +689,7 @@ Future<T?> showAppActionSheet<T>({
               const SizedBox(height: 12),
               Container(
                 decoration: BoxDecoration(
-                  color: c.paper2,
+                  color: dark ? c.popover : c.paper2,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: c.glassLine),
                 ),
@@ -716,7 +721,7 @@ Future<T?> showAppActionSheet<T>({
               ),
               const SizedBox(height: 10),
               Material(
-                color: c.paper2,
+                color: dark ? c.popover : c.paper2,
                 borderRadius: BorderRadius.circular(16),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -778,7 +783,7 @@ class _SheetOptionTile<T> extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: option.selected
                         ? activeColor.withValues(alpha: 0.16)
-                        : c.glass,
+                        : (dark ? c.raised : c.glass),
                     borderRadius: BorderRadius.circular(11),
                   ),
                   alignment: Alignment.center,
@@ -844,7 +849,7 @@ Future<bool?> showAppConfirmDialog({
 }) {
   return showDialog<bool>(
     context: context,
-    barrierColor: Colors.black45,
+    barrierColor: context.isDark ? context.c.scrim : Colors.black45,
     builder: (ctx) {
       final c = ctx.c;
       final dark = ctx.isDark;
@@ -855,9 +860,9 @@ Future<bool?> showAppConfirmDialog({
         child: Container(
           padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
           decoration: BoxDecoration(
-            color: c.glass,
+            color: c.popover,
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: c.glassLine),
+            border: Border.all(color: c.rim),
             boxShadow: [
               BoxShadow(
                 color: c.shadow.withValues(alpha: dark ? 0.55 : 0.25),
@@ -896,7 +901,7 @@ Future<bool?> showAppConfirmDialog({
                 children: [
                   Expanded(
                     child: Material(
-                      color: c.paper2,
+                      color: c.raised,
                       borderRadius: BorderRadius.circular(15),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
@@ -933,7 +938,9 @@ Future<bool?> showAppConfirmDialog({
                               style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w800,
-                                color: destructive ? Colors.white : c.accentText,
+                                color: destructive
+                                    ? Colors.white
+                                    : c.accentText,
                               ),
                             ),
                           ),
@@ -953,11 +960,7 @@ Future<bool?> showAppConfirmDialog({
 
 /// 统一苹果风轻盈弹性胶囊开关（替代 Android 上粗笨的原生 Switch.adaptive）。
 class AppSwitch extends StatelessWidget {
-  const AppSwitch({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
+  const AppSwitch({super.key, required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool> onChanged;
@@ -1038,13 +1041,9 @@ class AppPillChip extends StatelessWidget {
       selected: selected,
       button: true,
       child: Material(
-        color: selected
-            ? (dark ? c.accent : c.ink)
-            : c.glass,
+        color: selected ? (dark ? c.accent : c.ink) : c.glass,
         shape: StadiumBorder(
-          side: BorderSide(
-            color: selected ? Colors.transparent : c.glassLine,
-          ),
+          side: BorderSide(color: selected ? Colors.transparent : c.glassLine),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1057,9 +1056,7 @@ class AppPillChip extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  color: selected
-                      ? (dark ? c.accentText : c.paper)
-                      : c.ink2,
+                  color: selected ? (dark ? c.accentText : c.paper) : c.ink2,
                   fontFeatures: AppText.tnum,
                 ),
               ),

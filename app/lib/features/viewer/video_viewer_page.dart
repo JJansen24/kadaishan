@@ -31,6 +31,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     with WidgetsBindingObserver {
   VideoPlayerController? _player;
   bool _failed = false;
+  bool _dragging = false;
   bool _foreground = true;
   int _generation = 0;
 
@@ -97,8 +98,18 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     super.dispose();
   }
 
+  Widget _controls(Widget child) => IgnorePointer(
+    ignoring: _dragging,
+    child: AnimatedOpacity(
+      opacity: _dragging ? 0 : 1,
+      duration: const Duration(milliseconds: 150),
+      child: child,
+    ),
+  );
+
   // 角标和画面共用同一个内容矩形，横屏和竖屏都不把黑边算进去。
   Widget _frame(double ratio, Widget content) => PullToClose(
+    onDragging: (dragging) => setState(() => _dragging = dragging),
     child: Center(
       child: AspectRatio(
         aspectRatio: ratio.isFinite && ratio > 0 ? ratio : 1,
@@ -114,9 +125,8 @@ class _VideoViewerPageState extends State<VideoViewerPage>
                 alignment: Alignment.topRight,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: MediaInfo(
-                    widget.item,
-                    beforeOpen: () => _player?.pause(),
+                  child: _controls(
+                    MediaInfo(widget.item, beforeOpen: () => _player?.pause()),
                   ),
                 ),
               ),
@@ -132,7 +142,9 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     final player = _player;
     final c = context.c;
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: ModalRoute.of(context) is PreviewRoute
+          ? Colors.transparent
+          : Colors.black,
       body: SafeArea(
         child: Column(
           children: [
@@ -203,27 +215,36 @@ class _VideoViewerPageState extends State<VideoViewerPage>
                                 ),
                               ),
                             ),
-                            _Transport(
-                              player: player,
-                              onToggle: () => _toggle(player),
+                            _controls(
+                              _Transport(
+                                player: player,
+                                onToggle: () => _toggle(player),
+                              ),
                             ),
                           ],
                         );
                       },
                     ),
             ),
-            if (widget.position != null)
-              Text(
-                widget.position!,
-                style: const TextStyle(color: Colors.white),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: PreviewActions(
-                item: widget.item,
-                beforeShare: () => _player?.pause(),
-                onDelete: widget.onDelete,
-                onKeep: widget.onKeep,
+            _controls(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.position != null)
+                    Text(
+                      widget.position!,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: PreviewActions(
+                      item: widget.item,
+                      beforeShare: () => _player?.pause(),
+                      onDelete: widget.onDelete,
+                      onKeep: widget.onKeep,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
