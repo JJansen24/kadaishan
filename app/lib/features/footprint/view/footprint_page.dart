@@ -322,6 +322,27 @@ class _FootprintPageState extends State<FootprintPage>
     );
 
     final bool keepMapAlive = _mapMounted && _regions.isNotEmpty;
+    // 无文本、无语义的同字号占位框：随系统字体缩放自适应与顶栏完全一致的高度，同时绝不产生重复节点。
+    final Widget headerSpacer = ExcludeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 12, 14, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '',
+              style: AppText.h1Small(c).copyWith(
+                fontSize: 32,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text('', style: AppText.sub(c)),
+          ],
+        ),
+      ),
+    );
     final Widget timelineView = DecoratedBox(
       decoration: dark
           ? BoxDecoration(color: c.paper)
@@ -341,7 +362,7 @@ class _FootprintPageState extends State<FootprintPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            header,
+            headerSpacer,
             Expanded(child: _buildBody(c)),
           ],
         ),
@@ -366,7 +387,7 @@ class _FootprintPageState extends State<FootprintPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                header,
+                headerSpacer,
                 Expanded(
                   child: PastYearsView(
                     month: _pastAnchor.month,
@@ -422,34 +443,38 @@ class _FootprintPageState extends State<FootprintPage>
                         ),
                       ),
                     ),
-                    Positioned(left: 0, right: 0, top: 0, child: header),
                   ],
                 ),
             ],
           );
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ColoredBox(color: c.paper),
-        AnimatedBuilder(
-          animation: _cloudCtrl,
-          builder: (_, child) {
-            final p = _cloudCtrl.value;
-            final distance = 1 - (2 * p - 1).abs();
-            final zoom = distance * distance * (p < .5 ? -.075 : .19);
-            return Transform.scale(scale: 1 + zoom, child: child);
-          },
-          child: RepaintBoundary(child: content),
-        ),
-        IgnorePointer(
-          child: RepaintBoundary(
-            child: CustomPaint(
-              painter: CloudVeilPainter(_cloudCtrl, _cloudShader, dark),
+    // 关键：1) 缩放内容层套 ClipRect 严密裁剪在容器内，杜绝放大 1.19x 时内容冲入状态栏或溢出底栏；
+    //      2) 顶部标题栏固定在缩放层与云层之上原地不动，穿云切换期间绝不飘出画面穿帮。
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: c.paper),
+          AnimatedBuilder(
+            animation: _cloudCtrl,
+            builder: (_, child) {
+              final p = _cloudCtrl.value;
+              final distance = 1 - (2 * p - 1).abs();
+              final zoom = distance * distance * (p < .5 ? -.075 : .19);
+              return Transform.scale(scale: 1 + zoom, child: child);
+            },
+            child: RepaintBoundary(child: content),
+          ),
+          IgnorePointer(
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: CloudVeilPainter(_cloudCtrl, _cloudShader, dark),
+              ),
             ),
           ),
-        ),
-      ],
+          Positioned(left: 0, right: 0, top: 0, child: header),
+        ],
+      ),
     );
   }
 

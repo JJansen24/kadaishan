@@ -40,6 +40,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   bool _failed = false;
   bool _dragging = false;
   bool _scrubbing = false;
+  bool _scrubPreviewing = false;
   bool _foreground = true;
   int _generation = 0;
 
@@ -47,6 +48,11 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     if (_scrubbing == active) return;
     _scrubbing = active;
     widget.onScrubbing?.call(active);
+  }
+
+  void _setScrubPreviewing(bool active) {
+    if (_scrubPreviewing == active) return;
+    setState(() => _scrubPreviewing = active);
   }
 
   @override
@@ -159,6 +165,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   Widget build(BuildContext context) {
     final player = _player;
     final c = context.c;
+    final initialized = player != null && player.value.isInitialized;
     return Scaffold(
       backgroundColor: ModalRoute.of(context) is PreviewRoute
           ? Colors.transparent
@@ -167,7 +174,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
         child: Column(
           children: [
             Expanded(
-              child: player == null || !player.value.isInitialized
+              child: !initialized
                   ? _frame(
                       widget.item.aspectRatio,
                       Stack(
@@ -216,15 +223,23 @@ class _VideoViewerPageState extends State<VideoViewerPage>
                                             color: c.accent,
                                           ),
                                         )
-                                      else if (!value.isPlaying)
-                                        const Center(
-                                          child: CircleAvatar(
-                                            radius: 30,
-                                            backgroundColor: Colors.black54,
-                                            child: Icon(
+                                      else if (!value.isPlaying &&
+                                          !_scrubPreviewing)
+                                        Center(
+                                          child: Container(
+                                            width: 58,
+                                            height: 58,
+                                            decoration: BoxDecoration(
+                                              color: const Color(0x7A141416),
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: Colors.white24,
+                                              ),
+                                            ),
+                                            child: const Icon(
                                               Icons.play_arrow_rounded,
                                               color: Colors.white,
-                                              size: 40,
+                                              size: 36,
                                             ),
                                           ),
                                         ),
@@ -236,8 +251,10 @@ class _VideoViewerPageState extends State<VideoViewerPage>
                             _controls(
                               _Transport(
                                 player: player,
+                                positionLabel: widget.position,
                                 onToggle: () => _toggle(player),
                                 onScrubbing: _setScrubbing,
+                                onPreviewing: _setScrubPreviewing,
                               ),
                             ),
                           ],
@@ -246,24 +263,35 @@ class _VideoViewerPageState extends State<VideoViewerPage>
                     ),
             ),
             _controls(
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.position != null)
-                    Text(
-                      widget.position!,
-                      style: const TextStyle(color: Colors.white),
+              AnimatedOpacity(
+                opacity: _scrubPreviewing ? 0.35 : 1,
+                duration: const Duration(milliseconds: 140),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!initialized && widget.position != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          widget.position!,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                            fontFeatures: AppText.tnum,
+                          ),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 6, 0, 12),
+                      child: PreviewActions(
+                        item: widget.item,
+                        beforeShare: () => _player?.pause(),
+                        onDelete: widget.onDelete,
+                        onKeep: widget.onKeep,
+                      ),
                     ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: PreviewActions(
-                      item: widget.item,
-                      beforeShare: () => _player?.pause(),
-                      onDelete: widget.onDelete,
-                      onKeep: widget.onKeep,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -294,10 +322,14 @@ class _Transport extends StatefulWidget {
     required this.player,
     required this.onToggle,
     required this.onScrubbing,
+    required this.onPreviewing,
+    this.positionLabel,
   });
   final VideoPlayerController player;
+  final String? positionLabel;
   final VoidCallback onToggle;
   final ValueChanged<bool> onScrubbing;
+  final ValueChanged<bool> onPreviewing;
 
   @override
   State<_Transport> createState() => _TransportState();
@@ -365,6 +397,7 @@ class _TransportState extends State<_Transport> {
     _wasPlaying = p.value.isPlaying;
     if (_wasPlaying) p.pause();
     setState(() => _scrubMs = targetMs);
+    widget.onPreviewing(true);
     _syncPagingLock();
     _scheduleLiveSeek(targetMs);
   }
@@ -384,6 +417,7 @@ class _TransportState extends State<_Transport> {
     await _performSeek(targetMs);
     if (!mounted) return;
     setState(() => _scrubMs = null);
+    widget.onPreviewing(false);
     _syncPagingLock();
     if (resume) {
       await widget.player.play();
@@ -413,17 +447,16 @@ class _TransportState extends State<_Transport> {
         ? 0.0
         : v.buffered.last.end.inMilliseconds.toDouble().clamp(0.0, maxMs);
     final isSpeedBoost = (v.playbackSpeed - 1.0).abs() > 0.05;
+    final isScrubbing = _scrubMs != null;
     final speedLabel =
         '${v.playbackSpeed == 1
             ? '1'
             : v.playbackSpeed == 2
             ? '2'
             : '1.5'}×';
-    final accent = context.c.accent;
 
-    // 整张底部播放控制面板双保险防误切：
-    // 1) Listener 在手指按下第 0ms 即同步锁死外层 PageView；
-    // 2) 外层水平手势空壳在竞技场内兜底吞掉面板空白处的横向划动。
+    // 无界极简悬浮播控区：摒弃突兀的灰色大圆角方盒，保留第 0ms 锁死外层 PageView
+    // 与横向手势兜底吸收，像系统原生相册一样自然融入暗黑沉浸预览。
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: _onPointerDown,
@@ -436,160 +469,175 @@ class _TransportState extends State<_Transport> {
         onHorizontalDragUpdate: (_) {},
         onHorizontalDragEnd: (_) {},
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: const Color(0xD9242428),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: Colors.white12),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x40000000),
-                blurRadius: 16,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                VideoScrubBar(
-                  positionMs: currentMs,
-                  durationMs: maxMs,
-                  bufferedMs: bufferedMs,
-                  activeColor: accent,
-                  scrubbing: _scrubMs != null,
-                  onScrubStart: _handleScrubStart,
-                  onScrubUpdate: _handleScrubUpdate,
-                  onScrubEnd: _handleScrubEnd,
-                  onTapSeek: _handleQuickTapSeek,
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Row(
-                    children: [
-                      Text(
-                        mediaDuration(currentMs.round()),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: _scrubMs != null
-                              ? FontWeight.w700
-                              : FontWeight.w600,
-                          fontFeatures: AppText.tnum,
-                          color: _scrubMs != null
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: 0.85),
-                        ),
+          padding: const EdgeInsets.fromLTRB(18, 2, 18, 0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 第一行：极简纯白细轨道进度条 + 左右等宽时间刻度（46dp 隐形宽容触控热区）
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 36),
+                    child: Text(
+                      mediaDuration(currentMs.round()),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: isScrubbing
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        fontFeatures: AppText.tnum,
+                        color: isScrubbing ? Colors.white : Colors.white70,
                       ),
-                      const Spacer(),
-                      Text(
-                        mediaDuration(v.duration.inMilliseconds),
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                          fontFeatures: AppText.tnum,
-                          color: Colors.white54,
+                    ),
+                  ),
+                  Expanded(
+                    child: VideoScrubBar(
+                      positionMs: currentMs,
+                      durationMs: maxMs,
+                      bufferedMs: bufferedMs,
+                      activeColor: Colors.white,
+                      scrubbing: isScrubbing,
+                      onScrubStart: _handleScrubStart,
+                      onScrubUpdate: _handleScrubUpdate,
+                      onScrubEnd: _handleScrubEnd,
+                      onTapSeek: _handleQuickTapSeek,
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 36),
+                    child: Text(
+                      mediaDuration(v.duration.inMilliseconds),
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: AppText.tnum,
+                        color: Colors.white54,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              // 第二行：左右对称极简控制行（左播放/暂停 · 正中融合页码 · 右轻量倍速与音量）
+              AnimatedOpacity(
+                opacity: isScrubbing ? 0.32 : 1,
+                duration: const Duration(milliseconds: 140),
+                child: SizedBox(
+                  height: 36,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (widget.positionLabel != null)
+                        IgnorePointer(
+                          child: Text(
+                            widget.positionLabel!,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              fontFeatures: AppText.tnum,
+                            ),
+                          ),
                         ),
+                      Row(
+                        children: [
+                          IconButton(
+                            onPressed: widget.onToggle,
+                            tooltip: v.isPlaying ? '暂停' : '播放',
+                            constraints: const BoxConstraints.tightFor(
+                              width: 38,
+                              height: 36,
+                            ),
+                            padding: EdgeInsets.zero,
+                            icon: Icon(
+                              v.isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 25,
+                            ),
+                          ),
+                          const Spacer(),
+                          Material(
+                            color: isSpeedBoost
+                                ? Colors.white
+                                : Colors.transparent,
+                            shape: StadiumBorder(
+                              side: BorderSide(
+                                color: isSpeedBoost
+                                    ? Colors.white
+                                    : Colors.white30,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () {
+                                if (Preference.haptics.read(context)) {
+                                  HapticFeedback.selectionClick();
+                                }
+                                p.setPlaybackSpeed(switch (v.playbackSpeed) {
+                                  1.0 => 1.5,
+                                  1.5 => 2.0,
+                                  _ => 1.0,
+                                });
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 3.5,
+                                ),
+                                child: Text(
+                                  speedLabel,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: AppText.tnum,
+                                    color: isSpeedBoost
+                                        ? Colors.black
+                                        : Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: v.volume == 0 ? '开启声音' : '静音',
+                            constraints: const BoxConstraints.tightFor(
+                              width: 36,
+                              height: 36,
+                            ),
+                            padding: EdgeInsets.zero,
+                            onPressed: () {
+                              if (Preference.haptics.read(context)) {
+                                HapticFeedback.selectionClick();
+                              }
+                              p.setVolume(v.volume == 0 ? 1 : 0);
+                            },
+                            icon: Icon(
+                              v.volume == 0
+                                  ? Icons.volume_off_rounded
+                                  : Icons.volume_up_rounded,
+                              color: v.volume == 0
+                                  ? Colors.white54
+                                  : Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Material(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      shape: const CircleBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: IconButton(
-                        onPressed: widget.onToggle,
-                        tooltip: v.isPlaying ? '暂停' : '播放',
-                        constraints: const BoxConstraints.tightFor(
-                          width: 38,
-                          height: 38,
-                        ),
-                        padding: EdgeInsets.zero,
-                        icon: Icon(
-                          v.isPlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          color: Colors.white,
-                          size: 23,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    Material(
-                      color: isSpeedBoost
-                          ? accent.withValues(alpha: 0.20)
-                          : Colors.white.withValues(alpha: 0.10),
-                      shape: StadiumBorder(
-                        side: BorderSide(
-                          color: isSpeedBoost
-                              ? accent.withValues(alpha: 0.55)
-                              : Colors.white12,
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () {
-                          if (Preference.haptics.read(context)) {
-                            HapticFeedback.selectionClick();
-                          }
-                          p.setPlaybackSpeed(switch (v.playbackSpeed) {
-                            1.0 => 1.5,
-                            1.5 => 2.0,
-                            _ => 1.0,
-                          });
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          child: Text(
-                            speedLabel,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: AppText.tnum,
-                              color: isSpeedBoost ? accent : Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton(
-                      tooltip: v.volume == 0 ? '开启声音' : '静音',
-                      constraints: const BoxConstraints.tightFor(
-                        width: 40,
-                        height: 40,
-                      ),
-                      padding: EdgeInsets.zero,
-                      onPressed: () {
-                        if (Preference.haptics.read(context)) {
-                          HapticFeedback.selectionClick();
-                        }
-                        p.setVolume(v.volume == 0 ? 1 : 0);
-                      },
-                      icon: Icon(
-                        v.volume == 0
-                            ? Icons.volume_off_rounded
-                            : Icons.volume_up_rounded,
-                        color: v.volume == 0 ? Colors.white60 : Colors.white,
-                        size: 21,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-      ),
       ),
     );
   }
@@ -656,13 +704,13 @@ class _VideoScrubBarState extends State<VideoScrubBar> {
         final width = constraints.maxWidth;
         final usable = math.max(1.0, width - _horizontalPad * 2);
         final thumbX = _horizontalPad + usable * progress;
-        final trackHeight = active ? 7.5 : 4.5;
-        final thumbDiameter = active ? 19.0 : 13.0;
+        final trackHeight = active ? 6.0 : 3.0;
+        final thumbDiameter = active ? 16.0 : 10.0;
 
         // 拖动时上方悬浮时间气泡，水平位置钳位在轨道范围内绝不越界
-        const bubbleWidth = 104.0;
+        const bubbleWidth = 98.0;
         final bubbleLeft = (thumbX - bubbleWidth / 2)
-            .clamp(4.0, math.max(4.0, width - bubbleWidth - 4.0))
+            .clamp(2.0, math.max(2.0, width - bubbleWidth - 2.0))
             .toDouble();
 
         return Semantics(
@@ -755,7 +803,7 @@ class _VideoScrubBarState extends State<VideoScrubBar> {
                     ),
                   ),
 
-                  // 拖动时的柔和外光晕 + 实体圆点
+                  // 拖动时的柔和白光晕 + 精致实体圆点
                   Positioned(
                     left: thumbX - thumbDiameter / 2,
                     child: AnimatedContainer(
@@ -766,19 +814,13 @@ class _VideoScrubBarState extends State<VideoScrubBar> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         shape: BoxShape.circle,
-                        border: Border.all(
-                          color: active
-                              ? widget.activeColor
-                              : Colors.white.withValues(alpha: 0.9),
-                          width: active ? 2.5 : 1.0,
-                        ),
                         boxShadow: [
                           BoxShadow(
                             color: active
-                                ? widget.activeColor.withValues(alpha: 0.45)
+                                ? widget.activeColor.withValues(alpha: 0.40)
                                 : const Color(0x55000000),
-                            blurRadius: active ? 10 : 4,
-                            spreadRadius: active ? 2 : 0,
+                            blurRadius: active ? 10 : 3,
+                            spreadRadius: active ? 2.5 : 0,
                           ),
                         ],
                       ),
@@ -788,7 +830,7 @@ class _VideoScrubBarState extends State<VideoScrubBar> {
                   // 拖动时浮现在圆点正上方的时间指示胶囊
                   Positioned(
                     left: bubbleLeft,
-                    top: -34,
+                    top: -32,
                     width: bubbleWidth,
                     child: IgnorePointer(
                       child: AnimatedOpacity(

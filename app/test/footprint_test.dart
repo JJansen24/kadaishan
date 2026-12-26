@@ -7,6 +7,7 @@ import 'package:fanpian/data/repositories/trash_bin.dart';
 import 'package:fanpian/data/repositories/progress_store.dart';
 import 'package:fanpian/data/services/region_lookup.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
+import 'package:fanpian/features/footprint/view/footprint_page.dart';
 import 'package:fanpian/features/footprint/widgets/journey_map.dart';
 import 'package:fanpian/features/footprint/widgets/journey_timeline.dart';
 import 'package:fanpian/widgets/media_thumb.dart';
@@ -543,6 +544,97 @@ void main() {
 
     await tester.tap(find.byTooltip('关闭足迹详情'));
     await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('足迹与地图穿云切换全程顶栏稳固在原位且缩放层受 ClipRect 裁剪不穿帮', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    const journeyChannel = MethodChannel('cn.fanpian/index');
+    const pmChannel = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(pmChannel, (call) async {
+      if (call.method == 'requestPermissionExtend' ||
+          call.method == 'getPermissionState') {
+        return 3; // PermissionState.authorized
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(journeyChannel, (call) async {
+      if (call.method == 'page') {
+        final args = call.arguments as Map;
+        if (args['before'] != null) return {'before': null};
+        return {
+          'before': '0',
+          'reused': 1,
+          'items': [
+            {
+              'id': 'p1',
+              'video': false,
+              'created': DateTime(2026, 3, 15).millisecondsSinceEpoch,
+              'modified': 1,
+              'width': 1200,
+              'height': 900,
+              'duration': 0,
+              'orientation': 0,
+              'bytes': 4000,
+              'area': '广东',
+              'caption': '深圳',
+              'lat': 22.55,
+              'lng': 114.05,
+            },
+          ],
+        };
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(journeyChannel, null);
+      messenger.setMockMethodCallHandler(pmChannel, null);
+    });
+
+    await tester.runAsync(loadMapAtlas);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: const Scaffold(
+          body: Padding(
+            // 模拟顶部状态栏 SafeArea 留白（44px）
+            padding: EdgeInsets.only(top: 44),
+            child: FootprintPage(visible: true),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // 确认足迹页已加载并存在 ClipRect 裁剪容器
+    expect(find.byType(ClipRect), findsAtLeastNWidgets(1));
+    final titleDropdown = find.byTooltip('切换足迹与往年');
+    expect(titleDropdown, findsOneWidget);
+    final initialTop = tester.getTopLeft(titleDropdown).dy;
+    expect(initialTop, greaterThanOrEqualTo(44));
+
+    // 点击「地图」触发 1040ms 穿云转场，逐帧采样验证顶栏纹丝不动、绝不冲进状态栏
+    await tester.tap(find.text('地图'));
+    for (final stepMs in [150, 200, 210, 200, 320]) {
+      await tester.pump(Duration(milliseconds: stepMs));
+      final topDuringFlight = tester.getTopLeft(titleDropdown).dy;
+      expect(
+        topDuringFlight,
+        closeTo(initialTop, 0.5),
+        reason: '穿云切换中途顶栏发生了偏移或放大溢出',
+      );
+      expect(topDuringFlight, greaterThanOrEqualTo(44));
+    }
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
