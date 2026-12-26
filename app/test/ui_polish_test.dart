@@ -11,6 +11,7 @@ import 'package:fanpian/data/services/thumb_cache.dart';
 import 'package:fanpian/features/organize/widgets/date_picker_sheet.dart';
 import 'package:fanpian/features/viewer/media_viewer_page.dart';
 import 'package:fanpian/features/viewer/preview_actions.dart';
+import 'package:fanpian/widgets/app_ui.dart';
 
 Uint8List _sampleJpg() =>
     Uint8List.fromList(img.encodeJpg(img.Image(width: 8, height: 8)));
@@ -69,6 +70,55 @@ void main() {
         .setMockMethodCallHandler(roundChannel, null);
   });
 
+  testWidgets('Android 侧滑返回中保持整页原位，取消不退出，确认才关闭', (tester) async {
+    await tester.pumpWidget(_wrap(const Scaffold(body: Text('首页'))));
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const Scaffold(body: Text('预览')),
+    );
+    nav.push(route);
+    await tester.pumpAndSettle();
+    Future<void> back(String method, double progress) async {
+      const channel = SystemChannels.backGesture;
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall(method, {
+            'progress': progress,
+            'swipeEdge': 1,
+            'touchOffset': [760.0, 300.0],
+          }),
+        ),
+        null,
+      );
+      await tester.pump();
+    }
+
+    for (final commit in [false, true]) {
+      await back('startBackGesture', 0);
+      await back('updateBackGestureProgress', .7);
+      expect(route.animation!.value, 1);
+      expect(nav.userGestureInProgress, isFalse);
+      await back(commit ? 'commitBackGesture' : 'cancelBackGesture', 0);
+      await tester.pumpAndSettle();
+      expect(find.text('预览'), commit ? findsNothing : findsOneWidget);
+    }
+  });
+
+  test('切换强调色后深色背景保持纯黑，弹层与卡片使用中性灰', () {
+    final colors = AppColors.dark.copyWithAccent(Colors.orange);
+    final theme = AppTheme.build(colors);
+    expect(theme.scaffoldBackgroundColor, Colors.black);
+    for (final c in [
+      colors.glass,
+      colors.glass2,
+      theme.colorScheme.surfaceContainerHigh,
+    ]) {
+      expect(c.r, c.g);
+      expect(c.g, c.b);
+    }
+  });
+
   testWidgets('预览页日期标签支持单击显隐、双击放大自动隐藏及底部元信息弹窗', (tester) async {
     final item = _item('101');
     thumbCache.put(item.id, 2048, _sampleJpg());
@@ -84,7 +134,7 @@ void main() {
 
     // 默认无缩放状态下展示，且右侧带有小箭头
     expect(infoOpacity().opacity, 1.0);
-    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    expect(find.byType(AppChevron), findsOneWidget);
 
     // 点击日期胶囊，从底部弹出元信息卡片
     await tester.tap(find.byType(MediaInfo));
@@ -129,6 +179,49 @@ void main() {
     await tester.tapAt(center);
     await tester.pumpAndSettle();
     expect(infoOpacity().opacity, 1.0);
+  });
+
+  testWidgets('大图下拉跟手，短拉或取消回弹，松手后才退出', (tester) async {
+    final item = _item('321');
+    thumbCache.put(item.id, 2048, _sampleJpg());
+    await tester.pumpWidget(_wrap(const Scaffold(body: Text('首页'))));
+    openMediaViewer(tester.element(find.text('首页')), item);
+    await tester.pumpAndSettle();
+    final center = tester.getCenter(find.byType(InteractiveViewer));
+    final image = find.byType(Image);
+    final origin = tester.getCenter(image);
+    final drag = await tester.startGesture(center);
+    await drag.moveBy(const Offset(0, 150));
+    await tester.pump();
+    expect(tester.getCenter(image).dy, greaterThan(origin.dy + 90));
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(image), origin);
+    await tester.dragFrom(center, const Offset(0, 32));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(image), origin);
+    final retract = await tester.startGesture(center);
+    await retract.moveBy(const Offset(0, 150));
+    await tester.pump();
+    await retract.moveBy(const Offset(0, -140));
+    await retract.up();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(image), origin);
+
+    Future<void> doubleTapThenPull() async {
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await tester.pumpAndSettle();
+      await tester.dragFrom(center, const Offset(0, 160));
+      await tester.pumpAndSettle();
+    }
+
+    await doubleTapThenPull(); // 放大后只能平移。
+    expect(find.byType(MediaViewerPage), findsOneWidget);
+    await doubleTapThenPull(); // 还原后才允许退出。
+    expect(find.byType(MediaViewerPage), findsNothing);
+    expect(find.text('首页'), findsOneWidget);
   });
 
   testWidgets('相似照片预览采用左右滑动切换', (tester) async {
@@ -187,5 +280,79 @@ void main() {
     expect(picked?.date?.year, yesterday.year);
     expect(picked?.date?.month, yesterday.month);
     expect(picked?.date?.day, yesterday.day);
+  });
+
+  testWidgets('统一悬浮下拉菜单、胶囊开关、筛选标签与确认弹窗交互完整', (tester) async {
+    String selected = 'newest';
+    bool enabled = false;
+    bool? confirmed;
+
+    await tester.pumpWidget(
+      _wrap(
+        StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: Column(
+              children: [
+                AppPillDropdown<String>(
+                  tooltip: '测试下拉',
+                  label: selected == 'newest' ? '最新优先' : '最早优先',
+                  onSelected: (v) => setState(() => selected = v),
+                  options: [
+                    AppMenuOption(
+                      value: 'newest',
+                      label: '最新优先',
+                      selected: selected == 'newest',
+                    ),
+                    AppMenuOption(
+                      value: 'oldest',
+                      label: '最早优先',
+                      selected: selected == 'oldest',
+                    ),
+                  ],
+                ),
+                AppSwitch(
+                  value: enabled,
+                  onChanged: (v) => setState(() => enabled = v),
+                ),
+                AppPillChip(
+                  label: '2026',
+                  selected: enabled,
+                  onTap: () => setState(() => enabled = !enabled),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    confirmed = await showAppConfirmDialog(
+                      context: context,
+                      title: '确认操作？',
+                      message: '这是一个统一风格的弹窗',
+                      icon: Icons.auto_awesome_rounded,
+                      confirmLabel: '确认执行',
+                    );
+                  },
+                  child: const Text('打开弹窗'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byTooltip('测试下拉'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('最早优先'));
+    await tester.pumpAndSettle();
+    expect(selected, 'oldest');
+
+    await tester.tap(find.byType(AppSwitch));
+    await tester.pumpAndSettle();
+    expect(enabled, isTrue);
+
+    await tester.tap(find.text('打开弹窗'));
+    await tester.pumpAndSettle();
+    expect(find.text('确认操作？'), findsOneWidget);
+    await tester.tap(find.text('确认执行'));
+    await tester.pumpAndSettle();
+    expect(confirmed, isTrue);
   });
 }

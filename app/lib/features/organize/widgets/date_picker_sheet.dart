@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../widgets/app_ui.dart';
 
 /// 日期面板结果：返回 null 表示取消；date == null 表示清除日期筛选。
 class DatePickResult {
@@ -297,9 +298,13 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                       onPressed: currentMonthIdx > 0 && !_pickingMonth
                           ? () => _stepMonth(-1)
                           : null,
-                      icon: const Icon(Icons.chevron_left_rounded, size: 22),
-                      color: c.ink,
-                      disabledColor: c.ink3.withValues(alpha: 0.3),
+                      icon: AppChevron(
+                        direction: AppChevronDirection.left,
+                        size: 17,
+                        color: currentMonthIdx > 0 && !_pickingMonth
+                            ? c.ink
+                            : c.ink3.withValues(alpha: 0.3),
+                      ),
                       visualDensity: VisualDensity.compact,
                     ),
                     Expanded(
@@ -328,14 +333,15 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 4),
+                                const SizedBox(width: 5),
                                 AnimatedRotation(
                                   turns: _pickingMonth ? 0.5 : 0,
                                   duration: const Duration(milliseconds: 200),
                                   curve: Curves.easeOutCubic,
-                                  child: Icon(
-                                    Icons.expand_more_rounded,
-                                    size: 19,
+                                  child: AppChevron(
+                                    direction: AppChevronDirection.down,
+                                    size: 15,
+                                    strokeWidth: 2.1,
                                     color: c.accentDeep,
                                   ),
                                 ),
@@ -351,9 +357,13 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                           currentMonthIdx < _maxMonthIndex && !_pickingMonth
                           ? () => _stepMonth(1)
                           : null,
-                      icon: const Icon(Icons.chevron_right_rounded, size: 22),
-                      color: c.ink,
-                      disabledColor: c.ink3.withValues(alpha: 0.3),
+                      icon: AppChevron(
+                        direction: AppChevronDirection.right,
+                        size: 17,
+                        color: currentMonthIdx < _maxMonthIndex && !_pickingMonth
+                            ? c.ink
+                            : c.ink3.withValues(alpha: 0.3),
+                      ),
                       visualDensity: VisualDensity.compact,
                     ),
                   ],

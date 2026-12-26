@@ -1,5 +1,6 @@
-import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show VelocityTracker, kTouchSlop;
 import 'package:flutter/services.dart';
 
 import '../../../data/repositories/media_repository.dart';
@@ -18,6 +19,8 @@ import '../../viewer/motion_badge.dart';
 
 enum SwipeDecision { delete, keep, favorite }
 
+double _swipeLimit(Size size) => (size.shortestSide * .19).clamp(56.0, 108.0);
+
 /// 参考 photoo SwipeIntentResolver。回拉优先，快速甩动也需要最小行程。
 SwipeDecision? resolveSwipe(
   Offset travel,
@@ -26,7 +29,7 @@ SwipeDecision? resolveSwipe(
   bool rightFavorite = false,
 }) {
   if (travel.dy > travel.dx.abs()) return null;
-  final threshold = (size.shortestSide * .19).clamp(56.0, 108.0);
+  final threshold = _swipeLimit(size);
   bool passes(double distance, double speed, double limit) =>
       speed >= -150 && (distance > limit || (distance > 28 && speed > 450));
   final horizontal = passes(
@@ -73,24 +76,23 @@ class SwipeCardStackState extends State<SwipeCardStack>
   late final AnimationController _ctrl = AnimationController(vsync: this)
     ..addListener(_tick);
   Offset _from = Offset.zero, _to = Offset.zero;
-  bool _copying = false, _tray = false, _consumed = false;
+  bool _choosing = false, _copying = false, _tray = false, _consumed = false;
   Offset? _start;
-  Offset _finger = Offset.zero;
-  int? _target;
-  Timer? _hover;
+  VelocityTracker? _velocity;
+  int? _pointer, _target;
+  Offset? _landing;
+  late final _motion = Listenable.merge([_drag, _ctrl]);
   Future<List<AlbumItem>>? _pending;
   List<AlbumItem> _albums = [];
-  bool get busy => _ctrl.isAnimating || _copying || _tray;
+  bool get busy => _ctrl.isAnimating || _choosing || _copying || _tray;
 
   Future<List<AlbumItem>> _loadAlbums() => _pending ??= MediaRepository()
       .loadAlbums()
       .then((items) {
         if (mounted) {
           setState(() => _albums = items);
-          if (_tray && _start != null && context.size != null) {
-            _hover?.cancel();
-            _target = null;
-            _move(_finger, context.size!);
+          if (_tray && _pointer != null && context.size != null) {
+            _target = _hit(_start! + _drag.value, context.size!);
           }
         }
         return items;
@@ -101,70 +103,136 @@ class SwipeCardStackState extends State<SwipeCardStack>
       });
 
   double _height(Size size) => (size.width * .22).clamp(76.0, 98.0);
+  // 从按下点到相簿上沿的可用行程决定缩放速度，回拉沿原路径复原。
+  double _progress(Offset delta, Size size) {
+    if (!_tray) return 0;
+    final travel = (size.height - _height(size) - _start!.dy).clamp(
+      72.0,
+      math.max(72.0, size.height * .4),
+    );
+    final t = ((delta.dy - 12) / (travel - 12)).clamp(0.0, 1.0);
+    // 靠近相簿时允许沿相簿栏横移；离开后按当前方向逐渐恢复卡片。
+    final edge = _start!.dy + delta.dy - (size.height - _height(size) - 44);
+    final vertical = ((delta.dy - delta.dx.abs() * .8) / (travel * .22)).clamp(
+      0.0,
+      1.0,
+    );
+    final nearTray =
+        (edge / 32).clamp(0.0, 1.0) * ((delta.dy - 24) / 32).clamp(0.0, 1.0);
+    return t * t * (3 - 2 * t) * math.max(vertical, nearTray);
+  }
+
+  int get _slots => _albums.length.clamp(0, 4) + 1;
+
+  int? _hit(Offset point, Size size) {
+    if (_progress(point - _start!, size) < .75 ||
+        point.dy < size.height - _height(size) - 12 ||
+        point.dy > size.height + 16 ||
+        point.dx < 0 ||
+        point.dx >= size.width) {
+      return null;
+    }
+    return (point.dx / size.width * _slots).floor();
+  }
+
   void _move(Offset point, Size size) {
     if (_start == null || _copying || _ctrl.isAnimating) return;
     final delta = point - _start!;
-    final threshold = (size.height * .105).clamp(44.0, 78.0);
-    if (!_tray) {
-      if (_consumed ||
-          delta.dy < threshold ||
-          delta.dy < delta.dx.abs() * 1.2) {
-        return;
-      }
-      _consumed = true;
+    if (!_consumed && delta.distance <= kTouchSlop) return;
+    _consumed = true;
+    if (_tray &&
+        (_progress(delta, size) == 0 ||
+            (delta.dy < 48 && delta.dx.abs() > delta.dy * 1.25))) {
+      setState(() {
+        _tray = false;
+        _target = null;
+      });
+    } else if (!_tray &&
+        delta.dy > kTouchSlop &&
+        delta.dy > delta.dx.abs() * 1.15) {
       _loadAlbums();
       setState(() => _tray = true);
     }
-    if (delta.dy < threshold * .45) {
-      _clear();
-      setState(() {});
-      return;
-    }
-    _finger = point;
-    final last = _albums.length.clamp(0, 4);
-    final inside =
-        point.dy >= size.height - _height(size) - 32 &&
-        point.dy <= size.height + 20 &&
-        point.dx >= 0 &&
-        point.dx < size.width;
-    final target = inside ? (point.dx / size.width * (last + 1)).floor() : null;
+    _drag.value = delta;
+    if (!_tray) return;
+    final target = _hit(point, size);
     if (target != _target) {
       _target = target;
-      _hover?.cancel();
       if (target != null && Preference.haptics.read(context)) {
         HapticFeedback.selectionClick();
       }
-      if (target == last) {
-        _hover = Timer(
-          const Duration(milliseconds: 150),
-          () => _drop(more: true),
-        );
-      }
     }
-    _drag.value = delta;
   }
 
   void _clear() {
+    _velocity = null;
+    _pointer = null;
     _start = null;
     _tray = false;
     _target = null;
-    _hover?.cancel();
+    _landing = null;
     _drag.value = Offset.zero;
   }
 
-  Future<void> _drop({bool more = false}) async {
-    if (!_tray && !more || _copying) return;
+  Future<void> _release(Size size, Offset? point) async {
+    // 整理和归档共用同一串指针事件，切换方向时不丢失位移或重复提交。
+    if (point != null && _consumed) _move(point, size);
+    _pointer = null;
+    final speed = _velocity?.getVelocity().pixelsPerSecond ?? Offset.zero;
+    _velocity = null;
+    if (!_tray) {
+      _start = null;
+      if (_consumed) {
+        await trigger(
+          point == null
+              ? null
+              : resolveSwipe(
+                  _drag.value,
+                  speed,
+                  size,
+                  rightFavorite: widget.rightFavorite,
+                ),
+        );
+      }
+      return;
+    }
+    // 悬停只高亮，抬指时重新判定落点。
+    final target = point == null ? null : _hit(point, size);
     final current = widget.current;
-    final target = _target;
-    final showAll = more || target == _albums.length.clamp(0, 4);
-    setState(_clear);
-    if (current == null || target == null && !showAll) return;
-    setState(() => _copying = true);
+    final showAll = target == _slots - 1;
+    final selected = target == null || showAll ? null : _albums[target];
+    _target = target;
+    _from = _drag.value;
+    _to = Offset.zero;
+    if (target != null) {
+      _landing = Offset(
+        (target + .5) * size.width / _slots,
+        size.height - _height(size) * .42,
+      );
+    }
+    _ctrl.duration = Duration(milliseconds: target == null ? 210 : 260);
+    try {
+      await _ctrl.forward(from: 0).orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted) return;
+    if (current == null || current != widget.current || target == null) {
+      setState(_clear);
+      return;
+    }
+    if (showAll) {
+      setState(() {
+        _clear();
+        _choosing = true;
+      });
+    }
     try {
       final album = showAll
           ? await chooseAlbum(context, _loadAlbums())
-          : _albums[target!];
+          : selected;
       if (album == null || !mounted || current != widget.current) return;
+      setState(() => _copying = true);
       final added = await const MethodChannel('cn.fanpian/archive')
           .invokeMethod<bool>('copy', {'id': current.id, 'album': album.id});
       if (!mounted) return;
@@ -190,11 +258,18 @@ class SwipeCardStackState extends State<SwipeCardStack>
         ).showSnackBar(const SnackBar(content: Text('此文件夹无法写入，请换个相簿。原件已保留')));
       }
     } finally {
-      if (mounted) setState(() => _copying = false);
+      if (mounted) {
+        setState(() {
+          _choosing = false;
+          _copying = false;
+          _clear();
+        });
+      }
     }
   }
 
   void _tick() {
+    if (_landing != null) return;
     final t = Curves.easeOutCubic.transform(_ctrl.value);
     _drag.value = Offset.lerp(_from, _to, t)!;
   }
@@ -214,7 +289,6 @@ class SwipeCardStackState extends State<SwipeCardStack>
 
   @override
   void dispose() {
-    _hover?.cancel();
     _ctrl.dispose();
     _drag.dispose();
     super.dispose();
@@ -253,7 +327,6 @@ class SwipeCardStackState extends State<SwipeCardStack>
     final fit = Preference.fullCard.enabled(context)
         ? BoxFit.contain
         : BoxFit.cover;
-    final c = context.c;
     return LayoutBuilder(
       builder: (context, box) {
         final size = box.biggest;
@@ -270,48 +343,41 @@ class SwipeCardStackState extends State<SwipeCardStack>
         return Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) {
-            if (!busy) {
+            // 回弹期间可立即开始下一次操作，已经松手提交的动画不能中断。
+            if (_ctrl.isAnimating && _to == Offset.zero && _landing == null) {
+              setState(cancelMotion);
+            }
+            if (!busy && _pointer == null) {
+              _velocity = VelocityTracker.withKind(e.kind)
+                ..addPosition(e.timeStamp, e.localPosition);
+              _pointer = e.pointer;
               _start = e.localPosition;
               _consumed = false;
             }
           },
-          onPointerMove: (e) => _move(e.localPosition, size),
-          onPointerUp: (_) {
-            _start = null;
-            if (_tray) _drop();
+          onPointerMove: (e) {
+            if (e.pointer != _pointer) return;
+            _velocity?.addPosition(e.timeStamp, e.localPosition);
+            _move(e.localPosition, size);
           },
-          onPointerCancel: (_) {
-            if (_tray) setState(_clear);
-            _start = null;
+          onPointerUp: (e) {
+            if (e.pointer != _pointer) return;
+            _velocity?.addPosition(e.timeStamp, e.localPosition);
+            _release(size, e.localPosition);
+          },
+          onPointerCancel: (e) {
+            if (e.pointer == _pointer) _release(size, null);
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
               if (!busy && !_consumed) widget.onTapCard?.call();
             },
-            onPanUpdate: (d) {
-              if (!busy && !_consumed) _drag.value += d.delta;
-            },
-            onPanCancel: () {
-              if (!_consumed) trigger(null);
-            },
-            onPanEnd: (d) {
-              if (!_consumed) {
-                trigger(
-                  resolveSwipe(
-                    _drag.value,
-                    d.velocity.pixelsPerSecond,
-                    size,
-                    rightFavorite: widget.rightFavorite,
-                  ),
-                );
-              }
-            },
-            child: ValueListenableBuilder(
-              valueListenable: _drag,
+            child: ListenableBuilder(
+              listenable: _motion,
               child: RepaintBoundary(
                 child: TickerMode(
-                  enabled: !_tray,
+                  enabled: !_tray && !_choosing,
                   child: SizedBox(
                     width: width,
                     height: height,
@@ -319,79 +385,99 @@ class SwipeCardStackState extends State<SwipeCardStack>
                   ),
                 ),
               ),
-              builder: (_, offset, photo) {
-                final up = -offset.dy > offset.dx.abs();
-                final deleting = !up && offset.dx < 0;
-                final favorite = !deleting && up != widget.rightFavorite;
-                final hint =
-                    showHints &&
-                    offset.distance > 18 &&
-                    offset.dy < offset.dx.abs();
+              builder: (_, photo) {
+                final offset = _drag.value;
                 final trayHeight = _height(size);
-                final scale = (110 / width).clamp(.18, .52);
-                final center = Offset(
-                  _finger.dx.clamp(56.0, size.width - 56),
-                  (_finger.dy - 72).clamp(
-                    0.0,
-                    (size.height - trayHeight - height * scale / 2 - 42).clamp(
-                      0.0,
-                      size.height,
-                    ),
-                  ),
+                final progress = _progress(offset, size);
+                final small = math
+                    .min(110 / width, 142 / height)
+                    .clamp(.12, .55);
+                final finger = (_start ?? Offset.zero) + offset;
+                final inset = math.min(size.width / 2, width * small / 2);
+                final thumbCenter = Offset(
+                  finger.dx.clamp(inset, size.width - inset),
+                  size.height - trayHeight - height * small / 2 - 42,
                 );
+                final origin = size.center(Offset.zero);
+                final center = Offset.lerp(
+                  origin + Offset(offset.dx, offset.dy * (1 - progress)),
+                  thumbCenter,
+                  progress,
+                )!;
+                final landing = _landing == null
+                    ? 0.0
+                    : Curves.easeInOutCubic.transform(_ctrl.value);
+                final position = Offset.lerp(
+                  center,
+                  _landing ?? center,
+                  landing,
+                )!;
+                final scale =
+                    (1 - (1 - small) * progress) * (1 - .85 * landing);
+                final reveal =
+                    Curves.easeOut.transform(progress) *
+                    (_landing == null
+                        ? 1.0
+                        : 1 - const Interval(.76, 1).transform(_ctrl.value));
                 return Stack(
                   alignment: Alignment.center,
                   clipBehavior: Clip.none,
                   children: [
-                    Positioned.fill(
-                      child: Center(
-                        child: Transform.translate(
-                          offset: _tray
-                              ? center - size.center(Offset.zero)
-                              : offset,
-                          child: Transform.rotate(
-                            angle: _tray
-                                ? 0
-                                : (offset.dx / size.width).clamp(-1.0, 1.0) *
-                                      .13,
-                            child: Transform.scale(
-                              scale: _tray ? scale : 1,
-                              child: photo,
-                            ),
+                    if (showHints && !_tray && offset != Offset.zero)
+                      Positioned.fill(
+                        key: const ValueKey('swipeHint'),
+                        child: IgnorePointer(
+                          child: _SwipeHint(
+                            offset: offset,
+                            size: size,
+                            photoHeight: height,
+                            rightFavorite: widget.rightFavorite,
+                            exit: _ctrl.isAnimating && _to != Offset.zero
+                                ? _ctrl.value
+                                : 0,
                           ),
                         ),
                       ),
-                    ),
                     if (_tray)
                       Positioned(
                         left: 0,
                         right: 0,
                         bottom: 0,
-                        child: AlbumTray(
-                          albums: _albums,
-                          active: _target,
-                          height: trayHeight,
-                        ),
-                      ),
-                    if (!_tray && hint)
-                      Positioned(
-                        top: 24,
-                        child: Chip(
-                          backgroundColor: deleting ? c.danger : c.accent,
-                          side: BorderSide.none,
-                          label: Text(
-                            deleting
-                                ? '待删'
-                                : favorite
-                                ? '收藏'
-                                : '保留',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: deleting ? Colors.white : c.accentText,
+                        child: Transform.translate(
+                          offset: Offset(0, (1 - reveal) * trayHeight * .7),
+                          child: Opacity(
+                            opacity: reveal,
+                            child: AlbumTray(
+                              albums: _albums,
+                              active: _target,
+                              height: trayHeight,
                             ),
                           ),
                         ),
                       ),
+                    Positioned.fill(
+                      child: Center(
+                        child: Transform.translate(
+                          offset: position - origin,
+                          child: Transform.rotate(
+                            angle:
+                                (1 - progress) *
+                                (offset.dx / size.width).clamp(-1.0, 1.0) *
+                                .13,
+                            child: Transform.scale(
+                              scale: scale,
+                              child: Opacity(
+                                opacity: (1 - landing * landing).clamp(
+                                  0.0,
+                                  1.0,
+                                ),
+                                child: photo,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                     if (_copying) const CircularProgressIndicator(),
                   ],
                 );
@@ -400,6 +486,125 @@ class SwipeCardStackState extends State<SwipeCardStack>
           ),
         );
       },
+    );
+  }
+}
+
+/// 随手势在卡片让出的空隙中显现。圆环直接跟随距离，回拉时同步退回。
+class _SwipeHint extends StatelessWidget {
+  const _SwipeHint({
+    required this.offset,
+    required this.size,
+    required this.photoHeight,
+    required this.rightFavorite,
+    required this.exit,
+  });
+
+  final Offset offset;
+  final Size size;
+  final double photoHeight, exit;
+  final bool rightFavorite;
+
+  @override
+  Widget build(BuildContext context) {
+    final horizontal = offset.dx.abs();
+    final up = -offset.dy > horizontal;
+    final distance = up ? -offset.dy : horizontal;
+    if (distance < 8 || offset.dy >= horizontal) return const SizedBox.shrink();
+
+    final limit = _swipeLimit(size) * (up ? .88 : 1);
+    final fraction = (distance / limit).clamp(0.0, 1.0);
+    final appear = const Interval(
+      .12,
+      .8,
+      curve: Curves.easeOut,
+    ).transform(fraction);
+    final fill = const Interval(
+      .8,
+      1,
+      curve: Curves.easeInOut,
+    ).transform(fraction);
+    final c = context.c;
+    final (label, outline, solid, color) = !up && offset.dx < 0
+        ? ('待删', Icons.delete_outline_rounded, Icons.delete_rounded, c.danger)
+        : up != rightFavorite
+        ? (
+            '收藏',
+            Icons.favorite_border_rounded,
+            Icons.favorite_rounded,
+            c.favorite,
+          )
+        : ('保留', Icons.check_rounded, Icons.check_rounded, c.positive);
+
+    final inset = math.min(distance / 2, 48.0);
+    final center = up
+        ? Offset(
+            size.width / 2,
+            (size.height + photoHeight) / 2 +
+                math.min((size.height - photoHeight) / 4, 56.0) -
+                inset,
+          )
+        : Offset(
+            offset.dx < 0 ? size.width - inset : inset,
+            size.height / 2 + offset.dy * .25,
+          );
+    final scale = math.min(distance / 55, 1.0) * (.9 + .1 * fill);
+    final mark = Stack(
+      alignment: Alignment.center,
+      children: [
+        Positioned.fill(
+          child: CircularProgressIndicator(
+            value: fraction,
+            strokeCap: StrokeCap.round,
+            strokeWidth: 2.2,
+            backgroundColor: color.withValues(alpha: .13),
+            color: color,
+          ),
+        ),
+        if (outline == solid)
+          Icon(solid, color: color, size: 26)
+        else ...[
+          if (fill < 1)
+            Opacity(
+              opacity: 1 - fill,
+              child: Icon(outline, color: color, size: 24),
+            ),
+          if (fill > 0)
+            Opacity(
+              opacity: fill,
+              child: Icon(solid, color: color, size: 24),
+            ),
+        ],
+      ],
+    );
+    return Center(
+      child: Transform.translate(
+        offset: center - size.center(Offset.zero),
+        child: Transform.scale(
+          scale: scale,
+          child: Opacity(
+            opacity: appear * (1 - Curves.easeIn.transform(exit)),
+            child: Semantics(
+              label: label,
+              excludeSemantics: true,
+              child: Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      color.withValues(alpha: .09 + .09 * fill),
+                      color.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+                child: mark,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

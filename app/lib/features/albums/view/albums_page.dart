@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/media_repository.dart';
 import '../../../data/repositories/progress_store.dart';
+import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
 import 'album_browser.dart';
@@ -122,35 +123,24 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
   }
 
   Future<void> _folderActions(AlbumItem album) async {
-    final organize = await showModalBottomSheet<bool>(
+    final organize = await showAppActionSheet<bool>(
       context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(
-                album.displayName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text('${album.count} 项'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('浏览相簿'),
-              onTap: () => Navigator.pop(ctx, false),
-            ),
-            ListTile(
-              leading: const Icon(Icons.style_outlined),
-              title: const Text('整理此相簿'),
-              onTap: () => Navigator.pop(ctx, true),
-            ),
-          ],
+      title: album.displayName,
+      subtitle: '${album.count} 项',
+      options: const [
+        AppMenuOption(
+          value: false,
+          label: '浏览相簿',
+          subtitle: '查看并管理此相簿中的照片与视频',
+          icon: Icons.photo_library_outlined,
         ),
-      ),
+        AppMenuOption(
+          value: true,
+          label: '整理此相簿',
+          subtitle: '进入卡片滑流快速筛选',
+          icon: Icons.style_outlined,
+        ),
+      ],
     );
     if (!mounted || organize == null) return;
     if (organize) {
@@ -197,47 +187,28 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '相簿',
-                            style: AppText.h1Small(c).copyWith(
-                              fontSize: 30,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: .5,
-                            ),
+                    AppTitleDropdown<MediaFilter>(
+                      tooltip: '浏览所有媒体',
+                      title: '相簿',
+                      fontSize: 30,
+                      onSelected: (filter) => _browse(filter: filter),
+                      options: [
+                        for (final filter in [
+                          MediaFilter.all,
+                          MediaFilter.photo,
+                          MediaFilter.video,
+                        ])
+                          AppMenuOption(
+                            value: filter,
+                            label: filter == MediaFilter.all
+                                ? '全部项目'
+                                : filter.label,
+                            icon: switch (filter) {
+                              MediaFilter.photo => Icons.photo_outlined,
+                              MediaFilter.video => Icons.videocam_outlined,
+                              _ => Icons.photo_library_outlined,
+                            },
                           ),
-                        ),
-                        const SizedBox(width: 7),
-                        PopupMenuButton<MediaFilter>(
-                          tooltip: '浏览所有媒体',
-                          onSelected: (filter) => _browse(filter: filter),
-                          itemBuilder: (_) => [
-                            for (final filter in [
-                              MediaFilter.all,
-                              MediaFilter.photo,
-                              MediaFilter.video,
-                            ])
-                              PopupMenuItem(
-                                value: filter,
-                                child: Text(
-                                  filter == MediaFilter.all
-                                      ? '全部项目'
-                                      : filter.label,
-                                ),
-                              ),
-                          ],
-                          child: CircleAvatar(
-                            radius: 15,
-                            backgroundColor: c.ink,
-                            child: Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              color: c.paper,
-                              size: 22,
-                            ),
-                          ),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 4),

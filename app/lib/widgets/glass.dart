@@ -58,16 +58,19 @@ class PaperBackground extends StatelessWidget {
     final c = context.c;
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(c.accent.withValues(alpha: 0.09), c.paper),
-            c.paper,
-            c.paper2,
-          ],
-          stops: const [0, 0.40, 1],
-        ),
+        color: c.paper,
+        gradient: context.isDark
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(c.accent.withValues(alpha: 0.09), c.paper),
+                  c.paper,
+                  c.paper2,
+                ],
+                stops: const [0, 0.40, 1],
+              ),
       ),
       child: child,
     );
@@ -157,14 +160,16 @@ class PageHeader extends StatelessWidget {
 class GlassIconButton extends StatelessWidget {
   const GlassIconButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.child,
     this.size = 42,
     this.tooltip,
     this.iconSize = 20,
     this.onTap,
-  });
+  }) : assert(icon != null || child != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final Widget? child;
   final double size;
   final double iconSize;
   final String? tooltip;
@@ -176,7 +181,7 @@ class GlassIconButton extends StatelessWidget {
     return IconButton(
       onPressed: onTap,
       tooltip: tooltip,
-      icon: Icon(icon, size: iconSize),
+      icon: child ?? Icon(icon, size: iconSize),
       style: IconButton.styleFrom(
         minimumSize: Size.square(size),
         fixedSize: Size.square(size),

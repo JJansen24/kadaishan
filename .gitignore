@@ -28,10 +28,11 @@ app/android/app/release/
 *.iml
 *.iws
 
-# ---------- 签名 ----------
+# ---------- 签名与本地部署配置 ----------
 *.jks
 *.keystore
 *.p12
+setup/deploy.local.json
 
 # ---------- 系统 ----------
 .DS_Store

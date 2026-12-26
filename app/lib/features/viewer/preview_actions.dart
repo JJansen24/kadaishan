@@ -10,6 +10,7 @@ import '../../data/repositories/footprint_repository.dart';
 import '../../data/repositories/media_repository.dart';
 import '../../data/repositories/progress_store.dart';
 import '../../data/repositories/trash_bin.dart';
+import '../../widgets/app_ui.dart';
 
 class PreviewLibrary extends InheritedWidget {
   const PreviewLibrary({
@@ -25,7 +26,8 @@ class PreviewLibrary extends InheritedWidget {
 }
 
 class MediaInfo extends StatefulWidget {
-  const MediaInfo(this.item, {super.key});
+  const MediaInfo(this.item, {super.key, this.beforeOpen});
+  final VoidCallback? beforeOpen;
   final MediaItem item;
   @override
   State<MediaInfo> createState() => _MediaInfoState();
@@ -48,7 +50,7 @@ class _MediaInfoState extends State<MediaInfo> {
 
   Future<void> _readSize() async {
     _size = null;
-    if (item.sizeBytes != null) return;
+    if ((item.sizeBytes ?? 0) > 0) return;
     final id = item.id;
     final sizes = await MediaRepository().fileSizes([id]);
     if (mounted && item.id == id && sizes[id] != null) {
@@ -74,6 +76,7 @@ class _MediaInfoState extends State<MediaInfo> {
   }
 
   void _openDetails(BuildContext context) {
+    widget.beforeOpen?.call();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -81,7 +84,7 @@ class _MediaInfoState extends State<MediaInfo> {
       barrierColor: Colors.black26,
       builder: (_) => _MediaDetailsSheet(
         item: item,
-        initialBytes: item.sizeBytes ?? _size,
+        initialBytes: _size ?? item.sizeBytes,
         ageLabel: age(item.createdAt),
       ),
     );
@@ -90,7 +93,7 @@ class _MediaInfoState extends State<MediaInfo> {
   @override
   Widget build(BuildContext context) {
     final d = item.createdAt;
-    final bytes = item.sizeBytes ?? _size ?? 0;
+    final bytes = _size ?? item.sizeBytes ?? 0;
     return Material(
       color: Colors.black45,
       shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
@@ -111,11 +114,12 @@ class _MediaInfoState extends State<MediaInfo> {
                   fontFeatures: AppText.tnum,
                 ),
               ),
-              const SizedBox(width: 2),
-              const Icon(
-                Icons.chevron_right_rounded,
+              const SizedBox(width: 3),
+              const AppChevron(
+                direction: AppChevronDirection.right,
                 color: Colors.white70,
-                size: 16,
+                size: 13,
+                strokeWidth: 2.0,
               ),
             ],
           ),
@@ -147,7 +151,7 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
   String? _mime;
   String? _camera;
   String? _location;
-  int? _bytes;
+  int? _bytes, _durationMs, _width, _height;
   bool _loadingLocation = true;
 
   @override
@@ -179,6 +183,9 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
           final b = (raw['bytes'] as num?)?.toInt();
           if (b != null && b > 0) _bytes = b;
           _mime = raw['mime'] as String?;
+          _durationMs = (raw['duration'] as num?)?.toInt();
+          _width = (raw['width'] as num?)?.toInt();
+          _height = (raw['height'] as num?)?.toInt();
           _camera = raw['camera'] as String?;
           _location = place;
           _loadingLocation = false;
@@ -212,19 +219,30 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
     if (mime.contains('/')) {
       final sub = mime.split('/').last.toUpperCase();
       if (sub == 'JPEG') return 'JPG';
+      if (sub == 'QUICKTIME') return 'MOV';
       return sub;
     }
     return widget.item.isVideo ? 'VIDEO' : 'IMAGE';
   }
 
+  String _videoQuality() {
+    final w = _width ?? widget.item.width;
+    final h = _height ?? widget.item.height;
+    final short = w < h ? w : h;
+    final long = w > h ? w : h;
+    if (short <= 0) return '未知';
+    if (long >= 7680 && short >= 4320) return '8K';
+    if (long >= 3840 && short >= 2160) return '4K';
+    return '${short}p';
+  }
+
   String _resolutionLabel() {
-    final w = widget.item.width;
-    final h = widget.item.height;
+    final w = _width ?? widget.item.width;
+    final h = _height ?? widget.item.height;
     if (w <= 0 || h <= 0) return '未知';
+    if (widget.item.isVideo) return '$w × $h';
     final mp = (w * h) / 1000000.0;
-    final mpText = mp >= 1
-        ? '${mp.round()} MP'
-        : '${mp.toStringAsFixed(1)} MP';
+    final mpText = mp >= 1 ? '${mp.round()} MP' : '${mp.toStringAsFixed(1)} MP';
     return '$w × $h · $mpText';
   }
 
@@ -238,11 +256,13 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
         ? _title!
         : (item.isVideo ? '视频' : '照片');
 
+    final ms = _durationMs ?? item.durationMs;
+    final duration = ms > 0 ? mediaDuration(ms) : '未知';
     final rows = <(String, String)>[
+      if (item.isVideo) ('时长', duration),
       ('分辨率', _resolutionLabel()),
       if (bytes > 0) ('文件大小', formatBytes(bytes)),
-      if (item.isVideo && item.durationMs > 0)
-        ('时长', mediaDuration(item.durationMs)),
+
       ('格式', _formatType()),
       if (_camera != null && _camera!.isNotEmpty) ('设备', _camera!),
       ('文件名', fileName),
@@ -327,18 +347,12 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
           Row(
             children: [
               if (_location != null) ...[
-                Icon(
-                  Icons.location_on_outlined,
-                  size: 15,
-                  color: c.ink2,
-                ),
+                Icon(Icons.location_on_outlined, size: 15, color: c.ink2),
                 const SizedBox(width: 4),
               ],
               Expanded(
                 child: Text(
-                  _loadingLocation
-                      ? '正在读取位置信息…'
-                      : (_location ?? '无位置信息'),
+                  _loadingLocation ? '正在读取位置信息…' : (_location ?? '无位置信息'),
                   style: TextStyle(
                     fontSize: 13.5,
                     color: c.ink2,
@@ -349,6 +363,53 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
             ],
           ),
           const SizedBox(height: 16),
+          if (item.isVideo) ...[
+            Row(
+              children: [
+                for (final fact in [
+                  ('时长', duration),
+                  ('分辨率', _videoQuality()),
+                  ('格式', _formatType()),
+                ]) ...[
+                  if (fact.$1 != '时长') const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 10,
+                        horizontal: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cardSurface,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Column(
+                        children: [
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              fact.$2,
+                              style: TextStyle(
+                                fontSize: 17,
+                                color: c.ink,
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: AppText.tnum,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            fact.$1,
+                            style: TextStyle(fontSize: 12, color: c.ink2),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
           Container(
             decoration: BoxDecoration(
               color: cardSurface,
@@ -386,8 +447,6 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
                           child: Text(
                             rows[i].$2,
                             textAlign: TextAlign.right,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                             style: AppText.num(
                               TextStyle(
                                 fontSize: 14,
@@ -422,7 +481,7 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        child: panel,
+        child: SingleChildScrollView(child: panel),
       ),
     );
   }
@@ -533,7 +592,7 @@ class _PreviewActionsState extends State<PreviewActions> {
                 }
                 if (mounted) setState(() => _favorite = !_favorite);
               }),
-              color: _favorite ? Colors.redAccent : Colors.white,
+              color: _favorite ? context.c.favorite : Colors.white,
             ),
             action(
               '分享',

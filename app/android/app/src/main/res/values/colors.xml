@@ -2,7 +2,7 @@
 <resources>
     <!-- 与 AppColors.light.paper / AppColors.dark.paper 保持一致，避免启动页与首帧底色跳变 -->
     <color name="paper">#F7F8F4</color>
-    <color name="paper_dark">#101A18</color>
+    <color name="paper_dark">#000000</color>
     <!-- Matches squircle bottom — margin ring stays quiet, not a light halo -->
     <color name="icon_mint">#1A6145</color>
 </resources>

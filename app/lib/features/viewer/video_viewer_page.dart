@@ -1,5 +1,3 @@
-import 'preview_actions.dart';
-
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +7,8 @@ import '../../core/user_preferences.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../widgets/media_thumb.dart';
+import 'preview_actions.dart';
+import 'pull_to_close.dart';
 
 /// 每次只为明确点开的本地视频创建播放器。列表与隐藏卡片只展示封面。
 class VideoViewerPage extends StatefulWidget {
@@ -17,8 +17,10 @@ class VideoViewerPage extends StatefulWidget {
     required this.item,
     this.onDelete,
     this.onKeep,
+    this.position,
   });
   final MediaItem item;
+  final String? position;
   final VoidCallback? onDelete, onKeep;
 
   @override
@@ -95,97 +97,109 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     super.dispose();
   }
 
+  // 角标和画面共用同一个内容矩形，横屏和竖屏都不把黑边算进去。
+  Widget _frame(double ratio, Widget content) => PullToClose(
+    child: Center(
+      child: AspectRatio(
+        aspectRatio: ratio.isFinite && ratio > 0 ? ratio : 1,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            content,
+            Positioned(
+              right: 14,
+              left: 14,
+              top: 12,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: MediaInfo(
+                    widget.item,
+                    beforeOpen: () => _player?.pause(),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final player = _player;
     final c = context.c;
-    final date = widget.item.createdAt;
     return Scaffold(
-      backgroundColor: const Color(0xff081210),
+      backgroundColor: Colors.black,
       body: SafeArea(
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                children: [
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '${date.year} 年 ${date.month} 月 ${date.day} 日',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '${widget.item.width} × ${widget.item.height}',
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-              ),
-            ),
             Expanded(
               child: player == null || !player.value.isInitialized
-                  ? Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        MediaThumb(
-                          item: widget.item,
-                          size: MediaViewSize.fullscreen(context),
-                          fit: BoxFit.contain,
-                          showVideoBadge: false,
-                        ),
-                        const ColoredBox(color: Colors.black45),
-                        Center(
-                          child: _failed
-                              ? _retry()
-                              : CircularProgressIndicator(color: c.accent),
-                        ),
-                      ],
+                  ? _frame(
+                      widget.item.aspectRatio,
+                      Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          MediaThumb(
+                            item: widget.item,
+                            size: MediaViewSize.fullscreen(context),
+                            fit: BoxFit.contain,
+                            showVideoBadge: false,
+                          ),
+                          const ColoredBox(color: Colors.black45),
+                          Center(
+                            child: _failed
+                                ? _retry()
+                                : CircularProgressIndicator(color: c.accent),
+                          ),
+                        ],
+                      ),
                     )
                   : ValueListenableBuilder(
                       valueListenable: player,
-                      child: Center(
-                        child: AspectRatio(
-                          aspectRatio: player.value.aspectRatio,
-                          child: VideoPlayer(player),
-                        ),
-                      ),
+                      child: VideoPlayer(player),
                       builder: (context, value, video) {
-                        if (value.hasError) return Center(child: _retry());
+                        if (value.hasError) {
+                          return _frame(
+                            widget.item.aspectRatio,
+                            Center(child: _retry()),
+                          );
+                        }
                         return Column(
                           children: [
                             Expanded(
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () => _toggle(player),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    video!,
-                                    if (value.isBuffering)
-                                      Center(
-                                        child: CircularProgressIndicator(
-                                          color: c.accent,
-                                        ),
-                                      )
-                                    else if (!value.isPlaying)
-                                      const Center(
-                                        child: CircleAvatar(
-                                          radius: 30,
-                                          backgroundColor: Colors.black54,
-                                          child: Icon(
-                                            Icons.play_arrow_rounded,
-                                            color: Colors.white,
-                                            size: 40,
+                                child: _frame(
+                                  value.aspectRatio,
+                                  Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      video!,
+                                      if (value.isBuffering)
+                                        Center(
+                                          child: CircularProgressIndicator(
+                                            color: c.accent,
+                                          ),
+                                        )
+                                      else if (!value.isPlaying)
+                                        const Center(
+                                          child: CircleAvatar(
+                                            radius: 30,
+                                            backgroundColor: Colors.black54,
+                                            child: Icon(
+                                              Icons.play_arrow_rounded,
+                                              color: Colors.white,
+                                              size: 40,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -198,6 +212,11 @@ class _VideoViewerPageState extends State<VideoViewerPage>
                       },
                     ),
             ),
+            if (widget.position != null)
+              Text(
+                widget.position!,
+                style: const TextStyle(color: Colors.white),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: PreviewActions(

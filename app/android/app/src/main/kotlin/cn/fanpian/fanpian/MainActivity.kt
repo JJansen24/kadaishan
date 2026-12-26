@@ -83,13 +83,14 @@ class MainActivity : FlutterActivity() {
             messenger.makeBackgroundTaskQueue()
         )
         channel.setMethodCallHandler { call, result ->
-            if (call.method !in setOf("read", "albums", "browse", "storage", "sizes", "details")) {
+            if (call.method !in setOf("read", "albums", "browse", "storage", "sizes", "details", "onThisDay")) {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             try {
                 val start = SystemClock.elapsedRealtime()
                 val items = when (call.method) {
+                    "onThisDay" -> readOnThisDay(call)
                     "details" -> {
                         result.success(mediaDetails(call))
                         return@setMethodCallHandler
@@ -283,6 +284,36 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    // 扫描媒体库中历年同月同日拍摄的照片和视频，只对命中行构造返回对象。
+    private fun readOnThisDay(call: MethodCall): List<Map<String, Any?>> {
+        val targetMonth = (call.argument<Int>("month") ?: return emptyList()).coerceIn(1, 12)
+        val targetDay = (call.argument<Int>("day") ?: return emptyList()).coerceIn(1, 31)
+        val cal = java.util.Calendar.getInstance()
+        val uri = MediaStore.Files.getContentUri("external")
+        val rows = mutableListOf<Map<String, Any?>>()
+        contentResolver.query(
+            uri,
+            columns,
+            "media_type IN (1,3) AND _size > 0",
+            null,
+            "_id DESC"
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val taken = c.getLong(5)
+                val ts = if (taken > 0) taken else c.getLong(6) * 1000
+                if (ts <= 0) continue
+                cal.timeInMillis = ts
+                if (cal.get(java.util.Calendar.MONTH) + 1 == targetMonth &&
+                    cal.get(java.util.Calendar.DAY_OF_MONTH) == targetDay
+                ) {
+                    rows.add(row(c))
+                }
+            }
+        }
+        rows.sortByDescending { (it["created"] as Long?) ?: 0L }
+        return rows
+    }
+
     // 按系统媒体库的 bucket_id 聚合，名称相同的不同文件夹保留各自的 ID。
     private fun readAlbums(): List<Map<String, Any?>> {
         val counts = linkedMapOf<String, Int>()
@@ -333,11 +364,27 @@ class MainActivity : FlutterActivity() {
         for (r in rows) {
             val previous = saved[r["id"]]
             val version = "${r["modified"]}:${r["bytes"]}:${r["created"]}:${r["video"]}"
-            if (previous == null || previous[0] != version) {
-                items.add(r + ("version" to version))
+            // 升级坐标索引与纠偏算法时，仅重查有定位的旧记录，无 GPS 记录继续免重扫复用。
+            val placeVersion = "geo3:$version"
+            val noGps = previous != null && previous[1].isEmpty() &&
+                (previous[0] == version || previous[0] == "city2:$version" || previous[0] == placeVersion)
+            if (previous == null || (!noGps && previous[0] != placeVersion)) {
+                items.add(r + ("version" to placeVersion))
             } else {
                 reused++
-                if (previous[1].isNotEmpty()) items.add(r + mapOf("area" to previous[1], "caption" to previous[2]))
+                if (previous[1].isNotEmpty()) {
+                    val lat = previous.getOrNull(3)?.toDoubleOrNull()
+                    val lng = previous.getOrNull(4)?.toDoubleOrNull()
+                    val extra = mutableMapOf<String, Any?>(
+                        "area" to previous[1],
+                        "caption" to previous[2],
+                    )
+                    if (lat != null && lng != null) {
+                        extra["lat"] = lat
+                        extra["lng"] = lng
+                    }
+                    items.add(r + extra)
+                }
             }
         }
         return mapOf("items" to items, "before" to rows.lastOrNull()?.get("id"), "reused" to reused)
@@ -369,11 +416,29 @@ class MainActivity : FlutterActivity() {
         val uri = ContentUris.withAppendedId(base, numId)
         val original = if (Build.VERSION.SDK_INT >= 29) MediaStore.setRequireOriginal(uri) else uri
         try {
-            contentResolver.openFileDescriptor(original, "r")?.use { fd ->
+            val descriptor = try {
+                contentResolver.openFileDescriptor(original, "r")
+            } catch (e: Exception) {
+                // 未授权原始位置时，仍可从普通视频流读取时长和画面尺寸。
+                if (!video || original == uri) throw e
+                contentResolver.openFileDescriptor(uri, "r")
+            }
+            descriptor?.use { fd ->
                 if (video) {
                     val media = MediaMetadataRetriever()
                     try {
                         media.setDataSource(fd.fileDescriptor)
+                        fun number(key: Int) = media.extractMetadata(key)?.toIntOrNull()
+                        number(MediaMetadataRetriever.METADATA_KEY_DURATION)?.takeIf { it > 0 }?.let {
+                            out["duration"] = it
+                        }
+                        val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                        val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                        if (w != null && h != null && w > 0 && h > 0) {
+                            val rotated = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) in listOf(90, 270)
+                            out["width"] = if (rotated) h else w
+                            out["height"] = if (rotated) w else h
+                        }
                         val raw = media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
                         val values = raw?.let { isoLocation.find(it)?.groupValues }
                         if (values != null) {

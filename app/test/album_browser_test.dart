@@ -16,6 +16,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'similarity_test.dart' show makePhoto;
+
 MediaItem _media(int i) => MediaItem.fromAsset(
   AssetEntity(
     id: '$i',
@@ -113,7 +115,16 @@ void main() {
     matching: find.byType(MediaThumb),
   );
   testWidgets('轻触只浏览，瀑布流按短列填充，预览不带整理动作', (tester) async {
+    const pm = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(pm, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(pm, null));
     final repo = _Repo();
+    addTearDown(thumbCache.clear);
+    for (final id in [0, 1, repo.pageSize - 1, repo.pageSize]) {
+      thumbCache.put('$id', 2048, makePhoto());
+    }
     await open(tester, repo);
     expect(repo.requests, [('007', MediaFilter.all, 0)]);
     expect(
@@ -131,6 +142,16 @@ void main() {
     final page = tester.widget<MediaViewerPage>(find.byType(MediaViewerPage));
     expect(page.onKeep, isNull);
     expect(page.onDelete, isNull);
+    final pager = find.byType(PageView);
+    await tester.drag(pager, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 10000'), findsOneWidget);
+    tester.widget<PageView>(pager).controller!.jumpToPage(repo.pageSize - 1);
+    await tester.pumpAndSettle();
+    expect(repo.requests, contains(('007', MediaFilter.all, 1)));
+    await tester.drag(pager, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('${repo.pageSize + 1} / 10000'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(AlbumBrowser), findsOneWidget);

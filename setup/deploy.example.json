@@ -1,0 +1,8 @@
+{
+  "sshHost": "fanpian-deploy",
+  "remoteSiteDir": "/opt/gateway_nginx-public-V1/WebFiles/fanpian",
+  "apkPrefix": "FanPian",
+  "apkPath": "app/build/app/outputs/flutter-apk/app-release.apk",
+  "localWebDir": "../fanpian-site",
+  "postCommand": ""
+}

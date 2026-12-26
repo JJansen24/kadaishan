@@ -150,7 +150,11 @@ class _RootShellState extends State<RootShell> {
       else
         const SizedBox.shrink(),
       if (_visited.contains(2))
-        FootprintPage(visible: _index == 2)
+        FootprintPage(
+          visible: _index == 2,
+          onCommit: (ids) =>
+              _organizeKey.currentState!.controller.commitDelete(ids),
+        )
       else
         const SizedBox.shrink(),
       if (_visited.contains(3))

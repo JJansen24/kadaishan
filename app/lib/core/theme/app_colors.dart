@@ -33,6 +33,10 @@ class AppColors {
   final Color accentDeep;
   final Color accentText;
   final Color danger;
+  Color get positive => paper.computeLuminance() < .3
+      ? const Color(0xFF57D998)
+      : const Color(0xFF119763);
+  Color get favorite => const Color(0xFFE65389);
   final Color shadow;
 
   static const light = AppColors(
@@ -52,19 +56,19 @@ class AppColors {
   );
 
   static const dark = AppColors(
-    paper: Color(0xFF101A18),
-    paper2: Color(0xFF101A18),
-    ink: Color(0xFFF2F5F3),
-    ink2: Color(0xBD_F2F5F3),
-    ink3: Color(0xAB_F2F5F3),
-    glass: Color(0xFF_1E2D29),
-    glass2: Color(0xFF_23342F),
-    glassLine: Color(0x1F_FFFFFF),
+    paper: Colors.black,
+    paper2: Color(0xFF121212),
+    ink: Color(0xFFF5F5F5),
+    ink2: Color(0xFFBCBCBC),
+    ink3: Color(0xFF969696),
+    glass: Color(0xFF1C1C1C),
+    glass2: Color(0xFF292929),
+    glassLine: Color(0x1FFFFFFF),
     accent: Color(0xFF6CE0B4),
     accentDeep: Color(0xFF6CE0B4),
-    accentText: Color(0xFF03241A),
-    danger: Color(0xFFD34D55),
-    shadow: Color(0xBF_000000),
+    accentText: Colors.black,
+    danger: Color(0xFFFF6565),
+    shadow: Color(0xBF000000),
   );
 
   AppColors copyWithAccent(Color accent) => AppColors(

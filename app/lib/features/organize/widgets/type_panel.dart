@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
+import '../../../widgets/app_ui.dart';
 import '../../../widgets/media_thumb.dart';
 import '../organize_controller.dart';
 import 'date_picker_sheet.dart';
@@ -288,52 +289,75 @@ class _TypePanelState extends State<TypePanel> {
                   value: _limit.toDouble(),
                   onChanged: (v) => setState(() => _limit = v.round()),
                 ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: PopupMenuButton<int>(
-                        onSelected: (v) => setState(() {
-                          _days = v;
-                          _day = null;
-                        }),
-                        itemBuilder: (_) => [
-                          for (final e in OrganizeController.periods.entries)
-                            PopupMenuItem(value: e.key, child: Text(e.value)),
-                        ],
-                        child: Center(
-                          child: Text(
-                            _day == null
-                                ? '${OrganizeController.periods[_days]} ⌄'
-                                : '指定日期 ⌄',
-                            style: AppText.sub(c),
-                          ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: AppPillDropdown<int>(
+                          tooltip: '筛选时间范围',
+                          label: _day == null
+                              ? OrganizeController.periods[_days]!
+                              : '指定日期',
+                          highlighted: _days > 0 || _day != null,
+                          onSelected: (v) => setState(() {
+                            _days = v;
+                            _day = null;
+                          }),
+                          options: [
+                            for (final e in OrganizeController.periods.entries)
+                              AppMenuOption(
+                                value: e.key,
+                                label: e.value,
+                                icon: Icons.schedule_rounded,
+                                selected: _day == null && e.key == _days,
+                              ),
+                          ],
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: PopupMenuButton<SortMode>(
-                        onSelected: (v) => setState(() => _sort = v),
-                        itemBuilder: (_) => [
-                          for (final s in SortMode.values)
-                            PopupMenuItem(value: s, child: Text(s.label)),
-                        ],
-                        child: Center(
-                          child: Text(
-                            '${_sort.label} ⌄',
-                            style: AppText.sub(c),
-                          ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: AppPillDropdown<SortMode>(
+                          tooltip: '排序方式',
+                          label: _sort.label,
+                          highlighted: _sort != SortMode.newest,
+                          onSelected: (v) => setState(() => _sort = v),
+                          options: [
+                            for (final s in SortMode.values)
+                              AppMenuOption(
+                                value: s,
+                                label: s.label,
+                                icon: switch (s) {
+                                  SortMode.newest => Icons.south_rounded,
+                                  SortMode.oldest => Icons.north_rounded,
+                                  SortMode.largest =>
+                                    Icons.data_usage_rounded,
+                                  SortMode.random => Icons.shuffle_rounded,
+                                },
+                                selected: s == _sort,
+                              ),
+                          ],
                         ),
                       ),
-                    ),
-                    FilledButton(
-                      onPressed: () => _apply(),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: c.accent,
-                        foregroundColor: c.accentText,
+                      const Spacer(),
+                      FilledButton(
+                        onPressed: () => _apply(),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: c.accent,
+                          foregroundColor: c.accentText,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 10,
+                          ),
+                          shape: const StadiumBorder(),
+                        ),
+                        child: const Text(
+                          '完成',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
                       ),
-                      child: const Text('完成'),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             );

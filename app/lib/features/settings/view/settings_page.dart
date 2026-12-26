@@ -7,6 +7,7 @@ import '../../../core/user_preferences.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/progress_store.dart';
 import '../../../data/services/media_permission_service.dart';
+import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
 import 'cleanup_card.dart';
 
@@ -66,25 +67,24 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Future<void> _order() async {
-    final choice = await showModalBottomSheet<SortMode>(
+    final choice = await showAppActionSheet<SortMode>(
       context: context,
-      showDragHandle: true,
-      backgroundColor: context.c.glass,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final mode in SortMode.values)
-              ListTile(
-                title: Text(mode.label),
-                trailing: mode == _sort
-                    ? Icon(Icons.check_rounded, color: context.c.accentDeep)
-                    : null,
-                onTap: () => Navigator.pop(context, mode),
-              ),
-          ],
-        ),
-      ),
+      title: '展示顺序',
+      subtitle: '决定整理流中照片和视频出现的先后顺序',
+      options: [
+        for (final mode in SortMode.values)
+          AppMenuOption(
+            value: mode,
+            label: mode.label,
+            icon: switch (mode) {
+              SortMode.newest => Icons.south_rounded,
+              SortMode.oldest => Icons.north_rounded,
+              SortMode.largest => Icons.data_usage_rounded,
+              SortMode.random => Icons.shuffle_rounded,
+            },
+            selected: mode == _sort,
+          ),
+      ],
     );
     if (mounted && choice != null) _change(() => _sort = choice);
   }
@@ -157,8 +157,20 @@ class _SettingsPageState extends State<SettingsPage>
   Widget _value(String text) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Text(text, style: TextStyle(color: context.c.ink2, fontSize: 14)),
-      Icon(Icons.chevron_right_rounded, size: 19, color: context.c.ink3),
+      Text(
+        text,
+        style: TextStyle(
+          color: context.c.ink2,
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      const SizedBox(width: 4),
+      AppChevron(
+        direction: AppChevronDirection.right,
+        size: 15,
+        color: context.c.ink3,
+      ),
     ],
   );
 
@@ -171,11 +183,7 @@ class _SettingsPageState extends State<SettingsPage>
     name,
     hint: hint,
     onTap: () => onChanged(!active),
-    trailing: Switch.adaptive(
-      value: active,
-      onChanged: onChanged,
-      activeTrackColor: context.c.accent,
-    ),
+    trailing: AppSwitch(value: active, onChanged: onChanged),
   );
 
   Widget _option(Preference key, String label, {String? hint}) => _toggle(
@@ -317,32 +325,59 @@ class _SettingsPageState extends State<SettingsPage>
                         ]),
                         _group('外观', [
                           Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Row(
-                              children: [
-                                for (final (mode, name) in const [
-                                  (ThemeMode.light, '浅色'),
-                                  (ThemeMode.dark, '深色'),
-                                  (ThemeMode.system, '跟随系统'),
-                                ])
-                                  Expanded(
-                                    child: TextButton(
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 12,
+                            padding: const EdgeInsets.all(12),
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: c.paper2,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Row(
+                                children: [
+                                  for (final (mode, name) in const [
+                                    (ThemeMode.light, '浅色'),
+                                    (ThemeMode.dark, '深色'),
+                                    (ThemeMode.system, '跟随系统'),
+                                  ])
+                                    Expanded(
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => t.setMode(mode),
+                                        child: AnimatedContainer(
+                                          duration: const Duration(
+                                            milliseconds: 180,
+                                          ),
+                                          curve: Curves.easeOutCubic,
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: t.mode == mode
+                                                ? c.accent
+                                                : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                          child: Center(
+                                            child: Text(
+                                              name,
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: t.mode == mode
+                                                    ? FontWeight.w800
+                                                    : FontWeight.w600,
+                                                color: t.mode == mode
+                                                    ? c.accentText
+                                                    : c.ink2,
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                        foregroundColor: t.mode == mode
-                                            ? c.accentText
-                                            : c.ink2,
-                                        backgroundColor: t.mode == mode
-                                            ? c.accent
-                                            : Colors.transparent,
                                       ),
-                                      onPressed: () => t.setMode(mode),
-                                      child: Text(name),
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                           _row(
@@ -391,7 +426,7 @@ class _SettingsPageState extends State<SettingsPage>
                         Padding(
                           padding: const EdgeInsets.only(top: 24),
                           child: Text(
-                            '翻篇  1.0.6',
+                            '翻篇  1.0.13',
                             textAlign: TextAlign.center,
                             style: AppText.sub(c),
                           ),

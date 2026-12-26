@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/similar_repository.dart';
 import '../../../data/repositories/trash_bin.dart';
+import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
 
@@ -181,10 +182,15 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
   Future<void> _deleteSelected([SimilarGroupView? group]) async {
     final items = _selected(group == null ? _shown : [group]);
     if (items.isEmpty) return;
-    final ok = await showDialog<bool>(
+    final ok = await showAppConfirmDialog(
       context: context,
-      builder: (_) =>
-          _ConfirmDialog(count: items.length, mb: _bytes(items) / (1 << 20)),
+      title: '清理 ${items.length} 张相似照片？',
+      message:
+          '约可释放 ${(_bytes(items) / (1 << 20)).toStringAsFixed(1)} MB\n它们会先进入待删箱，7 天内可还原',
+      icon: Icons.auto_awesome_rounded,
+      cancelLabel: '取消',
+      confirmLabel: '清理',
+      destructive: true,
     );
     if (!mounted || ok != true) return;
 
@@ -278,11 +284,10 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
                 ])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      showCheckmark: false,
+                    child: AppPillChip(
                       selected: _year == year,
-                      label: Text(year?.toString() ?? '全部'),
-                      onSelected: (_) => setState(() => _year = year),
+                      label: year?.toString() ?? '全部',
+                      onTap: () => setState(() => _year = year),
                     ),
                   ),
               ],
@@ -755,97 +760,6 @@ class _Action extends StatelessWidget {
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ConfirmDialog extends StatelessWidget {
-  const _ConfirmDialog({required this.count, required this.mb});
-  final int count;
-  final double mb;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: c.paper,
-          borderRadius: BorderRadius.circular(26),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.auto_awesome_rounded, size: 38, color: c.accentDeep),
-            const SizedBox(height: 16),
-            Text(
-              '清理 $count 张相似照片？',
-              style: AppText.h1Small(c).copyWith(fontSize: 19),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '约可释放 ${mb.toStringAsFixed(1)} MB\n它们会先进入待删箱，7 天内可还原',
-              style: AppText.sub(c),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 22),
-            Row(
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(context, false),
-                    child: Container(
-                      height: 48,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(15),
-                        color: c.glass2,
-                        border: Border.all(color: c.glassLine),
-                      ),
-                      child: Center(
-                        child: Text(
-                          '取消',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: c.ink2,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(context, true),
-                    child: Container(
-                      height: 48,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(15),
-                        gradient: LinearGradient(
-                          colors: [const Color(0xFFFF8497), c.danger],
-                        ),
-                      ),
-                      child: const Center(
-                        child: Text(
-                          '清理',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
         ),
       ),
     );

@@ -10,6 +10,13 @@ class AppTheme {
     final base = isDark ? ThemeData.dark() : ThemeData.light();
 
     return base.copyWith(
+      // Android 仅在系统确认返回后开始过渡，避免拖动时把整页缩成悬浮卡片。
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: {
+          ...base.pageTransitionsTheme.builders,
+          TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(),
+        },
+      ),
       scaffoldBackgroundColor: c.paper,
       canvasColor: c.paper,
       colorScheme:
@@ -20,11 +27,79 @@ class AppTheme {
             primary: c.accentDeep,
             onPrimary: isDark ? c.accentText : Colors.white,
             surface: c.paper,
+            surfaceDim: isDark ? c.paper : null,
+            surfaceBright: isDark ? const Color(0xFF373737) : null,
+            surfaceContainerLowest: isDark ? c.paper : null,
+            surfaceContainerLow: isDark ? c.paper2 : null,
+            surfaceContainer: isDark ? c.glass : null,
+            surfaceContainerHigh: isDark ? c.glass2 : null,
+            surfaceContainerHighest: isDark ? const Color(0xFF333333) : null,
+            onSurface: isDark ? c.ink : null,
+            onSurfaceVariant: isDark ? c.ink2 : null,
+            outline: isDark ? c.ink3 : null,
+            outlineVariant: isDark ? const Color(0xFF404040) : null,
+            surfaceTint: isDark ? Colors.transparent : null,
             error: c.danger,
           ),
 
+      applyElevationOverlayColor: isDark
+          ? false
+          : base.applyElevationOverlayColor,
+      dividerColor: isDark ? c.glassLine : base.dividerColor,
       extensions: [AppThemeExt(c)],
       textTheme: base.textTheme.apply(bodyColor: c.ink, displayColor: c.ink),
+      sliderTheme: SliderThemeData(
+        trackHeight: 4.5,
+        activeTrackColor: c.accentDeep,
+        inactiveTrackColor: c.ink.withValues(alpha: isDark ? 0.16 : 0.10),
+        thumbColor: Colors.white,
+        overlayColor: c.accent.withValues(alpha: 0.18),
+        thumbShape: const RoundSliderThumbShape(
+          enabledThumbRadius: 9,
+          elevation: 2.5,
+          pressedElevation: 4,
+        ),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+        trackShape: const RoundedRectSliderTrackShape(),
+        tickMarkShape: SliderTickMarkShape.noTickMark,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: isDark ? const Color(0xFF26302D) : c.ink,
+        contentTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        elevation: 6,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: c.glass,
+        elevation: 12,
+        shadowColor: c.shadow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: c.glassLine),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: c.glass,
+        elevation: 14,
+        shadowColor: c.shadow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(26),
+          side: BorderSide(color: c.glassLine),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: c.glass,
+        modalBackgroundColor: Colors.transparent,
+        dragHandleColor: c.ink3.withValues(alpha: 0.35),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,

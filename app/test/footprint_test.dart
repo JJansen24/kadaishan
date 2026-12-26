@@ -3,10 +3,16 @@ import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/models/media_item.dart';
 import 'package:fanpian/data/repositories/footprint_repository.dart';
+import 'package:fanpian/data/repositories/trash_bin.dart';
+import 'package:fanpian/data/repositories/progress_store.dart';
 import 'package:fanpian/data/services/region_lookup.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
+import 'package:fanpian/features/footprint/widgets/journey_map.dart';
 import 'package:fanpian/features/footprint/widgets/journey_timeline.dart';
 import 'package:fanpian/widgets/media_thumb.dart';
+import 'package:fanpian/features/viewer/preview_actions.dart';
+import 'package:fanpian/features/viewer/video_viewer_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -176,7 +182,28 @@ void main() {
     expect(regions.last.total, 1);
   });
 
+  test('定位到州和直辖市区县，邻近深圳的东莞照片单独分组', () async {
+    final places = await lookupPlaces([
+      (25.61, 100.27),
+      (25.04, 102.71),
+      (30.05, 101.96),
+      (23.02, 113.75),
+      (39.96, 116.30),
+    ]);
+    expect(places.map((p) => p.city), ['大理', '昆明', '甘孜', '东莞', '海淀区']);
+    expect(
+      await FootprintRepository.describeLocation(23.02, 113.75),
+      '广东 · 东莞',
+    );
+  });
+
   testWidgets('窄屏足迹左右交替，滚动后可打开地区相册', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const pm = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(pm, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(pm, null));
     tester.view.physicalSize = const Size(320, 580);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -202,8 +229,12 @@ void main() {
           lastVisit: items.last.createdAt,
         ),
     ];
+    final bin = TrashBin();
+    await bin.load();
     await tester.pumpWidget(
       MaterialApp(
+        builder: (_, child) =>
+            PreviewLibrary(trash: bin, changed: () {}, child: child!),
         theme: AppTheme.build(AppColors.dark),
         home: Scaffold(
           body: JourneyTimeline(regions: regions, onRefresh: () async {}),
@@ -219,23 +250,169 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('青海'));
     await tester.pumpAndSettle();
-    expect(find.text('全部'), findsOneWidget);
-    expect(find.text('图片'), findsOneWidget);
-    expect(find.text('视频'), findsOneWidget);
-    final tiles = find.byType(MediaThumb);
+    expect(find.text('2 条回忆'), findsOneWidget);
+    expect(find.text('全部'), findsNWidgets(2));
+    expect(find.text('青海的春天'), findsOneWidget);
+    final sheet = find.byType(BottomSheet);
+    final tiles = find.descendant(of: sheet, matching: find.byType(MediaThumb));
+    Future<void> filter(String name) async {
+      await tester.tap(find.byTooltip('筛选照片和视频'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> place(String name) async {
+      await tester.tap(find.descendant(of: sheet, matching: find.text(name)));
+      await tester.pumpAndSettle();
+    }
+
     expect(tiles, findsNWidgets(2));
     expect(
       tester.getSize(tiles.at(0)).height,
       greaterThan(tester.getSize(tiles.at(1)).height),
     );
-    await tester.tap(find.text('视频'));
+    await tester.tap(tiles.first);
     await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(-240, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    final frame = tester.getRect(
+      find.descendant(
+        of: find.byType(VideoViewerPage),
+        matching: find.byType(MediaThumb),
+      ),
+    );
+    final badge = tester.getRect(find.byType(MediaInfo));
+    expect(badge.top - frame.top, closeTo(12, .01));
+    expect(frame.right - badge.right, closeTo(14, .01));
+    await tester.drag(find.byType(PageView), const Offset(240, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(find.byType(VideoViewerPage), findsNothing);
+    await tester.drag(find.byType(PageView), const Offset(0, 160));
+    await tester.pumpAndSettle();
+    expect(tiles, findsNWidgets(2));
+    await tester.tap(tiles.last);
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoViewerPage), findsOneWidget);
+    await tester.drag(find.byType(VideoViewerPage), const Offset(0, 160));
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoViewerPage), findsNothing);
+    await filter('1 段视频');
     expect(tiles, findsOneWidget);
     expect(tester.widget<MediaThumb>(tiles).item.isVideo, isTrue);
-    await tester.tap(find.text('图片'));
-    await tester.pumpAndSettle();
+    await filter('1 张照片');
     expect(tiles, findsOneWidget);
     expect(tester.widget<MediaThumb>(tiles).item.isVideo, isFalse);
+    await place('城北');
+    expect(find.text('在城北的那一刻'), findsOneWidget);
+    expect(tiles, findsNothing);
+    await tester.tap(find.text('看看全部回忆'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<MediaThumb>(tiles).item.id, '1');
+    await tester.tap(find.byTooltip('整理当前回忆'));
+    await tester.pumpAndSettle();
+    expect(find.text('还剩 1 条回忆'), findsOneWidget);
+    await tester.tap(find.byTooltip('待删'));
+    await tester.pumpAndSettle();
+    expect(bin.ids, ['1']);
+    await tester.tap(find.text('回到足迹'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<MediaThumb>(tiles).item.id, '1');
+    await place('城南');
+    await tester.tap(find.byTooltip('整理当前回忆'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收藏'));
+    await tester.pumpAndSettle();
+    expect(await FavoriteStore.load(), ['0']);
+    await tester.tap(find.byTooltip('返回足迹详情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭足迹详情'));
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('离线足迹地图可加载矢量边界、飞跃省份并从气泡直达子地点回忆', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(thumbCache.clear);
+    final items = [
+      _item('m1', 10, width: 1200, height: 900),
+      _item('m2', 11, width: 1200, height: 900),
+    ];
+    for (final m in items) {
+      thumbCache.put(m.id, 2048, makePhoto());
+    }
+    final yn = FootprintRegion(
+      name: '云南',
+      items: items,
+      captions: const {'m1': '大理', 'm2': '大理'},
+      photos: 2,
+      videos: 0,
+      coverItems: items,
+      firstVisit: items.first.createdAt,
+      lastVisit: items.last.createdAt,
+    );
+    final bin = TrashBin();
+    await bin.load();
+    await tester.runAsync(loadMapAtlas);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) =>
+            PreviewLibrary(trash: bin, changed: () {}, child: child!),
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(
+          body: JourneyMap(
+            regions: [yn],
+            topInset: 80,
+            offlineOnly: true,
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('云南'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+
+    // 点击省份胶囊平滑飞跃
+    await tester.tap(find.text('云南'));
+    await tester.pumpAndSettle();
+
+    // 点击聚合气泡直接进入云南·大理的详情弹窗
+    await tester.tap(find.text('2'));
+    await tester.pumpAndSettle();
+    expect(find.text('在大理的 2 个瞬间'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('WGS-84 转 GCJ-02 坐标系国内精确纠偏，海外坐标保持原值不偏移', () {
+    // 北京天安门 WGS-84 (39.9087, 116.3975) -> GCJ-02 约 (39.9101, 116.4037)
+    final bj = wgs84ToGcj02(39.9087, 116.3975);
+    expect(bj.$1, closeTo(39.9101, 0.0005));
+    expect(bj.$2, closeTo(116.4037, 0.0005));
+
+    // 上海东方明珠 WGS-84 (31.2397, 121.4998) -> GCJ-02 约 (31.2378, 121.5044)
+    final sh = wgs84ToGcj02(31.2397, 121.4998);
+    expect(sh.$1, closeTo(31.2378, 0.0006));
+    expect(sh.$2, closeTo(121.5044, 0.0006));
+
+    // 海外坐标（巴黎、纽约）绝不误偏
+    expect(wgs84ToGcj02(48.8566, 2.3522), (48.8566, 2.3522));
+    expect(wgs84ToGcj02(40.7128, -74.0060), (40.7128, -74.0060));
+  });
+
+  test('足迹分组保留每张照片原始 GPS 坐标供地图精准落点', () async {
+    final regions = await FootprintRepository().group([
+      (item: _item('hz1', 1), lat: 30.2590, lng: 120.1489), // 杭州西湖
+      (item: _item('hz2', 2), lat: 30.2412, lng: 120.1014), // 杭州灵隐寺
+    ]);
+    expect(regions.single.name, '浙江');
+    expect(regions.single.coordinates['hz1'], (30.2590, 120.1489));
+    expect(regions.single.coordinates['hz2'], (30.2412, 120.1014));
   });
 }

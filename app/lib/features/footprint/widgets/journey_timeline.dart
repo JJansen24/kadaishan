@@ -1,17 +1,24 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/user_preferences.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/footprint_repository.dart';
-import '../../../widgets/media_filter_bar.dart';
+import '../../../widgets/app_ui.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../albums/view/album_layout.dart';
 import '../../viewer/media_viewer_page.dart';
+import '../../viewer/preview_actions.dart';
+import 'journey_review.dart';
 
-const _seals = {
+part 'visit_sheet.dart';
+
+const provinceSeals = {
   '北京': '京',
   '天津': '津',
   '河北': '冀',
@@ -47,13 +54,15 @@ const _seals = {
   '香港': '港',
   '澳门': '澳',
 };
-const _inks = [
+const _seals = provinceSeals;
+const provinceInks = [
   Color(0xff137864),
   Color(0xffae5037),
   Color(0xff356caa),
   Color(0xff865581),
   Color(0xff8d6625),
 ];
+const _inks = provinceInks;
 
 String _month(DateTime date) =>
     '${date.year}.${date.month.toString().padLeft(2, '0')}';
@@ -67,12 +76,18 @@ class JourneyTimeline extends StatelessWidget {
     super.key,
     required this.regions,
     required this.onRefresh,
+    this.onCommit,
   });
   final List<FootprintRegion> regions;
   final Future<void> Function() onRefresh;
+  final Future<int> Function(List<String>)? onCommit;
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    if (regions.isEmpty) return const SizedBox.shrink();
+    final start = regions
+        .map((r) => r.firstVisit)
+        .reduce((a, b) => a.isBefore(b) ? a : b);
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView.builder(
@@ -90,10 +105,7 @@ class JourneyTimeline extends StatelessWidget {
                   children: [
                     Icon(Icons.flight_land_rounded, size: 18, color: c.ink2),
                     const SizedBox(width: 8),
-                    Text(
-                      '旅程始于 ${_month(regions.last.firstVisit)}',
-                      style: AppText.sub(c),
-                    ),
+                    Text('旅程始于 ${_month(start)}', style: AppText.sub(c)),
                   ],
                 ),
               ),
@@ -104,6 +116,8 @@ class JourneyTimeline extends StatelessWidget {
             index: index,
             region: region,
             last: index == regions.length - 1,
+            open: () =>
+                openFootprintVisit(context, region, index, onCommit, onRefresh),
           );
         },
       ),
@@ -112,7 +126,13 @@ class JourneyTimeline extends StatelessWidget {
 }
 
 class _Stop extends StatelessWidget {
-  const _Stop({required this.index, required this.region, required this.last});
+  const _Stop({
+    required this.index,
+    required this.region,
+    required this.last,
+    required this.open,
+  });
+  final VoidCallback open;
   final int index;
   final FootprintRegion region;
   final bool last;
@@ -129,10 +149,6 @@ class _Stop extends StatelessWidget {
     final first = _month(region.firstVisit);
     final lastMonth = _month(region.lastVisit);
     final period = first == lastMonth ? first : '$first — $lastMonth';
-    void open() => Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => _VisitPage(region: region)),
-    );
     return Semantics(
       button: true,
       label: '查看${region.name}的全部回忆',
@@ -356,23 +372,29 @@ class _Print extends StatelessWidget {
                 ),
               Positioned(
                 left: 8,
+                right: 8,
                 bottom: 8,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    child: Text(
-                      caption,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        caption,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
@@ -461,182 +483,4 @@ class _Thread extends CustomPainter {
   @override
   bool shouldRepaint(_Thread oldDelegate) =>
       oldDelegate.color != color || oldDelegate.right != right;
-}
-
-class _VisitPage extends StatefulWidget {
-  const _VisitPage({required this.region});
-  final FootprintRegion region;
-
-  @override
-  State<_VisitPage> createState() => _VisitPageState();
-}
-
-class _VisitPageState extends State<_VisitPage> {
-  final _layouts = <MediaFilter, AlbumLayout>{};
-  final _scrolls = <MediaFilter, ScrollController>{};
-  MediaFilter _filter = MediaFilter.all;
-
-  @override
-  void dispose() {
-    for (final controller in _scrolls.values) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(_VisitPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.region != widget.region) {
-      _filtered.clear();
-      _layouts.clear();
-    }
-  }
-
-  final _filtered = <MediaFilter, List<MediaItem>>{};
-  List<MediaItem> _items(MediaFilter filter) =>
-      _filtered.putIfAbsent(filter, () {
-        final items = widget.region.items;
-        return switch (filter) {
-          MediaFilter.video =>
-            items.where((m) => m.isVideo).toList(growable: false),
-          MediaFilter.photo =>
-            items.where((m) => !m.isVideo).toList(growable: false),
-          _ => items,
-        };
-      });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    final region = widget.region;
-    final items = _items(_filter);
-    final layout = _layouts.putIfAbsent(_filter, AlbumLayout.new);
-    final scroll = _scrolls.putIfAbsent(_filter, ScrollController.new);
-    final bottom = MediaQuery.paddingOf(context).bottom;
-
-    return Scaffold(
-      appBar: AppBar(title: Text(region.name), centerTitle: false),
-      body: SafeArea(
-        top: false,
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(_count(region), style: AppText.sub(c)),
-                  ),
-                ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, box) {
-                      const margin = 15.0;
-                      final width =
-                          (box.maxWidth - margin * 2 - AlbumLayout.gap) / 2;
-                      return CustomScrollView(
-                        key: PageStorageKey('journey-${_filter.name}'),
-                        controller: scroll,
-                        scrollCacheExtent: ScrollCacheExtent.viewport(
-                          DeviceProfile.lowEnd ? .75 : 1.25,
-                        ),
-                        slivers: [
-                          if (items.isEmpty)
-                            SliverFillRemaining(
-                              hasScrollBody: false,
-                              child: Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      _filter == MediaFilter.video
-                                          ? Icons.videocam_outlined
-                                          : Icons.photo_outlined,
-                                      color: c.ink3,
-                                      size: 40,
-                                    ),
-                                    const SizedBox(height: 14),
-                                    Text(
-                                      _filter == MediaFilter.video
-                                          ? '这个地区没有视频'
-                                          : '这个地区没有图片',
-                                      style: AppText.sub(c),
-                                    ),
-                                    const SizedBox(height: 80),
-                                  ],
-                                ),
-                              ),
-                            )
-                          else
-                            SliverPadding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: margin,
-                              ),
-                              sliver: SliverGrid.builder(
-                                gridDelegate: AlbumGridDelegate(layout, items),
-                                itemCount: items.length,
-                                addAutomaticKeepAlives: false,
-                                itemBuilder: (context, index) {
-                                  final item = items[index];
-                                  final tag = 'journey-${item.id}';
-                                  return Semantics(
-                                    label:
-                                        '${item.isVideo ? "视频" : "照片"} ${index + 1}',
-                                    button: true,
-                                    child: GestureDetector(
-                                      onTap: () => openMediaViewer(
-                                        context,
-                                        item,
-                                        heroTag: tag,
-                                      ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(16),
-                                        child: MediaThumb(
-                                          item: item,
-                                          size: DeviceProfile.px(
-                                            width,
-                                            cap: 720,
-                                          ),
-                                          heroTag: tag,
-                                          priority: () =>
-                                              layout.priority(index),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          SliverToBoxAdapter(
-                            child: SizedBox(height: bottom + 96),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-            Positioned(
-              bottom: bottom + 16,
-              left: 16,
-              right: 16,
-              child: Center(
-                child: MediaFilterBar(
-                  value: _filter,
-                  onChanged: (filter) {
-                    if (_filter != filter) {
-                      setState(() => _filter = filter);
-                    }
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

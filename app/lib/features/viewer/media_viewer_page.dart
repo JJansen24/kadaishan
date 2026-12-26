@@ -1,5 +1,3 @@
-import 'preview_actions.dart';
-
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,15 +5,17 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/media_item.dart';
 import '../../data/services/thumb_cache.dart';
 import '../../widgets/media_thumb.dart';
-import 'video_viewer_page.dart';
 import 'motion_badge.dart';
+import 'preview_actions.dart';
+import 'pull_to_close.dart';
+import 'video_viewer_page.dart';
 
 /// 图片查看器 —— 全屏看大图
 ///
 /// 设计要点：
 /// - 入/出双向 Hero 转场，从卡片「长出来」
 /// - 双指缩放 + 双击放大到 2.5x，拖动可平移
-/// - 上滑 / 下滑关闭（符合移动端直觉）
+/// - 原图大小时单指下拉关闭
 /// - 与缩略图不同，这里请求的是**接近屏幕原生分辨率**的图，
 ///   而不是原图 —— 原图 4000px 的解码会瞬间吃掉几十 MB 内存
 class MediaViewerPage extends StatefulWidget {
@@ -51,7 +51,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   bool _zoomed = false;
   bool _chromeVisible = true;
 
-  double _dragY = 0;
+  bool _dragging = false;
 
   @override
   void initState() {
@@ -170,8 +170,6 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       image = Hero(tag: widget.heroTag!, child: image);
     }
 
-    final progress = (_dragY.abs() / 320).clamp(0.0, 1.0);
-
     final screen = MediaQuery.sizeOf(context);
     final asset = widget.item.asset;
     final ratio = asset.orientatedWidth > 0 && asset.orientatedHeight > 0
@@ -183,113 +181,113 @@ class _MediaViewerPageState extends State<MediaViewerPage>
           screen.height,
         ) +
         12;
-    final showChrome = !_zoomed && _chromeVisible && _dragY.abs() < 8;
+    final showChrome = !_zoomed && _chromeVisible && !_dragging;
     return MotionPhotoView(
       fullscreen: true,
       item: widget.item,
       fit: BoxFit.contain,
       child: image,
       builder: (photo, badge) => Scaffold(
-        backgroundColor: Colors.black.withValues(alpha: 0.92 + 0.08 * progress),
-        body: GestureDetector(
-          onVerticalDragUpdate: (d) {
-            if (_zoomed) return; // 放大时让位给平移
-            setState(() => _dragY += d.delta.dy);
-          },
-          onVerticalDragEnd: (_) {
-            if (_dragY.abs() > 110) {
-              Navigator.of(context).maybePop();
-            } else if (_dragY != 0) {
-              setState(() => _dragY = 0);
-            }
-          },
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Transform.translate(
-                  offset: Offset(0, _dragY),
-                  child: Transform.scale(
-                    scale: 1 - progress * 0.18,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _handleSingleTap,
-                      onDoubleTapDown: _toggleZoom,
-                      onDoubleTap: () {},
-                      child: InteractiveViewer(
-                        transformationController: _tc,
-                        panEnabled: _zoomed,
-                        minScale: 1,
-                        maxScale: 4,
-                        child: photo,
-                      ),
-                    ),
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _handleSingleTap,
+                onDoubleTapDown: _toggleZoom,
+                onDoubleTap: () {},
+                child: InteractiveViewer(
+                  transformationController: _tc,
+                  panEnabled: _zoomed,
+                  minScale: 1,
+                  maxScale: 4,
+                  child: PullToClose(
+                    enabled: !_zoomed,
+                    onDragging: (value) => setState(() => _dragging = value),
+                    child: photo,
                   ),
                 ),
               ),
-              Positioned(
-                left: 14,
-                right: 14,
-                top: infoTop,
-                child: IgnorePointer(
-                  ignoring: !showChrome,
-                  child: AnimatedOpacity(
-                    opacity: showChrome ? 1 : 0,
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOut,
-                    child: Row(
-                      children: [badge, const Spacer(), MediaInfo(widget.item)],
-                    ),
+            ),
+            Positioned(
+              left: 14,
+              right: 14,
+              top: infoTop,
+              child: IgnorePointer(
+                ignoring: !showChrome,
+                child: AnimatedOpacity(
+                  opacity: showChrome ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: Row(
+                    children: [badge, const Spacer(), MediaInfo(widget.item)],
                   ),
                 ),
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: MediaQuery.paddingOf(context).bottom + 14,
-                child: IgnorePointer(
-                  ignoring: !showChrome,
-                  child: AnimatedOpacity(
-                    opacity: showChrome ? 1 : 0,
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOut,
-                    child: Column(
-                      children: [
-                        if (widget.position != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text(
-                              widget.position!,
-                              style: const TextStyle(color: Colors.white),
-                            ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: MediaQuery.paddingOf(context).bottom + 14,
+              child: IgnorePointer(
+                ignoring: !showChrome,
+                child: AnimatedOpacity(
+                  opacity: showChrome ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: Column(
+                    children: [
+                      if (widget.position != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            widget.position!,
+                            style: const TextStyle(color: Colors.white),
                           ),
-                        PreviewActions(
-                          item: widget.item,
-                          onDelete: widget.onDelete,
-                          onKeep: widget.onKeep,
                         ),
-                      ],
-                    ),
+                      PreviewActions(
+                        item: widget.item,
+                        onDelete: widget.onDelete,
+                        onKeep: widget.onKeep,
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// 仅构建相邻页面，放大后横向手势由照片接管。
-class SimilarViewer extends StatefulWidget {
-  const SimilarViewer({super.key, required this.items, required this.initial});
-  final List<MediaItem> items;
-  final int initial;
-  @override
-  State<SimilarViewer> createState() => _SimilarViewerState();
+class SimilarViewer extends MediaPager {
+  const SimilarViewer({super.key, required super.items, required super.initial})
+    : super(heroPrefix: 'similar');
 }
 
-class _SimilarViewerState extends State<SimilarViewer> {
+/// 按列表当前筛选顺序浏览，放大后横向手势由照片接管。
+class MediaPager extends StatefulWidget {
+  const MediaPager({
+    super.key,
+    required this.items,
+    required this.initial,
+    required this.heroPrefix,
+    this.total,
+    this.onChanged,
+  });
+  final List<MediaItem> items;
+  final int initial;
+  final String heroPrefix;
+  final int? total;
+  final ValueChanged<int>? onChanged;
+  @override
+  State<MediaPager> createState() => _MediaPagerState();
+}
+
+class _MediaPagerState extends State<MediaPager> {
   late int _index = widget.initial;
   late final _pages = PageController(initialPage: _index);
   bool _zoomed = false;
@@ -307,23 +305,42 @@ class _SimilarViewerState extends State<SimilarViewer> {
       scrollDirection: Axis.horizontal,
       itemCount: widget.items.length,
       physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-      onPageChanged: (i) => setState(() {
-        _index = i;
-        _zoomed = false;
-      }),
-      itemBuilder: (_, i) => TickerMode(
-        enabled: i == _index,
-        child: MediaViewerPage(
-          item: widget.items[i],
-          position: '${i + 1} / ${widget.items.length}',
-          heroTag: i == _index ? 'similar-${widget.items[i].id}' : null,
-          onZoom: (v) {
-            if (mounted && _index == i && _zoomed != v) {
-              setState(() => _zoomed = v);
-            }
-          },
-        ),
-      ),
+      onPageChanged: (i) {
+        setState(() {
+          _index = i;
+          _zoomed = false;
+        });
+        widget.onChanged?.call(i);
+      },
+      itemBuilder: (context, i) {
+        final item = widget.items[i];
+        final active = i == _index;
+        final position = '${i + 1} / ${widget.total ?? widget.items.length}';
+        if (item.isVideo) {
+          // 邻页只显示封面，滑出当前页即释放播放器，避免相邻视频同时出声。
+          return active
+              ? VideoViewerPage(item: item, position: position)
+              : MediaThumb(
+                  item: item,
+                  size: MediaViewSize.fullscreen(context),
+                  fit: BoxFit.contain,
+                  showVideoBadge: false,
+                );
+        }
+        return TickerMode(
+          enabled: active,
+          child: MediaViewerPage(
+            item: item,
+            position: position,
+            heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
+            onZoom: (v) {
+              if (mounted && _index == i && _zoomed != v) {
+                setState(() => _zoomed = v);
+              }
+            },
+          ),
+        );
+      },
     ),
   );
 }

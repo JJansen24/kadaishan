@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 仅用于拉取公开地图底图瓦片（不上传任何相册或个人坐标） -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- ================= 相册读取权限 =================
          Android 13 (API 33)+ : READ_MEDIA_IMAGES + READ_MEDIA_VIDEO 必须同时声明
                                  （官方文档明确：请求图片也要两个都写）

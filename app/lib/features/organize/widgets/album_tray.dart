@@ -27,7 +27,7 @@ class AlbumTray extends StatelessWidget {
           active == null
               ? '拖到相簿 · 上移取消'
               : active == count
-              ? '更多相簿'
+              ? '松开查看更多相簿'
               : '松开复制到「${albums[active!].displayName}」',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -40,57 +40,62 @@ class AlbumTray extends StatelessWidget {
             children: [
               for (int i = 0; i <= count; i++)
                 Expanded(
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 100),
-                    margin: EdgeInsets.fromLTRB(
-                      2,
-                      i == active ? 0 : 6,
-                      2,
-                      i == active ? 6 : 0,
-                    ),
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(15),
-                      color: c.glass,
-                      border: Border.all(
-                        color: i == active ? c.accentDeep : c.glassLine,
-                        width: 2,
+                  child: AnimatedScale(
+                    scale: i == active ? 1.06 : 1,
+                    curve: Curves.easeOutCubic,
+                    duration: const Duration(milliseconds: 130),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 100),
+                      margin: EdgeInsets.fromLTRB(
+                        2,
+                        i == active ? 0 : 6,
+                        2,
+                        i == active ? 6 : 0,
                       ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          i == count ? '更多' : albums[i].displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: c.ink,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(15),
+                        color: c.glass,
+                        border: Border.all(
+                          color: i == active ? c.accentDeep : c.glassLine,
+                          width: 2,
                         ),
-                        const SizedBox(height: 4),
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: SizedBox.expand(
-                              child: i < count && albums[i].cover != null
-                                  ? MediaThumb(
-                                      item: albums[i].cover!,
-                                      size: 180,
-                                    )
-                                  : ColoredBox(
-                                      color: c.paper2,
-                                      child: Icon(
-                                        Icons.add_rounded,
-                                        color: c.ink2,
-                                      ),
-                                    ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            i == count ? '更多' : albums[i].displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: c.ink,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: SizedBox.expand(
+                                child: i < count && albums[i].cover != null
+                                    ? MediaThumb(
+                                        item: albums[i].cover!,
+                                        size: 180,
+                                      )
+                                    : ColoredBox(
+                                        color: c.paper2,
+                                        child: Icon(
+                                          Icons.add_rounded,
+                                          color: c.ink2,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -148,13 +153,24 @@ Future<AlbumItem?> chooseAlbum(
                       onChanged: (s) =>
                           update(() => search = s.trim().toLowerCase()),
                       decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search),
+                        prefixIcon: const Icon(Icons.search_rounded),
                         hintText: '搜索相簿',
                         filled: true,
                         fillColor: c.glass,
                         border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide(color: c.glassLine),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide(color: c.glassLine),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide(
+                            color: c.accentDeep.withValues(alpha: 0.6),
+                            width: 1.4,
+                          ),
                         ),
                       ),
                     ),
@@ -187,35 +203,82 @@ Future<AlbumItem?> chooseAlbum(
                               ),
                             );
                           }
-                          return ListView.builder(
+                          return ListView.separated(
                             itemCount: rows.length,
                             keyboardDismissBehavior:
                                 ScrollViewKeyboardDismissBehavior.onDrag,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 8),
                             itemBuilder: (_, i) {
                               final album = rows[i];
-                              return ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 6,
+                              return Material(
+                                color: c.glass,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                  side: BorderSide(color: c.glassLine),
                                 ),
-                                onTap: () => Navigator.pop(context, album),
-                                title: Text(album.displayName),
-                                subtitle: Text('${album.count} 项'),
-                                leading: ClipRRect(
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: SizedBox.square(
-                                    dimension: 50,
-                                    child: album.cover == null
-                                        ? const Icon(Icons.folder_outlined)
-                                        : MediaThumb(
-                                            item: album.cover!,
-                                            size: 160,
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () => Navigator.pop(context, album),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
                                           ),
+                                          child: SizedBox.square(
+                                            dimension: 48,
+                                            child: album.cover == null
+                                                ? ColoredBox(
+                                                    color: c.paper2,
+                                                    child: Icon(
+                                                      Icons.folder_outlined,
+                                                      color: c.ink3,
+                                                    ),
+                                                  )
+                                                : MediaThumb(
+                                                    item: album.cover!,
+                                                    size: 160,
+                                                  ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                album.displayName,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: c.ink,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '${album.count} 项',
+                                                style: AppText.sub(c),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.add_circle_outline_rounded,
+                                          color: c.accentDeep,
+                                          size: 22,
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                trailing: Icon(
-                                  Icons.add_circle_outline_rounded,
-                                  color: c.accentDeep,
                                 ),
                               );
                             },

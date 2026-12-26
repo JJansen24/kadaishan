@@ -6,6 +6,7 @@ import '../../../core/user_preferences.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/trash_bin.dart';
+import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
 import '../../trash/view/trash_bin_page.dart';
 import '../../viewer/media_viewer_page.dart';
@@ -303,14 +304,16 @@ class OrganizePageState extends State<OrganizePage>
                                       color: c.accentText,
                                     ),
                                   ),
+                                  const SizedBox(width: 4),
                                   AnimatedRotation(
                                     turns: _menu ? 0.5 : 0,
                                     duration: const Duration(milliseconds: 220),
                                     curve: Curves.easeOutCubic,
-                                    child: Icon(
-                                      Icons.expand_more_rounded,
+                                    child: AppChevron(
+                                      direction: AppChevronDirection.down,
                                       color: c.accentText,
-                                      size: 22,
+                                      size: 16,
+                                      strokeWidth: 2.2,
                                     ),
                                   ),
                                 ],

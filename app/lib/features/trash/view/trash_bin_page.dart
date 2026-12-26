@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/trash_bin.dart';
 import '../../../data/services/media_permission_service.dart';
+import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../viewer/media_viewer_page.dart';
@@ -122,9 +123,14 @@ class _TrashBinPageState extends State<TrashBinPage>
         return;
       }
       if (mode.askInApp) {
-        final ok = await showDialog<bool>(
+        final ok = await showAppConfirmDialog(
           context: context,
-          builder: (ctx) => _ConfirmDialog(count: ids.length),
+          title: '删除 ${ids.length} 项？',
+          message: '所选项目会从这台设备上永久移除，\n之后无法在翻篇里恢复。',
+          icon: Icons.warning_amber_rounded,
+          cancelLabel: '再想想',
+          confirmLabel: '永久删除',
+          destructive: true,
         );
         if (!mounted || ok != true) return;
       }
@@ -170,7 +176,13 @@ class _TrashBinPageState extends State<TrashBinPage>
                 child: Row(
                   children: [
                     GlassIconButton(
-                      icon: Icons.arrow_back_ios_new_rounded,
+                      tooltip: '返回',
+                      child: AppChevron(
+                        direction: AppChevronDirection.left,
+                        size: 18,
+                        strokeWidth: 2.1,
+                        color: c.ink,
+                      ),
                       onTap: () => Navigator.of(context).pop(),
                     ),
                     const SizedBox(width: 14),
@@ -520,100 +532,5 @@ class _TrashThumbState extends State<_TrashThumb> {
       return ColoredBox(color: c.ink.withValues(alpha: 0.06));
     }
     return MediaThumb(item: _item!, size: DeviceProfile.thumbRow);
-  }
-}
-
-class _ConfirmDialog extends StatelessWidget {
-  const _ConfirmDialog({required this.count});
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: c.paper,
-          borderRadius: BorderRadius.circular(26),
-          boxShadow: [
-            BoxShadow(
-              color: c.shadow.withValues(alpha: 0.4),
-              blurRadius: 40,
-              offset: const Offset(0, 20),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.warning_amber_rounded, size: 40, color: c.danger),
-            const SizedBox(height: 18),
-            Text(
-              '删除 $count 项？',
-              style: AppText.h1Small(c).copyWith(fontSize: 20),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '所选项目会从这台设备上永久移除，\n之后无法在翻篇里恢复。',
-              style: AppText.sub(c),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => Navigator.of(context).pop(false),
-                    child: Container(
-                      height: 50,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        color: c.glass2,
-                        border: Border.all(color: c.glassLine),
-                      ),
-                      child: Center(
-                        child: Text(
-                          '再想想',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: c.ink2,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => Navigator.of(context).pop(true),
-                    child: Container(
-                      height: 50,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        color: c.danger,
-                      ),
-                      child: const Center(
-                        child: Text(
-                          '永久删除',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }

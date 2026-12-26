@@ -16,6 +16,7 @@ import 'package:fanpian/features/organize/widgets/report_sheet.dart';
 import 'package:fanpian/features/organize/widgets/round_grid.dart';
 import 'package:fanpian/features/organize/widgets/swipe_card_stack.dart';
 import 'package:fanpian/features/viewer/motion_badge.dart';
+import 'package:fanpian/features/viewer/preview_actions.dart';
 import 'package:fanpian/features/viewer/media_viewer_page.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -544,6 +545,204 @@ void main() {
       ),
       SwipeDecision.keep,
     );
+  });
+
+  testWidgets('下拉相簿渐显，悬停不打开，移出取消，松手才打开更多', (tester) async {
+    thumbCache.put('0', 2048, makePhoto());
+    addTearDown(thumbCache.clear);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 300,
+              height: 420,
+              child: SwipeCardStack(
+                current: photo('0'),
+                onDecision: (_) => fail('未选择相簿'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    const pm = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(pm, (call) async => {'data': []});
+    addTearDown(() => messenger.setMockMethodCallHandler(pm, null));
+    final center = tester.getCenter(find.byType(SwipeCardStack));
+    final touch = await tester.startGesture(center);
+    await touch.moveBy(const Offset(0, 65));
+    await tester.pump();
+    final fade = find.ancestor(
+      of: find.text('更多'),
+      matching: find.byType(Opacity),
+    );
+    expect(
+      tester.widget<Opacity>(fade.first).opacity,
+      allOf(greaterThan(0), lessThan(1)),
+    );
+    final right = center + const Offset(125, 170);
+    await touch.moveTo(right);
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(find.text('添加到相簿'), findsNothing);
+    await touch.moveTo(center);
+    await touch.up();
+    await tester.pumpAndSettle();
+    expect(find.text('更多'), findsNothing);
+    expect(find.text('添加到相簿'), findsNothing);
+    final next = await tester.startGesture(center);
+    await next.moveTo(right);
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(find.text('添加到相簿'), findsNothing);
+    await next.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('添加到相簿'), findsOneWidget);
+    expect(find.text('暂无可添加的其他相簿'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('添加到相簿'), findsNothing);
+  });
+
+  testWidgets('视频角标打开详情并暂停，使用原视频的尺寸和时长', (tester) async {
+    const channel = MethodChannel('cn.fanpian/round');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => {
+        'width': 3840,
+        'height': 2160,
+        'duration': 6000,
+        'title': 'sample.mov',
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var paused = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(
+          body: Center(
+            child: MediaInfo(video('1'), beforeOpen: () => paused = true),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(MediaInfo));
+    await tester.pumpAndSettle();
+    expect(paused, isTrue);
+    for (final value in [
+      '4K',
+      '3840 × 2160',
+      '0:06',
+      'MOV',
+      'sample.mov',
+      '5.00 GB',
+    ]) {
+      expect(find.text(value), findsWidgets);
+    }
+  });
+
+  testWidgets('滑动提示在照片让出的空间显示图标，回拉取消时消失', (tester) async {
+    thumbCache.put('0', 2048, makePhoto());
+    addTearDown(thumbCache.clear);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 300,
+              height: 420,
+              child: SwipeCardStack(
+                current: photo('0'),
+                onDecision: (_) => fail('已回拉'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final card = find.byType(SwipeCardStack);
+    final center = tester.getCenter(card);
+    for (final (delta, icon) in [
+      (const Offset(-95, 0), Icons.delete_rounded),
+      (const Offset(95, 0), Icons.check_rounded),
+      (const Offset(0, -95), Icons.favorite_rounded),
+    ]) {
+      final touch = await tester.startGesture(center);
+      await touch.moveBy(delta * .25);
+      await tester.pump();
+      await touch.moveBy(delta * .75);
+      await tester.pump();
+      expect(find.byType(Chip), findsNothing);
+      final point = tester.getCenter(find.byIcon(icon));
+      expect(
+        (point - center).dx * delta.dx + (point - center).dy * delta.dy,
+        lessThan(0),
+      );
+      await touch.moveBy(-delta * .75);
+      await touch.cancel();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(icon), findsNothing);
+    }
+  });
+
+  testWidgets('相簿回弹可被打断，同一次下拉转向仍显示提示并只提交一次', (tester) async {
+    thumbCache.put('0', 2048, makePhoto());
+    addTearDown(thumbCache.clear);
+    const pm = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(pm, (_) async => {'data': []});
+    addTearDown(() => messenger.setMockMethodCallHandler(pm, null));
+    final decisions = <SwipeDecision>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.dark),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 300,
+              height: 420,
+              child: SwipeCardStack(
+                current: photo('0'),
+                onDecision: decisions.add,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final center = tester.getCenter(find.byType(SwipeCardStack));
+    final first = await tester.startGesture(center);
+    await first.moveBy(const Offset(0, 90));
+    await tester.pump();
+    await first.up();
+    await tester.pump(const Duration(milliseconds: 30));
+    final touch = await tester.startGesture(center);
+    for (final (delta, icon) in [
+      (const Offset(100, 20), Icons.check_rounded),
+      (const Offset(0, -110), Icons.favorite_rounded),
+      (const Offset(-110, 40), Icons.delete_rounded),
+    ]) {
+      await touch.moveTo(center + const Offset(0, 115));
+      await tester.pump();
+      expect(find.text('更多'), findsOneWidget);
+      await touch.moveTo(center + delta);
+      await tester.pump();
+      expect(find.text('更多'), findsNothing);
+      expect(find.byIcon(icon), findsOneWidget);
+      expect(decisions, isEmpty);
+    }
+    await touch.up();
+    await tester.pumpAndSettle();
+    expect(decisions, [SwipeDecision.delete]);
   });
 
   testWidgets('轻点可以打开预览，一次滑动只有一次决策', (tester) async {

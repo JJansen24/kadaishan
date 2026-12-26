@@ -16,7 +16,8 @@ class _Feed {
   final items = <MediaItem>[];
   final seen = <String>{};
   int page = 0;
-  int? total;
+  final revision = ValueNotifier(0);
+  int? total, previewIndex;
   bool loading = false, more = true, failed = false;
 }
 
@@ -70,12 +71,18 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
   void dispose() {
     for (final feed in _feeds.values) {
       feed.scroll.dispose();
+      feed.revision.dispose();
     }
     super.dispose();
   }
 
   void _prefetch(_Feed feed) {
     if (!mounted || feed != _feed || feed.failed || !feed.scroll.hasClients) {
+      return;
+    }
+    final index = feed.previewIndex;
+    if (index != null) {
+      if (feed.items.length - index <= 8) _load(feed, _filter);
       return;
     }
     final p = feed.scroll.position;
@@ -121,6 +128,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
         if (feed.seen.add(item.id)) feed.items.add(item);
       }
       if (!feed.more) feed.total = feed.items.length;
+      feed.revision.value++;
     } catch (_) {
       feed.failed = true;
     } finally {
@@ -132,17 +140,49 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
     }
   }
 
-  Future<void> _preview(MediaItem item, String tag) async {
-    await openMediaViewer(context, item, heroTag: tag);
+  Future<void> _preview(int index) async {
+    final feed = _feed;
+    void focus(int i) {
+      feed.previewIndex = i;
+      _prefetch(feed);
+    }
+
+    focus(index);
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ValueListenableBuilder(
+            valueListenable: feed.revision,
+            builder: (_, _, _) => MediaPager(
+              items: feed.items,
+              initial: index,
+              total: feed.total,
+              heroPrefix: 'album',
+              onChanged: focus,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      feed.previewIndex = null;
+    }
     if (!mounted || !_favorites) return;
-    final ids = await FavoriteStore.load();
-    if (!mounted || ids.contains(item.id)) return;
+    final ids = (await FavoriteStore.load()).toSet();
+    if (!mounted) return;
+    final removed = widget.favorites!
+        .where((id) => !ids.contains(id) && !_removed.contains(id))
+        .toSet();
+    if (removed.isEmpty) return;
     setState(() {
-      _removed.add(item.id);
+      _removed.addAll(removed);
       for (final feed in _feeds.values) {
-        feed.items.removeWhere((m) => m.id == item.id);
+        feed.items.removeWhere((m) => removed.contains(m.id));
         feed.layout.reset();
+        if (!feed.more) feed.total = feed.items.length;
       }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _prefetch(_feed);
     });
   }
 
@@ -313,7 +353,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                                     child: GestureDetector(
                                       onTap: () => _selecting
                                           ? _toggle(item.id)
-                                          : _preview(item, tag),
+                                          : _preview(index),
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(16),
                                         child: Stack(
