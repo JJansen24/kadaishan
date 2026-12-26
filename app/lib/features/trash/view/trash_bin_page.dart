@@ -263,31 +263,107 @@ class _TrashBinPageState extends State<TrashBinPage>
                       ),
               ),
               if (_items.isNotEmpty) ...[
-                if (_mode?.hasSettings == true)
+                if (_mode == DeleteConfirmation.systemWithSettings)
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpace.pageH,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.pageH,
+                      10,
+                      AppSpace.pageH,
+                      0,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
+                      decoration: BoxDecoration(
+                        color: c.popover,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: c.rim),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.bolt_rounded,
+                            size: 18,
+                            color: context.isDark ? c.accent : c.accentDeep,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '开启应用内快捷删除',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  '免去每次删图弹出系统确认框',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: c.ink2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Material(
+                            color: (context.isDark ? c.accent : c.accentDeep)
+                                .withValues(alpha: 0.14),
+                            shape: const StadiumBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: _busy ? null : _settings,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 7,
+                                ),
+                                child: Text(
+                                  '改用应用内确认',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: context.isDark
+                                        ? c.accent
+                                        : c.accentDeep,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (_mode == DeleteConfirmation.inApp)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.pageH,
+                      6,
+                      AppSpace.pageH,
+                      0,
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.shield_outlined, size: 16, color: c.ink2),
+                        Icon(Icons.shield_outlined, size: 15, color: c.ink3),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            _mode == DeleteConfirmation.inApp
-                                ? '永久删除前由翻篇确认'
-                                : '永久删除前由系统确认',
-                            style: AppText.sub(c),
+                            '已开启快捷删除 · 永久删除前由翻篇确认',
+                            style: AppText.sub(c).copyWith(fontSize: 12.5),
                           ),
                         ),
                         TextButton(
                           onPressed: _busy ? null : _settings,
                           child: Text(
-                            _mode == DeleteConfirmation.inApp
-                                ? '管理权限'
-                                : '改用应用内确认',
+                            '管理权限',
                             style: TextStyle(
-                              color: c.accentDeep,
+                              fontSize: 12.5,
+                              color: context.isDark ? c.accent : c.accentDeep,
                               fontWeight: FontWeight.w600,
                             ),
                           ),

@@ -171,8 +171,11 @@ class OrganizePageState extends State<OrganizePage>
       OrganizeStage.needPermission => PermissionStateView(
         access: _c.access,
         permissions: _c.repo.permission,
-        onRequest: ({required includeLocation}) =>
-            _c.retryPermission(includeLocation: includeLocation),
+        onRequest: ({required includeLocation, required includeManageMedia}) =>
+            _c.retryPermission(
+              includeLocation: includeLocation,
+              includeManageMedia: includeManageMedia,
+            ),
         onOpenSettings: () => _c.repo.permission.openSettings(),
         onSelectMore: () => _c.repo.permission.presentLimited(),
         onRefresh: () => _c.refreshPermission(),

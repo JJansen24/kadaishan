@@ -272,7 +272,10 @@ class OrganizeController extends ChangeNotifier {
     }
   }
 
-  Future<void> retryPermission({bool includeLocation = true}) async {
+  Future<void> retryPermission({
+    bool includeLocation = true,
+    bool includeManageMedia = false,
+  }) async {
     _access = await _repo.permission.request();
     if (_access.canRead) {
       // 核心相册授权拿到后再按用户选择补申请照片位置权限（分步请求避免部分 MIUI 机型异常）
@@ -284,6 +287,17 @@ class OrganizeController extends ChangeNotifier {
         }
       }
       await _buildRound();
+      // 若用户同时勾选了应用内快捷删除，顺势拉起系统「媒体管理」开关页（拨完返回无缝进入首页）
+      if (includeManageMedia && !_disposed) {
+        try {
+          if (await _repo.permission.supportsManageMedia() &&
+              !await _repo.permission.canManageMedia()) {
+            await _repo.permission.requestManageMedia();
+          }
+        } catch (_) {
+          // 部分定制 ROM 无媒体管理入口时静默跳过
+        }
+      }
     } else {
       _stage = OrganizeStage.needPermission;
       _notify();

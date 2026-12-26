@@ -20,7 +20,11 @@ class PermissionStateView extends StatefulWidget {
   });
 
   final MediaAccess access;
-  final void Function({required bool includeLocation}) onRequest;
+  final void Function({
+    required bool includeLocation,
+    required bool includeManageMedia,
+  })
+  onRequest;
   final VoidCallback onOpenSettings;
   final VoidCallback onSelectMore;
   final VoidCallback? onRefresh;
@@ -33,6 +37,7 @@ class PermissionStateView extends StatefulWidget {
 class _PermissionStateViewState extends State<PermissionStateView>
     with WidgetsBindingObserver {
   bool _includeLocation = true;
+  bool _includeManageMedia = true;
   bool _showManageMedia = false;
   bool _manageMediaGranted = false;
 
@@ -70,18 +75,6 @@ class _PermissionStateViewState extends State<PermissionStateView>
       });
     } catch (_) {
       // 测试环境或部分定制系统忽略
-    }
-  }
-
-  Future<void> _openManageMedia() async {
-    try {
-      await widget.permissions.requestManageMedia();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('当前系统未提供媒体管理快捷入口')),
-        );
-      }
     }
   }
 
@@ -177,33 +170,16 @@ class _PermissionStateViewState extends State<PermissionStateView>
                       _PermissionRow(
                         icon: Icons.delete_sweep_outlined,
                         title: '应用内快捷删除',
-                        subtitle: '可选 · 待删箱彻底删除时免去系统反复确认弹窗',
+                        subtitle: '可选 · 开启后待删箱彻底删除免去系统反复确认（需在系统页打开）',
                         trailing: _manageMediaGranted
                             ? _TagPill(
                                 label: '已开启',
                                 tone: dark ? c.accent : c.accentDeep,
                               )
-                            : TextButton(
-                                style: TextButton.styleFrom(
-                                  foregroundColor: dark
-                                      ? c.accent
-                                      : c.accentDeep,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 4,
-                                  ),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: _openManageMedia,
-                                child: const Text(
-                                  '去开启',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
+                            : AppSwitch(
+                                value: _includeManageMedia,
+                                onChanged: (v) =>
+                                    setState(() => _includeManageMedia = v),
                               ),
                       ),
                     ],
@@ -219,6 +195,10 @@ class _PermissionStateViewState extends State<PermissionStateView>
                       ? widget.onOpenSettings
                       : () => widget.onRequest(
                           includeLocation: _includeLocation,
+                          includeManageMedia:
+                              _showManageMedia &&
+                              !_manageMediaGranted &&
+                              _includeManageMedia,
                         ),
                 ),
               ),

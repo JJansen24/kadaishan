@@ -528,7 +528,7 @@ class MainActivity : FlutterActivity() {
     }
 
     // 统计应用私有目录各项体积：可清理缓存（含地图瓦片、图片缓存与临时副本）vs 业务索引数据。
-    private fun appStorageBreakdown(): Map<String, Long> {
+    private fun appStorageBreakdown(): Map<String, Any> {
         val cacheRoot = applicationContext.cacheDir
         val mapCache = dirBytes(java.io.File(cacheRoot, "fm_cache"))
         val totalCache = dirBytes(cacheRoot)
@@ -538,12 +538,18 @@ class MainActivity : FlutterActivity() {
             dirBytes(applicationContext.noBackupFilesDir) +
             dirBytes(if (dataRoot != null) java.io.File(dataRoot, "databases") else null) +
             dirBytes(if (dataRoot != null) java.io.File(dataRoot, "shared_prefs") else null)
+        val versionName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
         return mapOf(
             "cacheBytes" to totalCache,
             "mapCacheBytes" to mapCache,
             "imageCacheBytes" to imageCache,
             "indexBytes" to indexBytes,
             "totalBytes" to (totalCache + indexBytes),
+            "versionName" to versionName,
         )
     }
 

@@ -44,6 +44,9 @@ class _SettingsPageState extends State<SettingsPage>
   int? _cacheBytes;
   int? _mapCacheBytes;
   int? _indexBytes;
+  String? _versionName;
+  bool _showManageMedia = false;
+  bool _manageMediaGranted = false;
   bool _clearingCache = false;
 
   @override
@@ -55,6 +58,38 @@ class _SettingsPageState extends State<SettingsPage>
     _stats = const ProgressStore().cleanup(_prefs.store);
     WidgetsBinding.instance.addObserver(this);
     _loadAppStorage();
+    _loadManageMedia();
+  }
+
+  Future<void> _loadManageMedia() async {
+    try {
+      final supported = await _media.supportsManageMedia();
+      if (!mounted) return;
+      if (!supported) {
+        if (_showManageMedia) setState(() => _showManageMedia = false);
+        return;
+      }
+      final granted = await _media.canManageMedia();
+      if (!mounted) return;
+      setState(() {
+        _showManageMedia = true;
+        _manageMediaGranted = granted;
+      });
+    } catch (_) {
+      // 测试环境或部分定制系统忽略
+    }
+  }
+
+  Future<void> _openManageMedia() async {
+    try {
+      await _media.requestManageMedia();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('当前系统未提供媒体管理设置入口')),
+        );
+      }
+    }
   }
 
   Future<void> _loadAppStorage() async {
@@ -67,6 +102,8 @@ class _SettingsPageState extends State<SettingsPage>
         _cacheBytes = (raw['cacheBytes'] as num?)?.toInt();
         _mapCacheBytes = (raw['mapCacheBytes'] as num?)?.toInt();
         _indexBytes = (raw['indexBytes'] as num?)?.toInt();
+        final v = raw['versionName'] as String?;
+        if (v != null && v.isNotEmpty) _versionName = v;
       });
     } on MissingPluginException {
       // 测试环境无原生实现时静默忽略
@@ -132,6 +169,7 @@ class _SettingsPageState extends State<SettingsPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       setState(() => _permission = _media.current());
+      _loadManageMedia();
     }
   }
 
@@ -494,6 +532,15 @@ class _SettingsPageState extends State<SettingsPage>
                               onTap: _media.openSettings,
                             ),
                           ),
+                          if (_showManageMedia)
+                            _row(
+                              '应用内快捷删除',
+                              hint: '开启后在待删箱彻底删除可免去系统反复确认',
+                              trailing: _value(
+                                _manageMediaGranted ? '已开启' : '去开启',
+                              ),
+                              onTap: _openManageMedia,
+                            ),
                           _row(
                             '清理缓存',
                             hint: _cacheBytes == null
@@ -516,7 +563,7 @@ class _SettingsPageState extends State<SettingsPage>
                         Padding(
                           padding: const EdgeInsets.only(top: 24),
                           child: Text(
-                            '翻篇  1.0.15',
+                            _versionName == null ? '翻篇' : '翻篇  $_versionName',
                             textAlign: TextAlign.center,
                             style: AppText.sub(c),
                           ),
