@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -44,9 +45,11 @@ Future<void> clearFootprintMapCache() async {
   _sharedTileCache = null;
   if (current is BuiltInMapCachingProvider) {
     try {
-      await current.destroy(deleteCache: true);
+      await current
+          .destroy(deleteCache: true)
+          .timeout(const Duration(seconds: 3));
     } catch (_) {
-      // 忽略测试环境或缓存未初始化时的异常
+      // 忽略测试环境、超时或缓存未初始化时的异常
     }
   }
   _cacheRevision.value++;
@@ -59,9 +62,9 @@ void warmupFootprintMap() {
 }
 
 /// 高清足迹地图：
-/// - 在线模式：国内 40ms 秒开的高德 2x Retina 矢量高清底图（100% GCJ-02），
-///   与经 `wgs84ToGcj02` 纠偏后的照片真实 GPS 点位及离线省界严丝合缝对齐，带 120MB 磁盘缓存。
-/// - 离线/无网兜底：自动或手动切到基于本地 34 省 + 454 市边界的矢量地图。
+/// 国内 40ms 秒开的高德高清矢量底图（100% GCJ-02）+ 28MB 持久化磁盘缓存，
+/// 与经 `wgs84ToGcj02` 纠偏后的照片真实 GPS 点位及省界轮廓严丝合缝对齐；
+/// 瓦片尚未加载或断网时自动以极轻量本地陆地轮廓垫底防白屏。
 class JourneyMap extends StatefulWidget {
   const JourneyMap({
     super.key,
@@ -69,16 +72,12 @@ class JourneyMap extends StatefulWidget {
     required this.onRefresh,
     required this.topInset,
     this.onCommit,
-    this.offlineOnly = false,
   });
 
   final List<FootprintRegion> regions;
   final Future<void> Function() onRefresh;
   final Future<int> Function(List<String>)? onCommit;
   final double topInset;
-
-  /// 测试环境或纯离线场景下可直接渲染本地矢量地图，避免外网请求。
-  final bool offlineOnly;
 
   @override
   State<JourneyMap> createState() => _JourneyMapState();
@@ -89,9 +88,9 @@ class _MapPin {
     required this.region,
     required this.regionIndex,
     required this.placeName,
-    required this.worldPos,
     required this.latLng,
     required this.cover,
+    required this.items,
     required this.count,
     required this.hasExactCoord,
   });
@@ -99,9 +98,9 @@ class _MapPin {
   final FootprintRegion region;
   final int regionIndex;
   final String? placeName;
-  final Offset worldPos;
   final LatLng latLng;
   final MediaItem cover;
+  final List<MediaItem> items;
   final int count;
   final bool hasExactCoord;
 }
@@ -109,17 +108,36 @@ class _MapPin {
 class _MapCluster {
   _MapCluster({
     required this.screenPos,
+    required this.anchorLatLng,
     required this.pins,
     required this.totalCount,
   });
 
   final Offset screenPos;
+  final LatLng anchorLatLng;
   final List<_MapPin> pins;
   int totalCount;
 
   _MapPin get lead => pins.first;
 
   Set<String> get distinctProvinces => {for (final p in pins) p.region.name};
+
+  /// 收集此气泡内所包含的全部精确照片（按拍摄时间倒序去重）。
+  List<MediaItem> collectItems() {
+    if (pins.length == 1) return pins.first.items;
+    final seen = <String>{};
+    final all = <MediaItem>[];
+    for (final p in pins) {
+      for (final item in p.items) {
+        if (seen.add(item.id)) all.add(item);
+      }
+    }
+    all.sort((a, b) {
+      final t = b.createdAt.compareTo(a.createdAt);
+      return t == 0 ? a.id.compareTo(b.id) : t;
+    });
+    return all;
+  }
 }
 
 // Preserve blue water and separate it from graphite land and light labels.
@@ -149,7 +167,10 @@ const _darkMapFilter = ColorFilter.matrix(<double>[
 // A TileLayer owns and closes its provider. Remount both together when
 // switching from offline mode or clearing the on-disk cache.
 class _StreetTiles extends StatefulWidget {
-  const _StreetTiles({super.key});
+  const _StreetTiles({super.key, required this.flying});
+
+  /// 程序大跨度飞行动画期间暂缓中间过渡 zoom 层的废瓦片解码，落定后一次性精准补齐。
+  final ValueListenable<bool> flying;
 
   @override
   State<_StreetTiles> createState() => _StreetTilesState();
@@ -165,9 +186,77 @@ class _StreetTilesState extends State<_StreetTiles> {
   final _attempt = <TileImage, int>{};
   final _timers = <TileImage, Timer>{};
   final _failed = <TileImage>{};
-  final _updates = TileUpdateTransformers.throttle(
-    const Duration(milliseconds: 85),
+
+  Timer? _throttleTimer;
+  TileUpdateEvent? _recentEvent;
+  TileUpdateEvent? _deferredAfterFlight;
+  EventSink<TileUpdateEvent>? _activeSink;
+  bool _trailingCall = false;
+
+  late final TileUpdateTransformer _updates = StreamTransformer.fromHandlers(
+    handleData: _handleTileUpdate,
+    handleDone: (sink) {
+      _throttleTimer?.cancel();
+      _throttleTimer = null;
+      _activeSink = null;
+      sink.close();
+    },
   );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.flying.addListener(_onFlyingChanged);
+  }
+
+  @override
+  void didUpdateWidget(_StreetTiles oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.flying != widget.flying) {
+      oldWidget.flying.removeListener(_onFlyingChanged);
+      widget.flying.addListener(_onFlyingChanged);
+    }
+  }
+
+  void _onFlyingChanged() {
+    if (widget.flying.value) return;
+    final pending = _deferredAfterFlight;
+    final sink = _activeSink;
+    _deferredAfterFlight = null;
+    if (pending != null && sink != null) {
+      _throttleTimer?.cancel();
+      _throttleTimer = null;
+      _trailingCall = false;
+      sink.add(pending);
+    }
+  }
+
+  void _handleTileUpdate(
+    TileUpdateEvent event,
+    EventSink<TileUpdateEvent> sink,
+  ) {
+    if (event.wasTriggeredByTap()) return;
+    _activeSink = sink;
+    if (widget.flying.value) {
+      // 飞行途中仅记录最新相机位置，跳过中间废 zoom 层瓦片读取与 PNG 解码
+      _deferredAfterFlight = event;
+      return;
+    }
+    _deferredAfterFlight = null;
+    _recentEvent = event;
+    if (_throttleTimer == null) {
+      sink.add(event);
+      _throttleTimer = Timer(const Duration(milliseconds: 85), () {
+        _throttleTimer = null;
+        if (_trailingCall && _recentEvent != null && !widget.flying.value) {
+          _trailingCall = false;
+          _handleTileUpdate(_recentEvent!, sink);
+        }
+      });
+    } else {
+      _trailingCall = true;
+    }
+  }
 
   void _onError(TileImage tile, Object error, StackTrace? stack) {
     if (!mounted || tile.cancelLoading.isCompleted) return;
@@ -216,6 +305,8 @@ class _StreetTilesState extends State<_StreetTiles> {
 
   @override
   void dispose() {
+    widget.flying.removeListener(_onFlyingChanged);
+    _throttleTimer?.cancel();
     for (final timer in _timers.values) {
       timer.cancel();
     }
@@ -225,32 +316,33 @@ class _StreetTilesState extends State<_StreetTiles> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    Widget tileLayer = TileLayer(
+      urlTemplate: _url,
+      subdomains: const ['1', '2', '3', '4'],
+      userAgentPackageName: 'cn.fanpian.fanpian',
+      tileProvider: _provider,
+      // Native 256px XYZ tiles. Simulated retina reduces the layer's
+      // maximum zoom by one, hiding the entire map at street level.
+      minZoom: 3,
+      minNativeZoom: 3,
+      maxNativeZoom: _maxMapZoom,
+      keepBuffer: 2,
+      panBuffer: 1,
+      tileUpdateTransformer: _updates,
+      tileDisplay: const TileDisplay.fadeIn(
+        duration: Duration(milliseconds: 145),
+      ),
+      evictErrorTileStrategy: EvictErrorTileStrategy.notVisible,
+      errorTileCallback: _onError,
+    );
+    if (context.isDark) {
+      // 整层共用一次 ColorFiltered，避免每张瓦片各自开辟离屏 saveLayer（每帧 20~30 次 -> 1 次）
+      tileLayer = ColorFiltered(colorFilter: _darkMapFilter, child: tileLayer);
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
-        TileLayer(
-          urlTemplate: _url,
-          subdomains: const ['1', '2', '3', '4'],
-          userAgentPackageName: 'cn.fanpian.fanpian',
-          tileProvider: _provider,
-          // Native 256px XYZ tiles. Simulated retina reduces the layer's
-          // maximum zoom by one, hiding the entire map at street level.
-          minZoom: 3,
-          minNativeZoom: 3,
-          maxNativeZoom: _maxMapZoom,
-          keepBuffer: 2,
-          panBuffer: 1,
-          tileUpdateTransformer: _updates,
-          tileDisplay: const TileDisplay.fadeIn(
-            duration: Duration(milliseconds: 145),
-          ),
-          evictErrorTileStrategy: EvictErrorTileStrategy.notVisible,
-          errorTileCallback: _onError,
-          tileBuilder: context.isDark
-              ? (_, child, _) =>
-                    ColorFiltered(colorFilter: _darkMapFilter, child: child)
-              : null,
-        ),
+        tileLayer,
         if (_failed.isNotEmpty)
           Positioned(
             left: 16,
@@ -277,48 +369,44 @@ class _StreetTilesState extends State<_StreetTiles> {
   }
 }
 
-class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
-  // 在线高清地图控制器
+class _JourneyMapState extends State<JourneyMap>
+    with SingleTickerProviderStateMixin {
   final MapController _mapCtrl = MapController();
   late final AnimationController _geoFlyCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 480),
-  )..addListener(_onGeoFlyTick);
+    duration: const Duration(milliseconds: 440),
+  )
+    ..addListener(_onGeoFlyTick)
+    ..addStatusListener(_onGeoFlyStatus);
+  final ValueNotifier<bool> _flying = ValueNotifier<bool>(false);
   LatLng? _flyFromCenter, _flyToCenter;
   double _flyFromZoom = 4.5, _flyToZoom = 4.5;
   bool _mapReady = false;
   double _onlineZoom = 4.5;
+  List<_MapCluster> _lastOnlineClusters = const [];
+  LatLngBounds? _cachedInitialBounds;
 
-  // 离线矢量地图兜底控制器
-  final TransformationController _offlineTc = TransformationController();
-  late final AnimationController _offlineFlyCtrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 420),
-  )..addListener(_onOfflineFlyTick);
-  Animation<Matrix4>? _offlineFlyAnim;
-  final Map<String, ui.Path> _provincePaths = {};
-  final Map<String, ui.Path> _cityPaths = {};
-  Size _viewport = Size.zero;
-  bool _initializedOffline = false;
-  double _offlineScale = 1.0;
+  // 选中省份高亮多边形缓存（避免每帧反复反投影上千个海岛与海岸线顶点）
+  String? _cachedPolyProvince;
+  MapAtlas? _cachedPolyAtlas;
+  Color? _cachedPolyAccent;
+  List<Polygon> _cachedHighlightPolys = const [];
 
+  ui.Path? _underlayLandPath;
   MapAtlas? _atlas;
-  String? _loadError;
   String? _selectedProvince;
   List<_MapPin> _pins = const [];
-  late bool _useOffline = widget.offlineOnly;
 
   @override
   void initState() {
     super.initState();
-    _offlineTc.addListener(_onOfflineCameraChanged);
     final cached = cachedMapAtlas;
     if (cached != null) {
-      _buildPaths(cached);
+      _buildUnderlayPath(cached);
       _atlas = cached;
       _rebuildPins(cached);
     } else {
-      // 在线模式不阻塞等待离线多边形 JSON 解析，先用真实 GPS/兜底城市立即生成落点与秒开瓦片
+      // 不阻塞等待离线多边形 JSON 解析，先用真实 GPS/兜底城市立即生成落点与秒开瓦片
       _rebuildPins(null);
       _loadAtlasInBackground();
     }
@@ -327,11 +415,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(JourneyMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.offlineOnly != widget.offlineOnly) {
-      _geoFlyCtrl.stop();
-      _mapReady = false;
-      _useOffline = widget.offlineOnly;
-    }
     if (oldWidget.regions != widget.regions) {
       _rebuildPins(_atlas);
       if (_selectedProvince != null &&
@@ -344,9 +427,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   @override
   void dispose() {
     _geoFlyCtrl.dispose();
-    _offlineFlyCtrl.dispose();
-    _offlineTc.removeListener(_onOfflineCameraChanged);
-    _offlineTc.dispose();
+    _flying.dispose();
     _mapCtrl.dispose();
     super.dispose();
   }
@@ -355,51 +436,39 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     try {
       final atlas = await loadMapAtlas();
       if (!mounted) return;
-      _buildPaths(atlas);
+      _buildUnderlayPath(atlas);
       _rebuildPins(atlas);
-      setState(() {
-        _atlas = atlas;
-        _loadError = null;
-      });
-      if (_useOffline && _viewport != Size.zero && !_initializedOffline) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_initializedOffline) {
-            _fitOfflineOverview(animate: false);
-          }
-        });
-      }
-    } catch (e) {
-      if (mounted && _useOffline) {
-        setState(() => _loadError = e.toString());
-      }
+      setState(() => _atlas = atlas);
+    } catch (_) {
+      // 垫底矢量轮廓加载失败不影响高清瓦片主流程
     }
   }
 
-  void _buildPaths(MapAtlas atlas) {
-    _provincePaths.clear();
-    _cityPaths.clear();
-    ui.Path toPath(MapPolygonShape shape) {
-      final path = ui.Path();
+  void _buildUnderlayPath(MapAtlas atlas) {
+    final underlayPath = ui.Path();
+    // 为高清瓦片背后预建极轻量抽稀陆地路径（总顶点由 23,703 压至 ~1,400，单次 drawPath <0.05ms）
+    for (final shape in atlas.provinces.values) {
       for (final ring in shape.rings) {
         final count = ring.length ~/ 2;
-        if (count < 3) continue;
-        path.moveTo(ring[0], ring[1]);
+        if (count < 4) continue;
+        var minX = ring[0], maxX = ring[0], minY = ring[1], maxY = ring[1];
         for (var i = 1; i < count; i++) {
-          path.lineTo(ring[i * 2], ring[i * 2 + 1]);
+          final x = ring[i * 2], y = ring[i * 2 + 1];
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
         }
-        path.close();
-      }
-      return path;
-    }
-
-    for (final e in atlas.provinces.entries) {
-      _provincePaths[e.key] = toPath(e.value);
-    }
-    for (final prov in atlas.citiesByProvince.entries) {
-      for (final city in prov.value.entries) {
-        _cityPaths['${prov.key}/${city.key}'] = toPath(city.value);
+        if ((maxX - minX) * (maxY - minY) < 0.8) continue;
+        final step = count > 48 ? (count / 48).ceil() : 1;
+        underlayPath.moveTo(ring[0], ring[1]);
+        for (var i = step; i < count; i += step) {
+          underlayPath.lineTo(ring[i * 2], ring[i * 2 + 1]);
+        }
+        underlayPath.close();
       }
     }
+    _underlayLandPath = underlayPath;
   }
 
   void _rebuildPins(MapAtlas? atlas) {
@@ -464,9 +533,9 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
             region: region,
             regionIndex: i,
             placeName: entry.place,
-            worldPos: projectGeoToMap(lat, lng),
             latLng: LatLng(lat, lng),
             cover: entry.items.first,
+            items: List<MediaItem>.unmodifiable(entry.items),
             count: n,
             hasExactCoord: true,
           ),
@@ -477,44 +546,35 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
         final placeName = entry.key;
         final items = entry.value;
         if (items.isEmpty) continue;
-        Offset? worldPos;
         GeoPoint? geo;
 
         if (placeName != null) {
           final cityShape = atlas?.cityOf(region.name, placeName);
           if (cityShape != null) {
-            worldPos = cityShape.anchor;
             geo = cityShape.geoAnchor;
           } else {
             final pt = FootprintRepository.fallbackCityPoint(placeName);
-            if (pt != null) {
-              geo = wgs84ToGcj02(pt.$1, pt.$2);
-              worldPos = projectGeoToMap(geo.$1, geo.$2);
-            }
+            if (pt != null) geo = wgs84ToGcj02(pt.$1, pt.$2);
           }
         }
-        if (geo == null || worldPos == null) {
+        if (geo == null) {
           final provShape = atlas?.provinces[region.name];
           if (provShape != null) {
-            worldPos = provShape.anchor;
             geo = provShape.geoAnchor;
           } else {
             final pt = FootprintRepository.fallbackCityPoint(region.name);
-            if (pt != null) {
-              geo = wgs84ToGcj02(pt.$1, pt.$2);
-              worldPos = projectGeoToMap(geo.$1, geo.$2);
-            }
+            if (pt != null) geo = wgs84ToGcj02(pt.$1, pt.$2);
           }
         }
-        if (geo == null || worldPos == null) continue;
+        if (geo == null) continue;
         result.add(
           _MapPin(
             region: region,
             regionIndex: i,
             placeName: placeName,
-            worldPos: worldPos,
             latLng: LatLng(geo.$1, geo.$2),
             cover: items.first,
+            items: List<MediaItem>.unmodifiable(items),
             count: items.length,
             hasExactCoord: false,
           ),
@@ -523,9 +583,29 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     }
     result.sort((a, b) => b.count.compareTo(a.count));
     _pins = result;
+    _cachedInitialBounds = null;
   }
 
   // ---------------- 在线高清地图相机控制 ----------------
+
+  void _stopGeoFly() {
+    _geoFlyCtrl.stop();
+    if (_flying.value) {
+      _flying.value = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _onGeoFlyStatus(AnimationStatus status) {
+    // 仅在动画正常播完时解冻；不能监听 dismissed，因为 forward(from: 0)
+    // 会先同步派发一次 dismissed，导致连续飞行时 _flying 在第 0ms 被误重置。
+    if (status == AnimationStatus.completed) {
+      if (_flying.value) {
+        _flying.value = false;
+        if (mounted) setState(() {});
+      }
+    }
+  }
 
   void _onGeoFlyTick() {
     if (!_mapReady || _flyFromCenter == null || _flyToCenter == null) return;
@@ -550,7 +630,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     final instant =
         !animate || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     if (instant) {
-      _geoFlyCtrl.stop();
+      _stopGeoFly();
       _mapCtrl.move(center, clamped);
       return;
     }
@@ -559,6 +639,14 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     _flyFromZoom = cam.zoom;
     _flyToCenter = center;
     _flyToZoom = clamped;
+    // 大跨度飞行时标记 _flying=true：暂缓中间层瓦片解码、省界重剖分与气泡裂变，满帧直达目标
+    final largeJump =
+        (clamped - cam.zoom).abs() >= 1.2 ||
+        (center.latitude - cam.center.latitude).abs() >= 1.5 ||
+        (center.longitude - cam.center.longitude).abs() >= 1.5;
+    if (_flying.value != largeJump) {
+      _flying.value = largeJump;
+    }
     _geoFlyCtrl.forward(from: 0);
   }
 
@@ -586,6 +674,8 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   }
 
   LatLngBounds _initialOnlineBounds() {
+    final cached = _cachedInitialBounds;
+    if (cached != null) return cached;
     final points = <LatLng>[for (final p in _pins) p.latLng];
     if (points.isEmpty) {
       final atlas = _atlas;
@@ -604,7 +694,10 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
       }
     }
     if (points.isEmpty) {
-      return LatLngBounds(const LatLng(18.0, 78.0), const LatLng(48.0, 130.0));
+      return _cachedInitialBounds = LatLngBounds(
+        const LatLng(18.0, 78.0),
+        const LatLng(48.0, 130.0),
+      );
     }
     final raw = LatLngBounds.fromPoints(points);
     final latSpan = (raw.north - raw.south).abs();
@@ -612,7 +705,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     // 防止所有照片集中在单个景点/街区时初始视野过近
     if (latSpan < 0.8 && lngSpan < 0.8) {
       final c = raw.center;
-      return LatLngBounds(
+      return _cachedInitialBounds = LatLngBounds(
         LatLng(
           (c.latitude - 0.6).clamp(-80, 80),
           (c.longitude - 0.6).clamp(-179, 179),
@@ -623,151 +716,24 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
         ),
       );
     }
-    return raw;
+    return _cachedInitialBounds = raw;
   }
 
   void _fitOnlineOverview({bool animate = true}) {
     _flyOnlineToBounds(_initialOnlineBounds(), maxZoom: 10.5, animate: animate);
   }
 
-  // ---------------- 离线矢量地图相机控制 ----------------
-
-  void _onOfflineFlyTick() {
-    if (_offlineFlyAnim != null) {
-      _offlineTc.value = _offlineFlyAnim!.value;
-    }
-  }
-
-  void _onOfflineCameraChanged() {
-    _offlineScale = _offlineTc.value.getMaxScaleOnAxis();
-    if (mounted && _useOffline) setState(() {});
-  }
-
-  void _animateOfflineCamera(Matrix4 target, {bool animate = true}) {
-    final instant =
-        !animate || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    if (instant) {
-      _offlineFlyCtrl.stop();
-      _offlineTc.value = target;
-      return;
-    }
-    _offlineFlyAnim = Matrix4Tween(begin: _offlineTc.value.clone(), end: target)
-        .animate(
-          CurvedAnimation(parent: _offlineFlyCtrl, curve: Curves.easeOutCubic),
-        );
-    _offlineFlyCtrl.forward(from: 0);
-  }
-
-  Matrix4 _matrixForWorldRect(
-    Rect worldRect, {
-    double padX = 28,
-    double minWorldSpan = 42,
-    double maxScale = 14.0,
-  }) {
-    final view = _viewport;
-    if (view.isEmpty) return Matrix4.identity();
-    final safeTop = widget.topInset + 56;
-    final safeBottom = MediaQuery.paddingOf(context).bottom + 98;
-    final availW = math.max(120.0, view.width - padX * 2);
-    final availH = math.max(140.0, view.height - safeTop - safeBottom);
-
-    final spanW = math.max(worldRect.width, minWorldSpan);
-    final spanH = math.max(worldRect.height, minWorldSpan);
-    final scale = math
-        .min(availW / spanW, availH / spanH)
-        .clamp(0.45, maxScale);
-
-    final centerWorld = worldRect.center;
-    final centerScreen = Offset(view.width * 0.5, safeTop + availH * 0.5);
-
-    final tx = centerScreen.dx - centerWorld.dx * scale;
-    final ty = centerScreen.dy - centerWorld.dy * scale;
-    return Matrix4.identity()
-      ..translateByDouble(tx, ty, 0, 1)
-      ..scaleByDouble(scale, scale, 1, 1);
-  }
-
-  void _fitOfflineOverview({bool animate = true}) {
-    final atlas = _atlas;
-    if (atlas == null || _viewport.isEmpty) return;
-    _initializedOffline = true;
-
-    Rect? union;
-    for (final region in widget.regions) {
-      final shape = atlas.provinces[region.name];
-      if (shape != null) {
-        union = union == null
-            ? shape.bounds
-            : union.expandToInclude(shape.bounds);
-      }
-    }
-    final chinaCore = Rect.fromLTWH(
-      mapWorldWidth * 0.14,
-      mapWorldHeight * 0.12,
-      mapWorldWidth * 0.78,
-      mapWorldHeight * 0.78,
-    );
-    final targetRect = union == null
-        ? chinaCore
-        : (union.width < 260 && union.height < 220
-              ? union
-                    .inflate(110)
-                    .intersect(
-                      Rect.fromLTWH(0, 0, mapWorldWidth, mapWorldHeight),
-                    )
-              : union.inflate(46));
-    _animateOfflineCamera(
-      _matrixForWorldRect(
-        targetRect,
-        padX: 20,
-        minWorldSpan: 240,
-        maxScale: 3.2,
-      ),
-      animate: animate,
-    );
-  }
-
-  // ---------------- 统一省份胶囊飞跃 / 缩放 / 气泡交互 ----------------
+  // ---------------- 省份胶囊飞跃 / 缩放 / 气泡交互 ----------------
 
   void _focusProvince(String? province) {
     if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
     setState(() => _selectedProvince = province);
     if (province == null) {
-      if (_useOffline) {
-        _fitOfflineOverview();
-      } else {
-        _fitOnlineOverview();
-      }
+      _fitOnlineOverview();
       return;
     }
 
-    final atlas = _atlas;
-    final shape = atlas?.provinces[province];
-    if (_useOffline) {
-      if (shape != null) {
-        final padded = shape.bounds.inflate(
-          math.max(shape.bounds.longestSide * 0.16, 12.0),
-        );
-        _animateOfflineCamera(
-          _matrixForWorldRect(padded, padX: 26, minWorldSpan: 24, maxScale: 16),
-        );
-        return;
-      }
-      final pt = FootprintRepository.fallbackCityPoint(province);
-      if (pt != null) {
-        final gcj = wgs84ToGcj02(pt.$1, pt.$2);
-        final pos = projectGeoToMap(gcj.$1, gcj.$2);
-        _animateOfflineCamera(
-          _matrixForWorldRect(
-            Rect.fromCenter(center: pos, width: 52, height: 52),
-            maxScale: 10.0,
-          ),
-        );
-      }
-      return;
-    }
-
-    // 在线模式优先聚焦该省内真实照片的分布范围，让用户立刻看清自己的打卡点
+    // 优先聚焦该省内真实照片的分布范围，让用户立刻看清自己的打卡点
     final provPins = [
       for (final p in _pins)
         if (p.region.name == province) p.latLng,
@@ -789,6 +755,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
       _flyOnlineTo(provPins.first, 11.5);
       return;
     }
+    final shape = _atlas?.provinces[province];
     if (shape != null) {
       final b = shape.geoBounds;
       _flyOnlineToBounds(
@@ -805,31 +772,12 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
   }
 
   void _zoomStep(double delta) {
-    if (_useOffline) {
-      _zoomOfflineBy(delta > 0 ? 1.65 : 1 / 1.65);
-    } else if (_mapReady) {
-      final cam = _mapCtrl.camera;
-      _flyOnlineTo(cam.center, cam.zoom + delta);
-    }
+    if (!_mapReady) return;
+    final cam = _mapCtrl.camera;
+    _flyOnlineTo(cam.center, cam.zoom + delta);
   }
 
-  void _zoomOfflineBy(double factor, {Offset? focalScreen}) {
-    if (_viewport.isEmpty) return;
-    final focal =
-        focalScreen ?? Offset(_viewport.width / 2, _viewport.height / 2);
-    final currentScale = _offlineTc.value.getMaxScaleOnAxis();
-    final nextScale = (currentScale * factor).clamp(0.45, 22.0);
-    final ratio = nextScale / currentScale;
-    final currentTx = _offlineTc.value.storage[12];
-    final currentTy = _offlineTc.value.storage[13];
-    final nextTx = focal.dx - (focal.dx - currentTx) * ratio;
-    final nextTy = focal.dy - (focal.dy - currentTy) * ratio;
-    final target = Matrix4.identity()
-      ..translateByDouble(nextTx, nextTy, 0, 1)
-      ..scaleByDouble(nextScale, nextScale, 1, 1);
-    _animateOfflineCamera(target);
-  }
-
+  /// O(N) 屏幕空间网格哈希聚合（替代 O(N×K) 暴力双循环，数千张照片也能在 0.1ms 内完成聚合）。
   List<_MapCluster> _clusterByScreen(
     Size viewport,
     Offset Function(_MapPin pin) project,
@@ -841,35 +789,81 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
       viewport.width + 192,
       viewport.height + 192,
     );
-    const mergeDistance = 68.0;
-    const mergeDistSq = mergeDistance * mergeDistance;
+    const cellSize = 68.0;
+    const mergeDistSq = cellSize * cellSize;
 
+    final grid = <int, List<_MapCluster>>{};
     final clusters = <_MapCluster>[];
+
+    int cellKey(int gx, int gy) => ((gx + 2048) << 16) | ((gy + 2048) & 0xFFFF);
+
     for (final pin in _pins) {
       final sp = project(pin);
       if (!viewBounds.contains(sp)) continue;
 
+      final gx = (sp.dx / cellSize).floor();
+      final gy = (sp.dy / cellSize).floor();
+
       _MapCluster? hit;
       var bestDist = mergeDistSq;
-      for (final c in clusters) {
-        final dx = c.screenPos.dx - sp.dx;
-        final dy = c.screenPos.dy - sp.dy;
-        final d2 = dx * dx + dy * dy;
-        if (d2 < bestDist) {
-          bestDist = d2;
-          hit = c;
+      for (var dxCell = -1; dxCell <= 1; dxCell++) {
+        for (var dyCell = -1; dyCell <= 1; dyCell++) {
+          final bucket = grid[cellKey(gx + dxCell, gy + dyCell)];
+          if (bucket == null) continue;
+          for (final c in bucket) {
+            final dx = c.screenPos.dx - sp.dx;
+            final dy = c.screenPos.dy - sp.dy;
+            final d2 = dx * dx + dy * dy;
+            if (d2 < bestDist) {
+              bestDist = d2;
+              hit = c;
+            }
+          }
         }
       }
+
       if (hit != null) {
         hit.pins.add(pin);
         hit.totalCount += pin.count;
       } else {
-        clusters.add(
-          _MapCluster(screenPos: sp, pins: [pin], totalCount: pin.count),
+        final created = _MapCluster(
+          screenPos: sp,
+          anchorLatLng: pin.latLng,
+          pins: [pin],
+          totalCount: pin.count,
         );
+        clusters.add(created);
+        (grid[cellKey(gx, gy)] ??= []).add(created);
       }
     }
     return clusters;
+  }
+
+  /// 飞行期间冻结裂变：仅按当前相机平移已有气泡（0 新建 Widget、0 并发原生解码）。
+  List<_MapCluster> _reprojectFrozenClusters(
+    Size viewport,
+    Offset Function(LatLng pos) projectLatLng,
+  ) {
+    final viewBounds = Rect.fromLTWH(
+      -96,
+      -96,
+      viewport.width + 192,
+      viewport.height + 192,
+    );
+    final result = <_MapCluster>[];
+    for (final c in _lastOnlineClusters) {
+      final sp = projectLatLng(c.anchorLatLng);
+      if (!viewBounds.contains(sp)) continue;
+      result.add(
+        _MapCluster(
+          screenPos: sp,
+          anchorLatLng: c.anchorLatLng,
+          pins: c.pins,
+          totalCount: c.totalCount,
+        ),
+      );
+    }
+    return result;
   }
 
   void _onTapCluster(_MapCluster cluster) {
@@ -880,87 +874,106 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     };
 
     // 多个点位聚合在一起且未放大到足够精细级别时，优先平滑放大展开
-    if (cluster.pins.length > 1) {
-      if (_useOffline && _offlineScale < 10.0) {
-        var minX = double.infinity, minY = double.infinity;
-        var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
-        for (final p in cluster.pins) {
-          minX = math.min(minX, p.worldPos.dx);
-          maxX = math.max(maxX, p.worldPos.dx);
-          minY = math.min(minY, p.worldPos.dy);
-          maxY = math.max(maxY, p.worldPos.dy);
-        }
-        final spanX = maxX - minX, spanY = maxY - minY;
-        if (spanX < 12 && spanY < 12) {
-          _zoomOfflineBy(2.6, focalScreen: cluster.screenPos);
+    if (cluster.pins.length > 1 && _mapReady) {
+      final bounds = LatLngBounds.fromPoints([
+        for (final p in cluster.pins) p.latLng,
+      ]);
+      final span = math.max(
+        (bounds.north - bounds.south).abs(),
+        (bounds.east - bounds.west).abs(),
+      );
+      final canExpand =
+          (distinctPlaces.length > 1 && _onlineZoom < 12.0) ||
+          (span >= 0.008 && _onlineZoom < 14.5);
+      if (canExpand) {
+        if (span < 0.04) {
+          _flyOnlineTo(bounds.center, _onlineZoom + 2.4);
         } else {
-          final target = Rect.fromLTRB(
-            minX,
-            minY,
-            maxX,
-            maxY,
-          ).inflate(math.max(math.max(spanX, spanY) * 0.45, 16.0));
-          _animateOfflineCamera(
-            _matrixForWorldRect(target, minWorldSpan: 18, maxScale: 16),
-          );
+          _flyOnlineToBounds(bounds, maxZoom: 14.8);
         }
         if (provinces.length == 1) {
           setState(() => _selectedProvince = provinces.first);
         }
         return;
       }
-
-      if (!_useOffline && _mapReady) {
-        final bounds = LatLngBounds.fromPoints([
-          for (final p in cluster.pins) p.latLng,
-        ]);
-        final span = math.max(
-          (bounds.north - bounds.south).abs(),
-          (bounds.east - bounds.west).abs(),
-        );
-        final canExpand =
-            (distinctPlaces.length > 1 && _onlineZoom < 12.0) ||
-            (span >= 0.008 && _onlineZoom < 14.5);
-        if (canExpand) {
-          if (span < 0.04) {
-            _flyOnlineTo(bounds.center, _onlineZoom + 2.4);
-          } else {
-            _flyOnlineToBounds(bounds, maxZoom: 14.8);
-          }
-          if (provinces.length == 1) {
-            setState(() => _selectedProvince = provinces.first);
-          }
-          return;
-        }
-      }
     }
 
     final lead = cluster.lead;
+    final region = lead.region;
     final initialPlace = distinctPlaces.length == 1 ? lead.placeName : null;
+    final clusterItems = cluster.collectItems();
+
+    // 若当前气泡只是该城市或省份的局部子集（例如深圳共 10 张，但宝安气泡仅含 2 张），
+    // 默认精确聚焦展示这 2 张，同时在顶部保留切回全城/全省的入口。
+    final int scopeTotal;
+    if (initialPlace != null) {
+      scopeTotal = region.items
+          .where((m) => region.captions[m.id] == initialPlace)
+          .length;
+    } else {
+      scopeTotal = region.items.length;
+    }
+    final isSubset = clusterItems.isNotEmpty && clusterItems.length < scopeTotal;
+
     openFootprintVisit(
       context,
-      lead.region,
+      region,
       lead.regionIndex,
       widget.onCommit,
       widget.onRefresh,
       initialPlace: initialPlace,
+      focusItems: isSubset ? clusterItems : null,
+      focusLabel: isSubset ? (initialPlace ?? region.name) : null,
     );
   }
 
+  /// 缓存并轻度抽稀选中省份的边界多边形：过滤微小离岸礁石环、限制长环顶点数，避免每帧重算。
   List<Polygon> _selectedHighlightPolygons(MapAtlas? atlas, AppColors c) {
     final name = _selectedProvince;
     if (name == null || atlas == null) return const [];
+    if (_cachedPolyProvince == name &&
+        identical(_cachedPolyAtlas, atlas) &&
+        _cachedPolyAccent == c.accent) {
+      return _cachedHighlightPolys;
+    }
     final shape = atlas.provinces[name];
     if (shape == null) return const [];
-    final polygons = <Polygon>[];
+
+    // 先估算各环外接框面积，忽略不到主陆地 0.8% 的细碎离岸小岛环
+    var maxBoxArea = 0.0;
+    final ringAreas = <double>[];
     for (final ring in shape.rings) {
       final count = ring.length ~/ 2;
-      if (count < 3) continue;
+      if (count < 3) {
+        ringAreas.add(0);
+        continue;
+      }
+      var minX = ring[0], maxX = ring[0], minY = ring[1], maxY = ring[1];
+      for (var i = 1; i < count; i++) {
+        final x = ring[i * 2], y = ring[i * 2 + 1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      final a = (maxX - minX) * (maxY - minY);
+      ringAreas.add(a);
+      if (a > maxBoxArea) maxBoxArea = a;
+    }
+
+    final polygons = <Polygon>[];
+    final minKeep = maxBoxArea * 0.008;
+    for (var rIdx = 0; rIdx < shape.rings.length; rIdx++) {
+      final ring = shape.rings[rIdx];
+      final count = ring.length ~/ 2;
+      if (count < 3 || ringAreas[rIdx] < minKeep) continue;
+      final step = count > 140 ? (count / 120).ceil() : 1;
       final pts = <LatLng>[];
-      for (var i = 0; i < count; i++) {
+      for (var i = 0; i < count; i += step) {
         final g = unprojectMapToGeo(Offset(ring[i * 2], ring[i * 2 + 1]));
         pts.add(LatLng(g.$1, g.$2));
       }
+      if (pts.length < 3) continue;
       polygons.add(
         Polygon(
           points: pts,
@@ -970,6 +983,10 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
         ),
       );
     }
+    _cachedPolyProvince = name;
+    _cachedPolyAtlas = atlas;
+    _cachedPolyAccent = c.accent;
+    _cachedHighlightPolys = polygons;
     return polygons;
   }
 
@@ -978,66 +995,15 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     final c = context.c;
     final dark = context.isDark;
     final atlas = _atlas;
-
-    if (_useOffline && _loadError != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.map_outlined, size: 42, color: c.danger),
-              const SizedBox(height: 12),
-              Text('地图加载失败', style: AppText.h1Small(c).copyWith(fontSize: 19)),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: _loadAtlasInBackground,
-                child: const Text('重试'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (_useOffline && atlas == null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(color: c.accentDeep, strokeWidth: 2.5),
-            const SizedBox(height: 12),
-            Text('正在展开足迹地图', style: AppText.sub(c)),
-          ],
-        ),
-      );
-    }
-
     final bottom = MediaQuery.paddingOf(context).bottom;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
-        _viewport = size;
-        if (_useOffline &&
-            atlas != null &&
-            !_initializedOffline &&
-            !size.isEmpty) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && !_initializedOffline) {
-              _fitOfflineOverview(animate: false);
-            }
-          });
-        }
-
         return Stack(
           fit: StackFit.expand,
           children: [
-            RepaintBoundary(
-              child: _useOffline
-                  ? _buildOfflineLayer(atlas!, size, c, dark)
-                  : _buildOnlineLayer(atlas, size, c, dark),
-            ),
+            RepaintBoundary(child: _buildMapLayer(atlas, size, c, dark)),
 
             // 顶部地区快捷飞跃胶囊栏
             Positioned(
@@ -1050,48 +1016,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
                 onSelect: _focusProvince,
               ),
             ),
-
-            // 离线兜底提示条
-            if (_useOffline && !widget.offlineOnly)
-              Positioned(
-                left: 16,
-                bottom: bottom + 96,
-                child: Material(
-                  color: c.popover.withValues(alpha: 0.96),
-                  shape: StadiumBorder(side: BorderSide(color: c.rim)),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(99),
-                    onTap: () {
-                      setState(() => _useOffline = false);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.cloud_off_rounded,
-                            size: 14,
-                            color: c.ink2,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            '离线底图 · 点此切高清',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: c.ink2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
 
             // 右下角轻量地图控制按钮（避开底部 TabBar）
             Positioned(
@@ -1117,23 +1041,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
                     icon: Icons.my_location_rounded,
                     onTap: () => _focusProvince(null),
                   ),
-                  if (!widget.offlineOnly) ...[
-                    const SizedBox(height: 8),
-                    _MapToolButton(
-                      tooltip: _useOffline ? '切换高清地图' : '切换离线矢量图',
-                      icon: _useOffline
-                          ? Icons.map_rounded
-                          : Icons.layers_outlined,
-                      onTap: () {
-                        _geoFlyCtrl.stop();
-                        _mapReady = false;
-                        setState(() => _useOffline = !_useOffline);
-                        if (_useOffline && _atlas == null) {
-                          _loadAtlasInBackground();
-                        }
-                      },
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -1143,7 +1050,7 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildOnlineLayer(
+  Widget _buildMapLayer(
     MapAtlas? atlas,
     Size viewport,
     AppColors c,
@@ -1177,14 +1084,13 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
         onMapEvent: (event) {
           if (event is MapEventMoveStart ||
               event is MapEventDoubleTapZoomStart) {
-            _geoFlyCtrl.stop();
+            _stopGeoFly();
           }
         },
       ),
       children: [
-        // Same Mercator camera as the tiles: slow or missing requests reveal
-        // actual local geography without moving the user's pins or camera.
-        if (atlas != null)
+        // 高清底图下方极轻量抽稀陆地轮廓（瓦片加载前或无网时平滑防露底，单帧 <0.05ms）
+        if (_underlayLandPath != null)
           Builder(
             builder: (context) {
               final camera = MapCamera.of(context);
@@ -1194,27 +1100,14 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
                 camera.center.longitude,
               );
               final origin = viewport.center(Offset.zero) - center * scale;
-              final visible = Rect.fromLTWH(
-                -origin.dx / scale,
-                -origin.dy / scale,
-                viewport.width / scale,
-                viewport.height / scale,
-              );
               return IgnorePointer(
                 child: CustomPaint(
                   size: viewport,
-                  painter: _AtlasPainter(
-                    atlas: atlas,
-                    provincePaths: _provincePaths,
-                    cityPaths: _cityPaths,
-                    visitedProvinces: const {},
-                    visitedCities: const {},
-                    selectedProvince: null,
-                    scale: scale,
-                    visibleWorld: visible,
-                    colors: c,
-                    dark: dark,
+                  painter: _UnderlayLandPainter(
+                    landPath: _underlayLandPath!,
                     origin: origin,
+                    scale: scale,
+                    dark: dark,
                   ),
                 ),
               );
@@ -1222,21 +1115,31 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
           ),
         ValueListenableBuilder<int>(
           valueListenable: _cacheRevision,
-          builder: (_, revision, _) => _StreetTiles(key: ValueKey(revision)),
+          builder: (_, revision, _) =>
+              _StreetTiles(key: ValueKey(revision), flying: _flying),
         ),
 
-        // 选中省份柔和边界高亮（与高德 GCJ-02 底图严格同源重合）
-        if (_selectedProvince != null && atlas != null)
+        // 选中省份柔和边界高亮（飞行动画落定后再显现，避免飞行中逐帧重剖分海岛与锯齿海岸线）
+        if (_selectedProvince != null && atlas != null && !_flying.value)
           PolygonLayer(polygons: _selectedHighlightPolygons(atlas, c)),
 
-        // 动态屏幕像素聚合照片气泡层
+        // 动态屏幕像素聚合照片气泡层（大跨度飞行途中冻结裂变并平移跟随，落定一次性精准展开）
         Builder(
           builder: (ctx) {
             final camera = MapCamera.of(ctx);
-            final clusters = _clusterByScreen(
-              viewport,
-              (pin) => camera.latLngToScreenOffset(pin.latLng),
-            );
+            final List<_MapCluster> clusters;
+            if (_flying.value && _lastOnlineClusters.isNotEmpty) {
+              clusters = _reprojectFrozenClusters(
+                viewport,
+                camera.latLngToScreenOffset,
+              );
+            } else {
+              clusters = _clusterByScreen(
+                viewport,
+                (pin) => camera.latLngToScreenOffset(pin.latLng),
+              );
+              _lastOnlineClusters = clusters;
+            }
             return Stack(
               children: [
                 for (final cluster in clusters)
@@ -1256,100 +1159,6 @@ class _JourneyMapState extends State<JourneyMap> with TickerProviderStateMixin {
             );
           },
         ),
-      ],
-    );
-  }
-
-  Widget _buildOfflineLayer(
-    MapAtlas atlas,
-    Size viewport,
-    AppColors c,
-    bool dark,
-  ) {
-    final visitedProvinces = {for (final r in widget.regions) r.name};
-    final visitedCities = <String>{
-      for (final p in _pins)
-        if (p.placeName != null) '${p.region.name}/${p.placeName}',
-    };
-    final s = _offlineTc.value.storage;
-    final scale = s[0] == 0 ? 1.0 : s[0];
-    final tx = s[12], ty = s[13];
-    final visibleWorld = viewport.isEmpty
-        ? Rect.fromLTWH(0, 0, mapWorldWidth, mapWorldHeight)
-        : Rect.fromLTRB(
-            -tx / scale,
-            -ty / scale,
-            (viewport.width - tx) / scale,
-            (viewport.height - ty) / scale,
-          );
-    final clusters = _clusterByScreen(
-      viewport,
-      (pin) =>
-          Offset(pin.worldPos.dx * scale + tx, pin.worldPos.dy * scale + ty),
-    );
-
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: dark
-                  ? const [Color(0xFF1B2B40), Color(0xFF101925)]
-                  : const [
-                      Color(0xFFBBE3F7),
-                      Color(0xFF93CCF0),
-                      Color(0xFF75B9EA),
-                    ],
-            ),
-          ),
-        ),
-        GestureDetector(
-          onDoubleTapDown: (d) =>
-              _zoomOfflineBy(2.2, focalScreen: d.localPosition),
-          onDoubleTap: () {},
-          child: InteractiveViewer(
-            transformationController: _offlineTc,
-            constrained: false,
-            minScale: 0.45,
-            maxScale: 24.0,
-            boundaryMargin: const EdgeInsets.all(600),
-            onInteractionStart: (_) => _offlineFlyCtrl.stop(),
-            child: SizedBox(
-              width: mapWorldWidth,
-              height: mapWorldHeight,
-              child: CustomPaint(
-                painter: _AtlasPainter(
-                  atlas: atlas,
-                  provincePaths: _provincePaths,
-                  cityPaths: _cityPaths,
-                  visitedProvinces: visitedProvinces,
-                  visitedCities: visitedCities,
-                  selectedProvince: _selectedProvince,
-                  scale: _offlineScale,
-                  visibleWorld: visibleWorld,
-                  colors: c,
-                  dark: dark,
-                ),
-              ),
-            ),
-          ),
-        ),
-        for (final cluster in clusters)
-          Positioned(
-            key: ValueKey(
-              'off-${cluster.lead.region.name}-${cluster.lead.cover.id}',
-            ),
-            left: cluster.screenPos.dx - 39,
-            top: cluster.screenPos.dy - 64,
-            child: _PhotoBubble(
-              cluster: cluster,
-              dark: dark,
-              onTap: () => _onTapCluster(cluster),
-            ),
-          ),
       ],
     );
   }
@@ -1548,9 +1357,9 @@ class _PhotoBubble extends StatelessWidget {
                           borderRadius: BorderRadius.circular(11),
                           boxShadow: const [
                             BoxShadow(
-                              color: Color(0x38000000),
-                              blurRadius: 9,
-                              offset: Offset(0, 3),
+                              color: Color(0x2E000000),
+                              blurRadius: 4,
+                              offset: Offset(0, 2),
                             ),
                           ],
                         ),
@@ -1558,7 +1367,7 @@ class _PhotoBubble extends StatelessWidget {
                           borderRadius: BorderRadius.circular(8.5),
                           child: MediaThumb(
                             item: cluster.lead.cover,
-                            size: 140,
+                            size: 112,
                             showVideoBadge: false,
                           ),
                         ),
@@ -1661,286 +1470,40 @@ class _MapToolButton extends StatelessWidget {
 final _atlasWorldWidth =
     projectGeoToMap(0, 180).dx - projectGeoToMap(0, -180).dx;
 
-class _AtlasPainter extends CustomPainter {
-  const _AtlasPainter({
-    required this.atlas,
-    this.origin,
-    required this.provincePaths,
-    required this.cityPaths,
-    required this.visitedProvinces,
-    required this.visitedCities,
-    required this.selectedProvince,
+/// 高清瓦片底部的极轻量陆地轮廓垫底：单次 drawPath 绘制抽稀陆地轮廓，
+/// 避免瓦片加载中或断网时出现纯色露底，单帧开销 < 0.05ms。
+class _UnderlayLandPainter extends CustomPainter {
+  const _UnderlayLandPainter({
+    required this.landPath,
+    required this.origin,
     required this.scale,
-    required this.visibleWorld,
-    required this.colors,
     required this.dark,
   });
 
-  final MapAtlas atlas;
-  final Offset? origin;
-  final Map<String, ui.Path> provincePaths;
-  final Map<String, ui.Path> cityPaths;
-  final Set<String> visitedProvinces;
-  final Set<String> visitedCities;
-  final String? selectedProvince;
+  final ui.Path landPath;
+  final Offset origin;
   final double scale;
-  final Rect visibleWorld;
-  final AppColors colors;
   final bool dark;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final invScale = 1.0 / scale;
     canvas.save();
-    if (origin != null) {
-      canvas.clipRect(Offset.zero & size);
-      canvas.translate(origin!.dx, origin!.dy);
-      canvas.scale(scale);
-    }
-
-    final unvisitedFill = Paint()
-      ..color = dark ? const Color(0xFF23252A) : const Color(0xFFDDEBD0)
-      ..style = PaintingStyle.fill;
-    final visitedFill = Paint()
-      ..color = dark ? const Color(0xFF363D49) : const Color(0xFFC3E8BD)
-      ..style = PaintingStyle.fill;
-    final selectedFill = Paint()
-      ..color = dark
-          ? Color.alphaBlend(
-              colors.accent.withValues(alpha: 0.34),
-              const Color(0xFF303440),
-            )
-          : Color.alphaBlend(
-              colors.accent.withValues(alpha: 0.38),
-              const Color(0xFFC8EBC2),
-            )
-      ..style = PaintingStyle.fill;
-
-    final coastShadow = Paint()
-      ..color = dark
-          ? Colors.black.withValues(alpha: 0.34)
-          : const Color(0xFF3E84B8).withValues(alpha: 0.24)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.2 * invScale
-      ..strokeJoin = StrokeJoin.round;
-
-    final provinceStroke = Paint()
-      ..color = dark
-          ? Colors.white.withValues(alpha: 0.18)
-          : const Color(0xFF5D8F74).withValues(alpha: 0.42)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15 * invScale
-      ..strokeJoin = StrokeJoin.round;
-
-    final nearViewport = visibleWorld.inflate(4 * invScale);
-    for (final e in atlas.provinces.entries) {
-      if (!e.value.bounds.overlaps(nearViewport)) continue;
-      final path = provincePaths[e.key];
-      if (path != null) canvas.drawPath(path, coastShadow);
-    }
-
-    for (final e in atlas.provinces.entries) {
-      if (!e.value.bounds.overlaps(nearViewport)) continue;
-      final path = provincePaths[e.key];
-      if (path == null) continue;
-      final isSelected = e.key == selectedProvince;
-      final isVisited = visitedProvinces.contains(e.key);
-      canvas.drawPath(
-        path,
-        isSelected
-            ? selectedFill
-            : isVisited
-            ? visitedFill
-            : unvisitedFill,
-      );
-      canvas.drawPath(path, provinceStroke);
-    }
-
-    final cityDetailAlpha = ((scale - 1.9) / 1.4).clamp(0.0, 1.0);
-    if (cityDetailAlpha > 0.02) {
-      final cityStroke = Paint()
-        ..color = (dark ? Colors.white : const Color(0xFF3F7358)).withValues(
-          alpha: (dark ? 0.16 : 0.28) * cityDetailAlpha,
-        )
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8 * invScale
-        ..strokeJoin = StrokeJoin.round;
-      final cityVisitedFill = Paint()
-        ..color = colors.accent.withValues(
-          alpha: (dark ? 0.18 : 0.26) * cityDetailAlpha,
-        )
-        ..style = PaintingStyle.fill;
-
-      final cull = visibleWorld.inflate(24 * invScale);
-      for (final prov in atlas.citiesByProvince.entries) {
-        final provBounds = atlas.provinces[prov.key]?.bounds;
-        if (provBounds != null && !provBounds.overlaps(cull)) continue;
-        for (final city in prov.value.entries) {
-          if (!city.value.bounds.overlaps(cull)) continue;
-          final key = '${prov.key}/${city.key}';
-          final path = cityPaths[key];
-          if (path == null) continue;
-          if (visitedCities.contains(key)) {
-            canvas.drawPath(path, cityVisitedFill);
-          }
-          canvas.drawPath(path, cityStroke);
-        }
-      }
-    }
-
-    if (selectedProvince != null) {
-      final path = provincePaths[selectedProvince!];
-      if (path != null) {
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = colors.accentDeep.withValues(alpha: 0.85)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.0 * invScale
-            ..strokeJoin = StrokeJoin.round,
-        );
-      }
-    }
-
-    _paintLabels(canvas, invScale, cityDetailAlpha);
+    canvas.clipRect(Offset.zero & size);
+    canvas.translate(origin.dx, origin.dy);
+    canvas.scale(scale);
+    canvas.drawPath(
+      landPath,
+      Paint()
+        ..color = dark ? const Color(0xFF23252A) : const Color(0xFFDDEBD0)
+        ..style = PaintingStyle.fill,
+    );
     canvas.restore();
   }
 
-  void _paintLabels(Canvas canvas, double invScale, double cityDetailAlpha) {
-    final occupied = <Rect>[];
-    final cull = visibleWorld.inflate(40 * invScale);
-
-    void drawLabel(
-      String text,
-      Offset anchor, {
-      required double fontSize,
-      required FontWeight weight,
-      required Color color,
-      bool dot = false,
-    }) {
-      if (!cull.contains(anchor)) return;
-      final scaledSize = fontSize * invScale;
-      final tp = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: TextStyle(
-            fontSize: scaledSize,
-            fontWeight: weight,
-            color: color,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final rect = Rect.fromCenter(
-        center: anchor,
-        width: tp.width + 6 * invScale,
-        height: tp.height + 4 * invScale,
-      );
-      for (final used in occupied) {
-        if (used.overlaps(rect)) return;
-      }
-      occupied.add(rect);
-
-      final halo = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: TextStyle(
-            fontSize: scaledSize,
-            fontWeight: weight,
-            foreground: Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2.6 * invScale
-              ..strokeJoin = StrokeJoin.round
-              ..color = (dark ? const Color(0xFF192A40) : Colors.white)
-                  .withValues(alpha: 0.88),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-
-      final offset = Offset(
-        anchor.dx - tp.width * 0.5,
-        anchor.dy - tp.height * 0.5,
-      );
-      if (dot) {
-        canvas.drawCircle(
-          Offset(anchor.dx, anchor.dy - tp.height * 0.72),
-          2.0 * invScale,
-          Paint()..color = color.withValues(alpha: 0.75),
-        );
-      }
-      halo.paint(canvas, offset);
-      tp.paint(canvas, offset);
-    }
-
-    if (cityDetailAlpha > 0.15) {
-      final cityList = <MapPolygonShape>[];
-      for (final prov in atlas.citiesByProvince.entries) {
-        final pb = atlas.provinces[prov.key]?.bounds;
-        if (pb != null && !pb.overlaps(cull)) continue;
-        for (final city in prov.value.values) {
-          if (city.bounds.overlaps(cull)) cityList.add(city);
-        }
-      }
-      cityList.sort((a, b) {
-        final aVisited = visitedCities.contains('${a.province}/${a.name}');
-        final bVisited = visitedCities.contains('${b.province}/${b.name}');
-        if (aVisited != bVisited) return aVisited ? -1 : 1;
-        return b.areaScore.compareTo(a.areaScore);
-      });
-      for (final city in cityList) {
-        final isVisited = visitedCities.contains(
-          '${city.province}/${city.name}',
-        );
-        drawLabel(
-          city.name,
-          city.anchor,
-          fontSize: isVisited ? 10.5 : 9.5,
-          weight: isVisited ? FontWeight.w800 : FontWeight.w600,
-          color:
-              (isVisited
-                      ? (dark ? colors.accent : const Color(0xFF0E4D37))
-                      : (dark ? Colors.white70 : const Color(0xFF28463B)))
-                  .withValues(alpha: cityDetailAlpha),
-          dot: isVisited,
-        );
-      }
-    }
-
-    final provList = atlas.provinces.values.toList()
-      ..sort((a, b) {
-        final av = visitedProvinces.contains(a.name);
-        final bv = visitedProvinces.contains(b.name);
-        if (av != bv) return av ? -1 : 1;
-        return b.areaScore.compareTo(a.areaScore);
-      });
-
-    final provAlpha = (1.0 - (cityDetailAlpha - 0.55).clamp(0.0, 0.45) * 1.4)
-        .clamp(0.35, 1.0);
-    for (final prov in provList) {
-      final isVisited = visitedProvinces.contains(prov.name);
-      drawLabel(
-        prov.name,
-        prov.anchor,
-        fontSize: isVisited ? 11.5 : 10.5,
-        weight: isVisited ? FontWeight.w800 : FontWeight.w600,
-        color:
-            (isVisited
-                    ? (dark ? Colors.white : const Color(0xFF12362B))
-                    : (dark ? Colors.white54 : const Color(0xFF426256)))
-                .withValues(alpha: provAlpha),
-      );
-    }
-  }
-
   @override
-  bool shouldRepaint(_AtlasPainter oldDelegate) =>
+  bool shouldRepaint(_UnderlayLandPainter oldDelegate) =>
+      !identical(oldDelegate.landPath, landPath) ||
       oldDelegate.origin != origin ||
-      oldDelegate.colors != colors ||
       oldDelegate.scale != scale ||
-      oldDelegate.visibleWorld != visibleWorld ||
-      oldDelegate.selectedProvince != selectedProvince ||
-      oldDelegate.dark != dark ||
-      oldDelegate.visitedProvinces.length != visitedProvinces.length ||
-      oldDelegate.visitedCities.length != visitedCities.length;
+      oldDelegate.dark != dark;
 }

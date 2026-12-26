@@ -295,6 +295,7 @@ class _MediaPagerState extends State<MediaPager> {
   late int _index = widget.initial;
   late final _pages = PageController(initialPage: _index);
   bool _zoomed = false;
+  bool _scrubbing = false;
   @override
   void dispose() {
     _pages.dispose();
@@ -306,11 +307,14 @@ class _MediaPagerState extends State<MediaPager> {
     controller: _pages,
     scrollDirection: Axis.horizontal,
     itemCount: widget.items.length,
-    physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+    physics: (_zoomed || _scrubbing)
+        ? const NeverScrollableScrollPhysics()
+        : null,
     onPageChanged: (i) {
       setState(() {
         _index = i;
         _zoomed = false;
+        _scrubbing = false;
       });
       widget.onChanged?.call(i);
     },
@@ -321,7 +325,15 @@ class _MediaPagerState extends State<MediaPager> {
       if (item.isVideo) {
         // 邻页只显示封面，滑出当前页即释放播放器，避免相邻视频同时出声。
         return active
-            ? VideoViewerPage(item: item, position: position)
+            ? VideoViewerPage(
+                item: item,
+                position: position,
+                onScrubbing: (v) {
+                  if (mounted && _index == i && _scrubbing != v) {
+                    setState(() => _scrubbing = v);
+                  }
+                },
+              )
             : MediaThumb(
                 item: item,
                 size: MediaViewSize.fullscreen(context),

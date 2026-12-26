@@ -7,6 +7,8 @@ Future<void> openFootprintVisit(
   Future<int> Function(List<String>)? onCommit,
   Future<void> Function() refresh, {
   String? initialPlace,
+  List<MediaItem>? focusItems,
+  String? focusLabel,
 }) async {
   final deleted = <String>{};
   await showModalBottomSheet<void>(
@@ -23,6 +25,8 @@ Future<void> openFootprintVisit(
         onCommit: onCommit,
         deleted: deleted,
         initialPlace: initialPlace,
+        focusItems: focusItems,
+        focusLabel: focusLabel,
       ),
     ),
   );
@@ -36,21 +40,28 @@ class _VisitSheet extends StatefulWidget {
     required this.onCommit,
     required this.deleted,
     this.initialPlace,
+    this.focusItems,
+    this.focusLabel,
   });
   final FootprintRegion region;
   final Color ink;
   final Future<int> Function(List<String>)? onCommit;
   final Set<String> deleted;
   final String? initialPlace;
+  final List<MediaItem>? focusItems;
+  final String? focusLabel;
 
   @override
   State<_VisitSheet> createState() => _VisitSheetState();
 }
 
 class _VisitSheetState extends State<_VisitSheet> {
+  static const _focusKey = '__cluster_focus__';
+
   String? _place;
   MediaFilter _filter = MediaFilter.all;
   final _places = <String, List<MediaItem>>{};
+  List<MediaItem> _focusList = const [];
   late List<MediaItem> _all, _shown;
   late int _videos;
   AlbumLayout _layout = AlbumLayout();
@@ -59,10 +70,14 @@ class _VisitSheetState extends State<_VisitSheet> {
   Timer? _readyFallback;
   Animation<double>? _routeAnim;
 
+  bool get _hasFocus => _focusList.isNotEmpty;
+
   @override
   void initState() {
     super.initState();
-    _place = widget.initialPlace;
+    _place = widget.focusItems != null && widget.focusItems!.isNotEmpty
+        ? _focusKey
+        : widget.initialPlace;
     _group();
     // 兜底定时器：确保任意环境下弹窗打开后至多 240ms 内渲染缩略图
     _readyFallback = Timer(const Duration(milliseconds: 240), _markGridReady);
@@ -109,6 +124,12 @@ class _VisitSheetState extends State<_VisitSheet> {
     _all = region.items
         .where((e) => !widget.deleted.contains(e.id))
         .toList(growable: false);
+    final rawFocus = widget.focusItems;
+    _focusList = rawFocus == null
+        ? const []
+        : rawFocus
+              .where((e) => !widget.deleted.contains(e.id))
+              .toList(growable: false);
     for (final item in _all) {
       final caption = region.captions[item.id];
       final name = caption == null || caption == region.name || caption == '旅途'
@@ -116,11 +137,20 @@ class _VisitSheetState extends State<_VisitSheet> {
           : caption;
       (_places[name] ??= []).add(item);
     }
-    if (!_places.containsKey(_place)) _place = null;
+    if (_place == _focusKey) {
+      if (!_hasFocus) {
+        _place = _places.containsKey(widget.initialPlace)
+            ? widget.initialPlace
+            : null;
+      }
+    } else if (!_places.containsKey(_place)) {
+      _place = null;
+    }
     _select();
   }
 
-  List<MediaItem> get _local => _places[_place] ?? _all;
+  List<MediaItem> get _local =>
+      _place == _focusKey ? _focusList : (_places[_place] ?? _all);
   void _select() {
     final items = _local;
     _videos = items.where((i) => i.isVideo).length;
@@ -144,6 +174,12 @@ class _VisitSheetState extends State<_VisitSheet> {
 
   String get _title {
     final region = widget.region;
+    if (_place == _focusKey) {
+      final spot = widget.focusLabel ?? widget.initialPlace ?? region.name;
+      return _local.length == 1
+          ? '在$spot的那一刻'
+          : '在$spot的 ${_local.length} 个瞬间';
+    }
     if (_place != null) {
       return _local.length == 1
           ? '在$_place的那一刻'
@@ -203,8 +239,9 @@ class _VisitSheetState extends State<_VisitSheet> {
     final c = context.c;
     final bottom = MediaQuery.paddingOf(context).bottom;
     final hasPlaces =
-        _places.isNotEmpty &&
-        (_places.length > 1 || !_places.containsKey('其他地点'));
+        _hasFocus ||
+        (_places.isNotEmpty &&
+            (_places.length > 1 || !_places.containsKey('其他地点')));
     final compact = MediaQuery.sizeOf(context).height < 480;
     final enabled = _shown.isNotEmpty;
     return RepaintBoundary(
@@ -308,7 +345,9 @@ class _VisitSheetState extends State<_VisitSheet> {
                     children: [
                       if (!compact)
                         Text(
-                          _place == null
+                          _place == _focusKey
+                              ? '${region.name} · 地图选中点位  ·  ${_month(date)}'
+                              : _place == null
                               ? '旅行相册  ·  ${_month(date)}'
                               : '${region.name}  ·  ${_month(date)}',
                           maxLines: 1,
@@ -432,6 +471,11 @@ class _VisitSheetState extends State<_VisitSheet> {
 
   Widget _placeStrip(BuildContext context) {
     final c = context.c;
+    final stripKeys = <String?>[
+      if (_hasFocus) _focusKey,
+      null,
+      ..._places.keys,
+    ];
     return SizedBox(
       height: 54,
       child: SingleChildScrollView(
@@ -439,10 +483,13 @@ class _VisitSheetState extends State<_VisitSheet> {
         padding: const EdgeInsets.fromLTRB(16, 4, 10, 12),
         child: Row(
           children: [
-            for (final name in <String?>[null, ..._places.keys])
+            for (final name in stripKeys)
               Builder(
                 builder: (ctx) {
                   final selected = name == _place;
+                  final label = name == _focusKey
+                      ? '当前点位 (${_focusList.length})'
+                      : (name ?? '全部');
                   return Semantics(
                     selected: selected,
                     button: true,
@@ -473,9 +520,11 @@ class _VisitSheetState extends State<_VisitSheet> {
                           ),
                         ),
                         child: Text(
-                          name ?? '全部',
+                          label,
                           style: TextStyle(
-                            color: selected ? c.paper : c.ink,
+                            color: selected
+                                ? (context.isDark ? c.accentText : c.paper)
+                                : c.ink,
                             fontSize: 14,
                             fontWeight: selected
                                 ? FontWeight.w800
@@ -508,7 +557,7 @@ class _VisitSheetState extends State<_VisitSheet> {
               Text(
                 _local.isEmpty
                     ? '这段旅程已整理完'
-                    : '在${_place ?? widget.region.name}没有拍下$type',
+                    : '在${_place == _focusKey ? (widget.focusLabel ?? widget.region.name) : (_place ?? widget.region.name)}没有拍下$type',
                 textAlign: TextAlign.center,
                 style: AppText.sub(c),
               ),

@@ -11,6 +11,7 @@ import 'package:fanpian/data/services/thumb_cache.dart';
 import 'package:fanpian/features/organize/widgets/date_picker_sheet.dart';
 import 'package:fanpian/features/viewer/media_viewer_page.dart';
 import 'package:fanpian/features/viewer/preview_actions.dart';
+import 'package:fanpian/features/viewer/video_viewer_page.dart';
 import 'package:fanpian/widgets/app_ui.dart';
 
 Uint8List _sampleJpg() =>
@@ -371,5 +372,115 @@ void main() {
     await tester.tap(find.text('确认执行'));
     await tester.pumpAndSettle();
     expect(confirmed, isTrue);
+  });
+
+  testWidgets('视频进度条横拖与斜拖不误切分页，松手后画面区域正常翻页', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    var currentPage = 0;
+    var locked = false;
+    var posMs = 10000.0;
+    var scrubbing = false;
+    double? lastEndedMs;
+    double? lastTappedMs;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.dark),
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            backgroundColor: Colors.black,
+            body: PageView(
+              physics: locked ? const NeverScrollableScrollPhysics() : null,
+              onPageChanged: (i) => setState(() => currentPage = i),
+              children: [
+                Column(
+                  children: [
+                    const Expanded(
+                      child: Center(
+                        child: Text('视频页面', style: TextStyle(color: Colors.white)),
+                      ),
+                    ),
+                    Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: (_) => setState(() => locked = true),
+                      onPointerUp: (_) => setState(() => locked = false),
+                      onPointerCancel: (_) => setState(() => locked = false),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: VideoScrubBar(
+                          positionMs: posMs,
+                          durationMs: 60000,
+                          bufferedMs: 36000,
+                          activeColor: AppColors.dark.accent,
+                          scrubbing: scrubbing,
+                          onScrubStart: (v) => setState(() {
+                            scrubbing = true;
+                            posMs = v;
+                          }),
+                          onScrubUpdate: (v) => setState(() => posMs = v),
+                          onScrubEnd: (v) => setState(() {
+                            scrubbing = false;
+                            posMs = v;
+                            lastEndedMs = v;
+                          }),
+                          onTapSeek: (v) => setState(() {
+                            posMs = v;
+                            lastTappedMs = v;
+                          }),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 60),
+                  ],
+                ),
+                const Center(
+                  child: Text('下一页', style: TextStyle(color: Colors.white)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final bar = find.byType(VideoScrubBar);
+    final rect = tester.getRect(bar);
+
+    // 1) 从右往左猛拖进度条（平时最容易误切到下一页的手势）：必须留在第 0 页且精准回退进度
+    await tester.timedDragFrom(
+      Offset(rect.left + rect.width * 0.80, rect.center.dy),
+      const Offset(-210, 0),
+      const Duration(milliseconds: 220),
+    );
+    await tester.pumpAndSettle();
+    expect(currentPage, 0);
+    expect(lastEndedMs, isNotNull);
+    expect(lastEndedMs!, lessThan(18000));
+
+    // 2) 斜向手抖从左往右拖进度条（带垂直偏移 +28px）：依然稳稳拉动进度且不翻页
+    await tester.timedDragFrom(
+      Offset(rect.left + rect.width * 0.20, rect.center.dy - 14),
+      const Offset(200, 28),
+      const Duration(milliseconds: 240),
+    );
+    await tester.pumpAndSettle();
+    expect(currentPage, 0);
+    expect(lastEndedMs!, greaterThan(40000));
+
+    // 3) 单击进度条正中央直达约 50% 位置（30s）
+    await tester.tapAt(rect.center);
+    await tester.pumpAndSettle();
+    expect(currentPage, 0);
+    expect(lastTappedMs, isNotNull);
+    expect(lastTappedMs!, closeTo(30000, 1500));
+
+    // 4) 松手后在视频画面空白处向左划，正常翻到下一页
+    await tester.drag(find.text('视频页面'), const Offset(-260, 0));
+    await tester.pumpAndSettle();
+    expect(currentPage, 1);
+    expect(find.text('下一页'), findsOneWidget);
   });
 }

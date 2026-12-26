@@ -336,7 +336,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('离线足迹地图可加载矢量边界、飞跃省份并从气泡直达子地点回忆', (tester) async {
+  testWidgets('足迹地图可加载高清底图、飞跃省份并从气泡直达子地点回忆', (tester) async {
     SharedPreferences.setMockInitialValues({});
     addTearDown(thumbCache.clear);
     final items = [
@@ -368,26 +368,29 @@ void main() {
           body: JourneyMap(
             regions: [yn],
             topInset: 80,
-            offlineOnly: true,
             onRefresh: () async {},
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
 
     expect(find.text('全部'), findsOneWidget);
     expect(find.text('云南'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
+    expect(find.byTooltip('切换离线矢量图'), findsNothing);
 
     // 点击省份胶囊平滑飞跃
     await tester.tap(find.text('云南'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 520));
 
     // 点击聚合气泡直接进入云南·大理的详情弹窗
     await tester.tap(find.text('2'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('在大理的 2 个瞬间'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
   });
 
@@ -420,12 +423,11 @@ void main() {
     }
     expect(find.byType(fm.TileLayer), findsOneWidget);
     expect(controller.camera.zoom, zoom);
-    expect(find.byTooltip('切换离线矢量图'), findsOneWidget);
-    await tester.tap(find.byTooltip('切换离线矢量图'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('切换高清地图'));
-    await tester.pump();
-    expect(find.byType(fm.TileLayer), findsOneWidget);
+    expect(find.byTooltip('切换离线矢量图'), findsNothing);
+    expect(find.byTooltip('切换高清地图'), findsNothing);
+    expect(find.byTooltip('放大'), findsOneWidget);
+    expect(find.byTooltip('缩小'), findsOneWidget);
+    expect(find.byTooltip('查看全部足迹'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
@@ -455,5 +457,94 @@ void main() {
     expect(regions.single.name, '浙江');
     expect(regions.single.coordinates['hz1'], (30.2590, 120.1489));
     expect(regions.single.coordinates['hz2'], (30.2412, 120.1014));
+  });
+
+  testWidgets('同城多点位气泡精准展示该点位照片并可切换查看全城', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(thumbCache.clear);
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // 深圳共 10 张：宝安 2 张，龙岗 8 张（相距约 38km，放大后各自独立成气泡）
+    final baoan = [
+      _item('ba1', 1, width: 1200, height: 900),
+      _item('ba2', 2, width: 1200, height: 900),
+    ];
+    final longgang = [
+      for (var i = 0; i < 8; i++)
+        _item('lg$i', 3 + i, width: 1200, height: 900),
+    ];
+    final all = [...baoan, ...longgang];
+    for (final m in all) {
+      thumbCache.put(m.id, 2048, makePhoto());
+    }
+    final gd = FootprintRegion(
+      name: '广东',
+      items: all,
+      captions: {for (final m in all) m.id: '深圳'},
+      coordinates: {
+        for (final m in baoan) m.id: (22.555, 113.884),
+        for (final m in longgang) m.id: (22.721, 114.247),
+      },
+      photos: 10,
+      videos: 0,
+      coverItems: all.take(3).toList(),
+      firstVisit: all.first.createdAt,
+      lastVisit: all.last.createdAt,
+    );
+
+    final bin = TrashBin();
+    await bin.load();
+    await tester.runAsync(loadMapAtlas);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) =>
+            PreviewLibrary(trash: bin, changed: () {}, child: child!),
+        theme: AppTheme.build(AppColors.dark),
+        home: Scaffold(
+          body: JourneyMap(
+            regions: [gd],
+            topInset: 80,
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    // 飞跃至广东（测试飞行冻结与结束后精准展开）
+    await tester.tap(find.text('广东'));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 420));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 确认宝安（2）和龙岗（8）已裂开为两个独立气泡
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('8'), findsOneWidget);
+
+    // 点击宝安显示「2」的缩略图气泡：只显示这 2 张，而不是深圳全部 10 张
+    await tester.tap(find.text('2'));
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final sheet = find.byType(BottomSheet);
+    final tiles = find.descendant(of: sheet, matching: find.byType(MediaThumb));
+    expect(find.text('在深圳的 2 个瞬间'), findsOneWidget);
+    expect(find.text('2 条回忆'), findsOneWidget);
+    expect(find.text('当前点位 (2)'), findsOneWidget);
+    expect(tiles, findsNWidgets(2));
+
+    // 点击顶部「深圳」胶囊可一键切换查看深圳全部 10 张回忆
+    await tester.tap(find.descendant(of: sheet, matching: find.text('深圳')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('在深圳的 10 个瞬间'), findsOneWidget);
+    expect(find.text('10 条回忆'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('关闭足迹详情'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.takeException(), isNull);
   });
 }
