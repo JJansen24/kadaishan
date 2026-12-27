@@ -85,8 +85,10 @@ class _SettingsPageState extends State<SettingsPage>
       await _media.requestManageMedia();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('当前系统未提供媒体管理设置入口')),
+        showAppToast(
+          context,
+          '当前系统未提供媒体管理设置入口',
+          tone: AppToastTone.warning,
         );
       }
     }
@@ -141,18 +143,14 @@ class _SettingsPageState extends State<SettingsPage>
             (afterRaw?['indexBytes'] as num?)?.toInt() ?? _indexBytes;
       });
       final freed = (before - after).clamp(0, before);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            freed > 1024 ? '已清理缓存，释放 ${formatBytes(freed)}' : '缓存已清理干净',
-          ),
-        ),
+      showAppToast(
+        context,
+        freed > 1024 ? '已清理缓存，释放 ${formatBytes(freed)}' : '缓存已清理干净',
+        tone: AppToastTone.success,
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('清理缓存失败，请稍后重试')),
-        );
+        showAppToast(context, '清理缓存失败，请稍后重试', tone: AppToastTone.error);
       }
     } finally {
       if (mounted) setState(() => _clearingCache = false);

@@ -9,6 +9,7 @@ import '../../../data/services/media_permission_service.dart';
 import '../../../data/repositories/review_catalog.dart';
 import '../../../data/repositories/review_protection.dart';
 import '../../../data/repositories/progress_store.dart';
+import '../../../widgets/app_toast.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../footprint/widgets/journey_review.dart';
 import '../../trash/view/trash_bin_page.dart';
@@ -215,12 +216,9 @@ class _EfficientPageState extends State<EfficientPage> {
     );
     if (!mounted || result == null) return;
     if (result.entries.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '未发现${duplicate ? "重复文件" : "疑似模糊照片"}${result.skipped > 0 ? "，跳过 ${result.skipped} 项" : ""}',
-          ),
-        ),
+      showAppToast(
+        context,
+        '未发现${duplicate ? "重复文件" : "疑似模糊照片"}${result.skipped > 0 ? "，跳过 ${result.skipped} 项" : ""}',
       );
       return;
     }
@@ -239,8 +237,7 @@ class _EfficientPageState extends State<EfficientPage> {
       if (mounted) await _load(refresh: false);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('未能保存相簿保护')));
+        showAppToast(context, '未能保存相簿保护', tone: AppToastTone.error);
       }
     }
   }

@@ -14,6 +14,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../core/device_profile.dart';
+import '../../../widgets/app_toast.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../viewer/motion_badge.dart';
 
@@ -240,22 +241,22 @@ class SwipeCardStackState extends State<SwipeCardStack>
         _pending = null;
         _albums = [];
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          duration: const Duration(milliseconds: 1400),
-          content: Text(
-            added == true ? '已复制到「${album.displayName}」' : '已在该相簿中',
-          ),
-        ),
+      showAppToast(
+        context,
+        added == true ? '已复制到「${album.displayName}」' : '已在该相簿中',
+        tone: added == true ? AppToastTone.success : AppToastTone.info,
+        duration: const Duration(milliseconds: 1400),
       );
       if (added == true && current == widget.current) {
         widget.onDecision(SwipeDecision.keep);
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        showAppToast(
           context,
-        ).showSnackBar(const SnackBar(content: Text('此文件夹无法写入，请换个相簿。原件已保留')));
+          '此文件夹无法写入，请换个相簿。原件已保留',
+          tone: AppToastTone.error,
+        );
       }
     } finally {
       if (mounted) {

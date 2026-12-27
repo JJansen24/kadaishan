@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/media_repository.dart';
 import '../../../data/repositories/progress_store.dart';
+import '../../../widgets/app_toast.dart';
 import '../../../widgets/media_filter_bar.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../viewer/media_viewer_page.dart';
@@ -219,8 +220,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
       });
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('未能更新收藏，请重试')));
+        showAppToast(context, '未能更新收藏，请重试', tone: AppToastTone.error);
       }
     } finally {
       if (mounted) setState(() => _saving = false);

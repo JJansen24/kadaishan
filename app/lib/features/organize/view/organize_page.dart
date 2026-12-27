@@ -274,16 +274,18 @@ class OrganizePageState extends State<OrganizePage>
         ids.removeAll(await ReviewProtection.load());
       } catch (_) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('无法核对保护状态，未移入待删箱')));
+          showAppToast(
+            context,
+            '无法核对保护状态，未移入待删箱',
+            tone: AppToastTone.error,
+          );
         }
         return;
       }
       if (!mounted) return;
       final skipped = result.ids.length - ids.length;
       if (skipped > 0) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('已跳过收藏和受保护相簿中的 $skipped 项')));
+        showAppToast(context, '已跳过收藏和受保护相簿中的 $skipped 项');
       }
       if (ids.isEmpty) return;
     }

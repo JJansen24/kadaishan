@@ -455,12 +455,22 @@ class MainActivity : FlutterActivity() {
         for (r in rows) {
             val previous = saved[r["id"]]
             val version = "${r["modified"]}:${r["bytes"]}:${r["created"]}:${r["video"]}"
-            // 升级坐标索引与纠偏算法时，仅重查有定位的旧记录，无 GPS 记录继续免重扫复用。
-            val placeVersion = "geo3:$version"
+            // 升级城市匹配算法时（geo4），无 GPS 记录继续免重扫复用；
+            // 旧 geo3 且已有坐标的有定位记录直接透传 lat/lng 供 Dart 侧零 IO 毫秒重算新地名。
+            val placeVersion = "geo4:$version"
             val noGps = previous != null && previous[1].isEmpty() &&
-                (previous[0] == version || previous[0] == "city2:$version" || previous[0] == placeVersion)
+                (previous[0] == version || previous[0] == "city2:$version" ||
+                    previous[0] == "geo3:$version" || previous[0] == placeVersion)
             if (previous == null || (!noGps && previous[0] != placeVersion)) {
-                items.add(r + ("version" to placeVersion))
+                val extra = mutableMapOf<String, Any?>("version" to placeVersion)
+                val cachedLat = previous?.getOrNull(3)?.toDoubleOrNull()
+                val cachedLng = previous?.getOrNull(4)?.toDoubleOrNull()
+                if (previous != null && previous[0] == "geo3:$version" &&
+                    cachedLat != null && cachedLng != null) {
+                    extra["lat"] = cachedLat
+                    extra["lng"] = cachedLng
+                }
+                items.add(r + extra)
             } else {
                 reused++
                 if (previous[1].isNotEmpty()) {

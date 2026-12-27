@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/user_preferences.dart';
 import '../../data/models/media_item.dart';
+import '../../widgets/app_toast.dart';
 
 /// 保持静态照片、缩放和上层操作栏原位，首帧到达后才覆盖动态画面。
 class MotionPhotoView extends StatefulWidget {
@@ -199,8 +200,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     if (rebuild && mounted) {
       setState(() {});
       if (failed) {
-        ScaffoldMessenger.maybeOf(context)
-            ?.showSnackBar(const SnackBar(content: Text('无法播放这张照片的实况片段')));
+        showAppToast(context, '无法播放这张照片的实况片段', tone: AppToastTone.error);
       }
     }
   }

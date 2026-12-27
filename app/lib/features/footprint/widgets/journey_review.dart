@@ -9,6 +9,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/progress_store.dart';
 import '../../../data/services/thumb_cache.dart';
+import '../../../widgets/app_toast.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../organize/widgets/swipe_card_stack.dart';
 import '../../trash/view/trash_bin_page.dart';
@@ -112,8 +113,7 @@ class _JourneyReviewState extends State<JourneyReview> {
       _warm();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('这次操作没能保存，再试一次吧')));
+        showAppToast(context, '这次操作没能保存，再试一次吧', tone: AppToastTone.error);
       }
     } finally {
       if (mounted) setState(() => _saving = false);

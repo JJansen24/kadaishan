@@ -60,8 +60,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
       return true;
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法核对收藏和相簿保护，请重试')));
+        showAppToast(context, '无法核对收藏和相簿保护，请重试', tone: AppToastTone.error);
       }
       return false;
     }
@@ -232,8 +231,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
               )
               .toList();
     if (items.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('没有可清理项，收藏和受保护相簿已跳过')));
+      showAppToast(context, '没有可清理项，收藏和受保护相簿已跳过');
       return;
     }
     final ok = await showAppConfirmDialog(
@@ -265,11 +263,13 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
     _lastRevision = _trash.revision;
     widget.onTrashChanged?.call();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('已加入待删箱 ${items.length} 张'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    showAppToast(
+      context,
+      '已加入待删箱 ${items.length} 张',
+      tone: AppToastTone.success,
+      mergeKey: 'trash_add',
+      mergeDelta: items.length,
+      mergeText: (total) => '已加入待删箱 $total 张',
     );
     _syncTrash();
   }
@@ -503,15 +503,16 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
           preview: _scanning,
           onToggle: (id) {
             if (_protected.contains(id)) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('这张照片已受保护')));
+              showAppToast(context, '这张照片已受保护', tone: AppToastTone.warning);
               return;
             }
             setState(() {
               if (!g.selectedIds.remove(id)) {
                 if (g.selectedIds.length == g.count - 1) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('每组至少留一张，请先取消另一张的勾选')),
+                  showAppToast(
+                    context,
+                    '每组至少留一张，请先取消另一张的勾选',
+                    tone: AppToastTone.warning,
                   );
                 } else {
                   g.selectedIds.add(id);

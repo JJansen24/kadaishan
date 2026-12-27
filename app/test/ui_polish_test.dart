@@ -534,6 +534,93 @@ void main() {
     expect(requestedWithLocation, isFalse);
     expect(requestedWithManageMedia, isFalse);
   });
+
+  testWidgets('顶部灵动轻提示：高频连点不排队、合并计数、绝不遮挡底部操作栏', (tester) async {
+    addTearDown(dismissAppToast);
+    var bottomTaps = 0;
+
+    await tester.pumpWidget(
+      _wrap(
+        Scaffold(
+          body: Builder(
+            builder: (context) => Stack(
+              children: [
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton(
+                        onPressed: () => showAppToast(
+                          context,
+                          '已加入待删箱 1 张',
+                          tone: AppToastTone.success,
+                          mergeKey: 'trash_add',
+                          mergeDelta: 1,
+                          mergeText: (n) => '已加入待删箱 $n 张',
+                        ),
+                        child: const Text('快速加入待删'),
+                      ),
+                      FilledButton(
+                        onPressed: () => showAppToast(
+                          context,
+                          '这张照片已受保护',
+                          tone: AppToastTone.warning,
+                        ),
+                        child: const Text('触发警告'),
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 16,
+                  child: Center(
+                    child: FilledButton(
+                      onPressed: () => bottomTaps++,
+                      child: const Text('底部 TabBar 按钮'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 连续快速点击 4 次“加入待删箱”
+    for (var i = 0; i < 4; i++) {
+      await tester.tap(find.text('快速加入待删'));
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+    await tester.pump(const Duration(milliseconds: 220));
+
+    // 同类操作合并为唯一一条“已加入待删箱 4 张”，绝不排队
+    expect(find.text('已加入待删箱 4 张'), findsOneWidget);
+    expect(find.text('已加入待删箱 1 张'), findsNothing);
+
+    // 位于屏幕顶部，远离底部 TabBar，底部按钮完全可点击
+    final toastY = tester.getCenter(find.text('已加入待删箱 4 张')).dy;
+    final bottomY = tester.getCenter(find.text('底部 TabBar 按钮')).dy;
+    expect(toastY, lessThan(140));
+    expect(bottomY - toastY, greaterThan(300));
+    await tester.tap(find.text('底部 TabBar 按钮'));
+    expect(bottomTaps, 1);
+
+    // 另一类消息立刻就地覆盖旧消息，不排队等待
+    await tester.tap(find.text('触发警告'));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('这张照片已受保护'), findsOneWidget);
+    expect(find.text('已加入待删箱 4 张'), findsNothing);
+
+    // 超过停留时长后干净退场，无任何残留队列
+    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pumpAndSettle();
+    expect(find.text('这张照片已受保护'), findsNothing);
+    expect(find.text('已加入待删箱 4 张'), findsNothing);
+  });
 }
 
 class _FakePermService extends MediaPermissionService {

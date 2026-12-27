@@ -164,7 +164,7 @@ class _ReviewGridState extends State<ReviewGrid> {
   }
 
   void _notice(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      showAppToast(context, text, tone: AppToastTone.warning);
 
   Future<void> _preview(int index) async {
     await Navigator.push<void>(

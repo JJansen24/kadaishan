@@ -7,6 +7,55 @@ import 'package:flutter/services.dart';
 typedef GeoPoint = (double, double);
 typedef _Edge = ({String name, int x1, int y1, int x2, int y2});
 typedef _Bands = Map<int, List<_Edge>>;
+typedef _CityEdge = ({
+  String province,
+  String city,
+  int x1,
+  int y1,
+  int x2,
+  int y2,
+});
+typedef _CityBands = Map<int, List<_CityEdge>>;
+
+class _RegionIndex {
+  const _RegionIndex({required this.bands, required this.taiwanRings});
+  final _Bands bands;
+  final List<Int32List> taiwanRings;
+}
+
+class _CityRings {
+  const _CityRings({
+    required this.province,
+    required this.city,
+    required this.minX,
+    required this.minY,
+    required this.maxX,
+    required this.maxY,
+    required this.rings,
+  });
+
+  final String province;
+  final String city;
+  final int minX;
+  final int minY;
+  final int maxX;
+  final int maxY;
+  final List<Int32List> rings;
+}
+
+class _PlacesIndex {
+  const _PlacesIndex({
+    required this.byProvince,
+    required this.allCities,
+    required this.citiesByProvince,
+    required this.allCityRings,
+  });
+
+  final Map<String, _Bands> byProvince;
+  final _CityBands allCities;
+  final Map<String, List<_CityRings>> citiesByProvince;
+  final List<_CityRings> allCityRings;
+}
 
 // ---------------- WGS-84 → GCJ-02 坐标系精确纠偏 ----------------
 
@@ -89,14 +138,33 @@ GeoPoint wgs84ToGcj02(double lat, double lng) {
 
 // 经纬度存为万分之一度。每 0.1 度纬度只检查可能相交的边。
 const _step = 1000;
-Future<_Bands>? _prepared;
 
-Future<_Bands> _prepare() async {
+/// 近岸/海岛/行政边界抽稀缝隙的最大吸附距离（公里）。
+/// 50 km 足以覆盖沿海海滩、海湾、离岸岛屿与边界抽稀误差，且不会误吸邻国大城市。
+const _kMaxCoastalSnapKm = 50.0;
+
+/// 已知省份内部发生两市抽稀缝隙时，省内最近城市的兜底搜索上限（公里）。
+const _kMaxInProvinceSnapKm = 60.0;
+
+Future<_RegionIndex>? _prepared;
+
+Future<_RegionIndex> _prepare() async {
   final json = await rootBundle.loadString('assets/regions.json');
   return compute(_decodeRegions, json);
 }
 
-_Bands _decodeRegions(String source) => _buildBands(jsonDecode(source));
+_RegionIndex _decodeRegions(String source) {
+  final raw = jsonDecode(source) as Map<String, dynamic>;
+  final taiwanRings = <Int32List>[];
+  final taiwanRaw = raw['台湾'];
+  if (taiwanRaw is List) {
+    for (final ring in taiwanRaw) {
+      final list = Int32List.fromList(List<int>.from(ring as List));
+      if (list.length >= 10) taiwanRings.add(list);
+    }
+  }
+  return _RegionIndex(bands: _buildBands(raw), taiwanRings: taiwanRings);
+}
 
 _Bands _buildBands(Map<String, dynamic> raw) {
   final bands = <int, List<_Edge>>{};
@@ -122,11 +190,11 @@ _Bands _buildBands(Map<String, dynamic> raw) {
 /// 传入原始 GPS (WGS-84) 坐标，自动纠偏至与离线边界一致的 GCJ-02 后匹配。
 Future<List<String?>> lookupRegions(List<GeoPoint> points) async {
   if (points.isEmpty) return [];
-  final bands = await (_prepared ??= _prepare());
+  final regions = await (_prepared ??= _prepare());
   final cache = <GeoPoint, String?>{};
   return [
     for (final p in points)
-      cache[p] ??= _find(bands, wgs84ToGcj02(p.$1, p.$2)),
+      cache[p] ??= _find(regions.bands, wgs84ToGcj02(p.$1, p.$2)),
   ];
 }
 
@@ -144,31 +212,276 @@ String? _find(_Bands bands, GeoPoint point) {
   return inside.firstOrNull;
 }
 
-Future<Map<String, _Bands>>? _places;
-
-Map<String, _Bands> _decodePlaces(String source) {
-  final areas = jsonDecode(source) as Map<String, dynamic>;
-  return areas.map((name, rings) => MapEntry(name, _buildBands(rings)));
+({String province, String city})? _findAnyCity(
+  _CityBands bands,
+  GeoPoint point,
+) {
+  final x = point.$2 * 10000, y = point.$1 * 10000;
+  final edges = bands[y ~/ _step];
+  if (edges == null) return null;
+  final inside = <(String, String)>{};
+  for (final e in edges) {
+    if ((e.y1 > y) != (e.y2 > y) &&
+        x < e.x1 + (e.x2 - e.x1) * (y - e.y1) / (e.y2 - e.y1)) {
+      final key = (e.province, e.city);
+      if (!inside.remove(key)) inside.add(key);
+    }
+  }
+  final hit = inside.firstOrNull;
+  return hit == null ? null : (province: hit.$1, city: hit.$2);
 }
 
-Future<Map<String, _Bands>> _loadPlaces() async {
+Future<_PlacesIndex>? _places;
+
+_PlacesIndex _decodePlaces(String source) {
+  final areas = jsonDecode(source) as Map<String, dynamic>;
+  final byProvince = <String, _Bands>{};
+  final allCities = _CityBands();
+  final citiesByProvince = <String, List<_CityRings>>{};
+  final allCityRings = <_CityRings>[];
+
+  for (final areaEntry in areas.entries) {
+    final prov = areaEntry.key;
+    final cityMap = areaEntry.value as Map<String, dynamic>;
+    final provBands = <int, List<_Edge>>{};
+    final provCities = <_CityRings>[];
+
+    for (final cityEntry in cityMap.entries) {
+      final city = cityEntry.key;
+      final rawRings = cityEntry.value as List;
+      final rings = <Int32List>[];
+      var minX = 1 << 30, minY = 1 << 30;
+      var maxX = -(1 << 30), maxY = -(1 << 30);
+
+      for (final rawRing in rawRings) {
+        final r = Int32List.fromList(List<int>.from(rawRing as List));
+        if (r.length < 10) continue;
+        rings.add(r);
+        if (r[0] < minX) minX = r[0];
+        if (r[1] < minY) minY = r[1];
+        if (r[2] > maxX) maxX = r[2];
+        if (r[3] > maxY) maxY = r[3];
+
+        for (var i = 6; i < r.length; i += 2) {
+          final y1 = r[i - 1], y2 = r[i + 1];
+          if (y1 == y2) continue;
+          final x1 = r[i - 2], x2 = r[i];
+          final edge = (name: city, x1: x1, y1: y1, x2: x2, y2: y2);
+          final cityEdge = (
+            province: prov,
+            city: city,
+            x1: x1,
+            y1: y1,
+            x2: x2,
+            y2: y2,
+          );
+          final first = (y1 < y2 ? y1 : y2) ~/ _step;
+          final last = (y1 < y2 ? y2 : y1) ~/ _step;
+          for (var band = first; band <= last; band++) {
+            (provBands[band] ??= []).add(edge);
+            (allCities[band] ??= []).add(cityEdge);
+          }
+        }
+      }
+
+      if (rings.isNotEmpty) {
+        final entry = _CityRings(
+          province: prov,
+          city: city,
+          minX: minX,
+          minY: minY,
+          maxX: maxX,
+          maxY: maxY,
+          rings: rings,
+        );
+        provCities.add(entry);
+        allCityRings.add(entry);
+      }
+    }
+
+    byProvince[prov] = provBands;
+    citiesByProvince[prov] = provCities;
+  }
+
+  return _PlacesIndex(
+    byProvince: byProvince,
+    allCities: allCities,
+    citiesByProvince: citiesByProvince,
+    allCityRings: allCityRings,
+  );
+}
+
+Future<_PlacesIndex> _loadPlaces() async {
   final source = await rootBundle.loadString('assets/places.json');
   return compute(_decodePlaces, source);
 }
 
-/// 只在对应省份的边界内查询市、州或直辖市的区县。坐标仅在本批次使用。
+double _bboxDistKm(
+  int minX,
+  int minY,
+  int maxX,
+  int maxY,
+  double lat,
+  double lng,
+  double cosLat,
+) {
+  final minLng = minX / 10000.0;
+  final maxLng = maxX / 10000.0;
+  final minLat = minY / 10000.0;
+  final maxLat = maxY / 10000.0;
+  final dx = lng < minLng
+      ? (minLng - lng) * cosLat
+      : (lng > maxLng ? (lng - maxLng) * cosLat : 0.0);
+  final dy = lat < minLat
+      ? (minLat - lat)
+      : (lat > maxLat ? (lat - maxLat) : 0.0);
+  return math.sqrt(dx * dx + dy * dy) * 111.32;
+}
+
+double _minDistToRingsKm(
+  List<Int32List> rings,
+  double lat,
+  double lng,
+  double cosLat,
+  double limitKm,
+) {
+  var best = limitKm;
+  for (final r in rings) {
+    if (_bboxDistKm(r[0], r[1], r[2], r[3], lat, lng, cosLat) >= best) {
+      continue;
+    }
+    for (var i = 6; i < r.length; i += 2) {
+      final x1 = r[i - 2] / 10000.0;
+      final y1 = r[i - 1] / 10000.0;
+      final x2 = r[i] / 10000.0;
+      final y2 = r[i + 1] / 10000.0;
+      final dx = (x2 - x1) * cosLat;
+      final dy = y2 - y1;
+      final px = (lng - x1) * cosLat;
+      final py = lat - y1;
+      final len2 = dx * dx + dy * dy;
+      final t = len2 <= 0 ? 0.0 : ((px * dx + py * dy) / len2).clamp(0.0, 1.0);
+      final rx = px - t * dx;
+      final ry = py - t * dy;
+      final km = math.sqrt(rx * rx + ry * ry) * 111.32;
+      if (km < best) best = km;
+    }
+  }
+  return best;
+}
+
+_CityRings? _nearestCity(
+  List<_CityRings> candidates,
+  double lat,
+  double lng,
+  double maxKm, {
+  void Function(double bestKm)? onDistance,
+}) {
+  final cosLat = math.cos(lat * math.pi / 180.0);
+  var bestKm = maxKm;
+  _CityRings? best;
+  for (final city in candidates) {
+    if (_bboxDistKm(
+          city.minX,
+          city.minY,
+          city.maxX,
+          city.maxY,
+          lat,
+          lng,
+          cosLat,
+        ) >=
+        bestKm) {
+      continue;
+    }
+    final d = _minDistToRingsKm(city.rings, lat, lng, cosLat, bestKm);
+    if (d < bestKm) {
+      bestKm = d;
+      best = city;
+    }
+  }
+  onDistance?.call(bestKm);
+  return best;
+}
+
+bool _isInChinaExtendedBox(GeoPoint p) =>
+    p.$1 >= 1.5 && p.$1 <= 56.5 && p.$2 >= 70.5 && p.$2 <= 138.5;
+
+/// 四级离线行政区精准查询（零网络）：
+/// 1. 省界精准命中 + 省内精确查市（若落省内两市抽稀缝隙则吸附省内最近城市）；
+/// 2. 若省界抽稀漏判（如海湾/港湾/岛屿），直接反查全量 454 城精确多边形并恢复省+市；
+/// 3. 若点位于海岸沙滩/近海岛屿/边界外围（≤ 50 km），按多边形边界最短距离吸附至最近城市；
+/// 4. 超出中国及近海范围返回 `(area: null, city: null)` 交由全球最近城市表兜底。
 Future<List<({String? area, String? city})>> lookupPlaces(
   List<GeoPoint> points,
 ) async {
   if (points.isEmpty) return [];
-  final areas = await lookupRegions(points);
+  final regions = await (_prepared ??= _prepare());
   final places = await (_places ??= _loadPlaces());
-  return List.generate(points.length, (i) {
-    final area = areas[i];
-    final bands = places[area];
-    final gcj = wgs84ToGcj02(points[i].$1, points[i].$2);
-    return (area: area, city: bands == null ? null : _find(bands, gcj));
-  }, growable: false);
+  final cache = <GeoPoint, ({String? area, String? city})>{};
+
+  ({String? area, String? city}) resolve(GeoPoint raw) {
+    final gcj = wgs84ToGcj02(raw.$1, raw.$2);
+
+    // L1: 省界精准命中
+    final area = _find(regions.bands, gcj);
+    if (area != null) {
+      final bands = places.byProvince[area];
+      var city = bands == null ? null : _find(bands, gcj);
+      if (city == null) {
+        final provCities = places.citiesByProvince[area];
+        if (provCities != null && provCities.isNotEmpty) {
+          city = _nearestCity(
+            provCities,
+            gcj.$1,
+            gcj.$2,
+            _kMaxInProvinceSnapKm,
+          )?.city;
+        }
+      }
+      return (area: area, city: city);
+    }
+
+    if (!_isInChinaExtendedBox(gcj)) {
+      return (area: null, city: null);
+    }
+
+    // L2: 省界抽稀漏判（常见于泉州湾、大亚湾、珠海、厦门、舟山、三亚、维港等沿海地带）
+    // 直接全量反查 454 城精确边界，同时还原省份与城市。
+    final exactCity = _findAnyCity(places.allCities, gcj);
+    if (exactCity != null) {
+      return (area: exactCity.province, city: exactCity.city);
+    }
+
+    // L3: 近岸海滩、海岛、跨海大桥等（多边形边界 50 km 以内）按真实边界最短距离吸附。
+    var bestCityKm = _kMaxCoastalSnapKm;
+    final nearestCity = _nearestCity(
+      places.allCityRings,
+      gcj.$1,
+      gcj.$2,
+      _kMaxCoastalSnapKm,
+      onDistance: (km) => bestCityKm = km,
+    );
+    final cosLat = math.cos(gcj.$1 * math.pi / 180.0);
+    final taiwanKm = regions.taiwanRings.isEmpty
+        ? _kMaxCoastalSnapKm
+        : _minDistToRingsKm(
+            regions.taiwanRings,
+            gcj.$1,
+            gcj.$2,
+            cosLat,
+            bestCityKm,
+          );
+    if (taiwanKm < bestCityKm) {
+      return (area: '台湾', city: null);
+    }
+    if (nearestCity != null) {
+      return (area: nearestCity.province, city: nearestCity.city);
+    }
+
+    return (area: null, city: null);
+  }
+
+  return [for (final p in points) cache[p] ??= resolve(p)];
 }
 
 // ---------------- 离线矢量足迹地图投影与几何索引 ----------------

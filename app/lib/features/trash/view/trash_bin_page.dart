@@ -79,8 +79,11 @@ class _TrashBinPageState extends State<TrashBinPage>
       // 部分定制系统未提供此设置入口。
     }
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('系统未提供媒体管理入口，仍可使用系统确认')));
+      showAppToast(
+        context,
+        '系统未提供媒体管理入口，仍可使用系统确认',
+        tone: AppToastTone.warning,
+      );
     }
   }
 
@@ -128,8 +131,7 @@ class _TrashBinPageState extends State<TrashBinPage>
       deleted = await widget.onCommit(ids);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('未能完成删除，请稍后重试')));
+        showAppToast(context, '未能完成删除，请稍后重试', tone: AppToastTone.error);
       }
       return;
     } finally {
@@ -140,11 +142,10 @@ class _TrashBinPageState extends State<TrashBinPage>
       }
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(deleted == 0 ? '未删除任何项目，已保留在待删箱' : '已删除 $deleted 项'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    showAppToast(
+      context,
+      deleted == 0 ? '未删除任何项目，已保留在待删箱' : '已删除 $deleted 项',
+      tone: deleted == 0 ? AppToastTone.info : AppToastTone.success,
     );
   }
 
@@ -241,8 +242,10 @@ class _TrashBinPageState extends State<TrashBinPage>
                                 final item = await MediaItem.byId(it.id);
                                 if (!context.mounted || _busy) return;
                                 if (item == null) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('无法读取原件')),
+                                  showAppToast(
+                                    context,
+                                    '无法读取原件',
+                                    tone: AppToastTone.error,
                                   );
                                   return;
                                 }

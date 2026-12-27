@@ -639,4 +639,89 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
   });
+
+  test('泉州、惠州等沿海及省界抽稀盲区精准归属最近城市，海外与台湾匹配最近城市不落经纬度', () async {
+    final samples = <({String label, double lat, double lng, String expected})>[
+      (label: '泉州市区', lat: 24.874, lng: 118.675, expected: '福建 · 泉州'),
+      (label: '泉州浔埔村', lat: 24.863, lng: 118.650, expected: '福建 · 泉州'),
+      (label: '泉州石狮黄金海岸', lat: 24.716, lng: 118.742, expected: '福建 · 泉州'),
+      (label: '泉州小岞风车岛', lat: 24.974, lng: 119.017, expected: '福建 · 泉州'),
+      (label: '惠州大亚湾', lat: 22.711, lng: 114.533, expected: '广东 · 惠州'),
+      (label: '惠州海龟湾近海', lat: 22.540, lng: 114.892, expected: '广东 · 惠州'),
+      (label: '珠海情侣路海边', lat: 22.265, lng: 113.588, expected: '广东 · 珠海'),
+      (label: '厦门鼓浪屿', lat: 24.447, lng: 118.067, expected: '福建 · 厦门'),
+      (label: '高雄西子湾', lat: 22.626, lng: 120.263, expected: '台湾 · 高雄'),
+      (label: '冲绳海滩', lat: 26.212, lng: 127.679, expected: '冲绳'),
+      (label: '巴黎铁塔', lat: 48.858, lng: 2.294, expected: '巴黎'),
+    ];
+    for (final s in samples) {
+      final desc = await FootprintRepository.describeLocation(s.lat, s.lng);
+      expect(desc, s.expected, reason: '${s.label} 不应退回经纬度');
+    }
+
+    // 分组层面：泉州、惠州沿海照片应归入福建/广东，绝不分裂出经纬度卡片
+    final regions = await FootprintRepository().group([
+      (item: _item('qz1', 4), lat: 24.874, lng: 118.675),
+      (item: _item('qz2', 5), lat: 24.974, lng: 119.017),
+      (item: _item('hz1', 6), lat: 22.540, lng: 114.892),
+    ]);
+    expect(regions.map((r) => r.name).toSet(), {'广东', '福建'});
+    final fj = regions.firstWhere((r) => r.name == '福建');
+    final gd = regions.firstWhere((r) => r.name == '广东');
+    expect(fj.captions, {'qz1': '泉州', 'qz2': '泉州'});
+    expect(gd.captions, {'hz1': '惠州'});
+  });
+
+  test('缓存升级透传已有 lat/lng 时零 EXIF 读取直接重算地名并保存', () async {
+    const channel = MethodChannel('cn.fanpian/index.migrate_test');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var locationsCalls = 0;
+    final saved = <List<String>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'page':
+          if (call.arguments['before'] != null) {
+            return {'before': null, 'reused': 0, 'items': []};
+          }
+          return {
+            'before': '10',
+            'reused': 0,
+            'items': [
+              {
+                'id': '10',
+                'video': false,
+                'created': DateTime(2026, 4, 1).millisecondsSinceEpoch,
+                'modified': 1,
+                'width': 1200,
+                'height': 900,
+                'duration': 0,
+                'orientation': 0,
+                'bytes': 4000,
+                'version': 'geo4:1:4000:1:false',
+                'lat': 24.874,
+                'lng': 118.675,
+              },
+            ],
+          };
+        case 'locations':
+          locationsCalls++;
+          return <String, List<Object?>>{};
+        case 'save':
+          for (final r in (call.arguments['rows'] as List)) {
+            saved.add(List<String>.from(r as List));
+          }
+          return null;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final regions = await FootprintRepository(channel: channel).scan();
+    expect(locationsCalls, 0);
+    expect(regions.single.name, '福建');
+    expect(regions.single.captions['10'], '泉州');
+    expect(saved.single[2], '福建');
+    expect(saved.single[3], '泉州');
+  });
 }

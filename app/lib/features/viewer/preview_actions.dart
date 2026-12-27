@@ -516,8 +516,7 @@ class _PreviewActionsState extends State<PreviewActions> {
       await task();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('操作未完成，请检查相册权限')));
+        showAppToast(context, '操作未完成，请检查相册权限', tone: AppToastTone.error);
       }
     } finally {
       _busy = false;
