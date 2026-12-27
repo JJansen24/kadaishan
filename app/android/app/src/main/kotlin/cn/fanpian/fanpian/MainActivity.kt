@@ -44,6 +44,58 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
         }
+        // 专项整理独立于首页、实况和足迹的读取队列。
+        val copies = CopyVerifier(applicationContext)
+        val blur by lazy { BlurIndex(applicationContext) }
+        MethodChannel(messenger, "cn.fanpian/blur", io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            try {
+                val rows = call.argument<Map<String, String>>("rows").orEmpty()
+                when (call.method) {
+                    "insights", "inspect" -> result.success(blur.smart(
+                        call.argument<String>("run")!!, rows, call.method == "insights"))
+                    "finishSmart" -> {
+                        blur.finishSmart()
+                        result.success(null)
+                    }
+                    "cached" -> result.success(blur.cached(rows))
+                    "measure" -> result.success(blur.measure(call.argument<String>("run")!!, rows))
+                    else -> result.notImplemented()
+                }
+            } catch (ex: Exception) {
+                result.error("blur", ex.message, null)
+            }
+        }
+        MethodChannel(messenger, "cn.fanpian/review").setMethodCallHandler { call, result ->
+            if (call.method == "cancel") {
+                val run = call.arguments as String
+                copies.cancel(run)
+                blur.cancel(run)
+                result.success(null)
+            } else result.notImplemented()
+        }
+        MethodChannel(messenger, "cn.fanpian/catalog", io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "page" -> result.success(mediaPage(call.argument<String>("before"), true))
+                    "digest" -> result.success(copies.read(call.argument<String>("run")!!,
+                        call.argument<String>("id")!!, call.argument<Number>("bytes")!!.toLong()))
+                    "protected" -> {
+                        val albums = call.argument<List<String>>("albums").orEmpty().toSet()
+                        val ids = mutableListOf<String>()
+                        contentResolver.query(MediaStore.Files.getContentUri("external"), arrayOf("_id", "bucket_id"),
+                            "media_type IN (1,3) AND _size > 0", null, null)?.use { c ->
+                            while (c.moveToNext()) if (c.getString(1) in albums) ids.add(c.getString(0))
+                        } ?: error("MediaStore unavailable")
+                        result.success(ids)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (ex: Exception) {
+                result.error("catalog", ex.message, null)
+            }
+        }
         val index = JourneyIndex(applicationContext)
         // 给索引单独的串行工作队列，读取 EXIF 不会阻挡整理页取下一轮。
         MethodChannel(messenger, "cn.fanpian/index",
@@ -365,13 +417,14 @@ class MainActivity : FlutterActivity() {
     }
 
     // 以 ID 为游标，不使用越来越大的 OFFSET，也不反复对全库拍摄时间排序。
-    private fun indexPage(index: JourneyIndex, before: String?): Map<String, Any?> {
+    private fun mediaPage(before: String?, catalog: Boolean): List<Map<String, Any?>> {
+        val fields = if (catalog) columns + arrayOf("bucket_display_name", "bucket_id") else columns
         val selection = "media_type IN (1,3) AND _size > 0" + if (before == null) "" else " AND _id < ?"
         val args = before?.let { arrayOf(it) }
         val uri = MediaStore.Files.getContentUri("external")
-        fun legacy() = contentResolver.query(uri, columns, selection, args, "_id DESC")
+        fun legacy() = contentResolver.query(uri, fields, selection, args, "_id DESC")
         val cursor = if (Build.VERSION.SDK_INT >= 30) try {
-            contentResolver.query(uri, columns, android.os.Bundle().apply {
+            contentResolver.query(uri, fields, android.os.Bundle().apply {
                 putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
                 putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
                 putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "_id DESC")
@@ -383,8 +436,19 @@ class MainActivity : FlutterActivity() {
         if (cursor == null) error("MediaStore unavailable")
         val rows = mutableListOf<Map<String, Any?>>()
         cursor.use {
-            while (rows.size < 480 && it.moveToNext()) rows.add(row(it))
+            while (rows.size < 480 && it.moveToNext()) {
+                val item = row(it)
+                rows.add(if (!catalog) item else item + mapOf(
+                    "kind" to special(it), "album" to it.getString(12),
+                    "folder" to it.getString(11), "added" to it.getLong(6)
+                ))
+            }
         }
+        return rows
+    }
+
+    private fun indexPage(index: JourneyIndex, before: String?): Map<String, Any?> {
+        val rows = mediaPage(before, false)
         val saved = index.read(rows.map { it.getValue("id") as String })
         val items = mutableListOf<Map<String, Any?>>()
         var reused = 0

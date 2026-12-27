@@ -2,6 +2,7 @@ import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/models/media_item.dart';
 import 'package:fanpian/data/repositories/footprint_repository.dart';
+import 'package:fanpian/data/services/blur_scan.dart';
 import 'package:fanpian/data/services/photo_detail.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
 import 'package:fanpian/features/footprint/widgets/trip_stories.dart';
@@ -51,6 +52,34 @@ void main() {
       isNull,
     );
     expect(detailScore(makePhoto()), greaterThan(0));
+  });
+  testWidgets('帮我挑复用缓存，显示推荐原因后等待手动决定', (t) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(blurChannel, (call) async {
+      if (call.method == 'insights') {
+        return {'1': 'photo|10|ok|other', '2': 'photo|40|ok|other'};
+      }
+      if (call.method == 'inspect') {
+        final rows = call.arguments['rows'] as Map;
+        expect(rows.keys, ['3']);
+        expect(rows['3'], startsWith('q|'));
+        return {'3': 'photo|350|ok|other'};
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(blurChannel, null));
+    await t.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.dark),
+        home: PhotoCompare(items: [photo(1), photo(2), photo(3)]),
+      ),
+    );
+    await t.tap(find.text('帮我挑'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('第 3 张 · 画质参考'), findsOneWidget);
+    expect(find.textContaining('细节更清晰'), findsWidgets);
+    expect(find.text('就留这张'), findsNWidgets(2));
   });
   testWidgets('对比共用缩放，替换第二张后只返回指定保留项', (tester) async {
     String? result;

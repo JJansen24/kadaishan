@@ -6,12 +6,14 @@ import '../../../core/user_preferences.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/trash_bin.dart';
+import '../../../data/repositories/review_protection.dart';
 import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
 import '../../trash/view/trash_bin_page.dart';
 import '../../viewer/media_viewer_page.dart';
 import '../../../data/services/thumb_cache.dart';
 import '../organize_controller.dart';
+import 'efficient_page.dart';
 import '../widgets/empty_states.dart';
 import '../widgets/report_sheet.dart';
 import '../widgets/resume_banner.dart';
@@ -242,6 +244,23 @@ class OrganizePageState extends State<OrganizePage>
     }
   }
 
+  Future<void> _efficient({bool smart = false}) async {
+    if (_stackKey.currentState?.busy == true) return;
+    _setMenu(false);
+    await _c.flush();
+    if (!mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EfficientPage(controller: _c, startSmart: smart),
+      ),
+    );
+    if (mounted) {
+      _c.reconcileTrash();
+      _onChanged();
+    }
+  }
+
   Future<void> _openGrid() async {
     if (_stackKey.currentState?.busy != false || !_c.hasMore) return;
     final items = _c.queueSnapshot.skip(_c.seen).toList(growable: false);
@@ -249,8 +268,27 @@ class OrganizePageState extends State<OrganizePage>
       MaterialPageRoute(builder: (_) => RoundGrid(items: items)),
     );
     if (!mounted || result == null || result.ids.isEmpty) return;
+    final ids = result.ids.toSet();
+    if (result.mark) {
+      try {
+        ids.removeAll(await ReviewProtection.load());
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('无法核对保护状态，未移入待删箱')));
+        }
+        return;
+      }
+      if (!mounted) return;
+      final skipped = result.ids.length - ids.length;
+      if (skipped > 0) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('已跳过收藏和受保护相簿中的 $skipped 项')));
+      }
+      if (ids.isEmpty) return;
+    }
     if (Preference.haptics.read(context)) HapticFeedback.lightImpact();
-    await _c.decideBatch(result.ids, mark: result.mark);
+    await _c.decideBatch(ids, mark: result.mark);
   }
 
   Widget _buildSwiping(BuildContext context) {
@@ -383,6 +421,52 @@ class OrganizePageState extends State<OrganizePage>
                     children: [
                       Row(
                         children: [
+                          TextButton.icon(
+                            onPressed: _efficient,
+                            icon: const Icon(Icons.bolt_rounded, size: 18),
+                            label: const Text('高效整理'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: c.positive,
+                              minimumSize: const Size(0, 36),
+                              padding: const EdgeInsets.only(right: 6),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                          if (widget.albumName == null &&
+                              context.sw >= 360 &&
+                              _c.selectedDay == null &&
+                              _c.days == 0 &&
+                              MediaQuery.textScalerOf(context).scale(14) <= 15)
+                            TextButton.icon(
+                              icon: const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('智能建议'),
+                              onPressed: () => _efficient(smart: true),
+                              style: TextButton.styleFrom(
+                                foregroundColor: c.accentDeep,
+                                minimumSize: const Size(0, 36),
+                                padding: const EdgeInsets.only(right: 10),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            )
+                          else if (widget.albumName == null)
+                            IconButton(
+                              tooltip: '智能建议',
+                              onPressed: () => _efficient(smart: true),
+                              icon: Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 19,
+                                color: c.accentDeep,
+                              ),
+                              constraints: const BoxConstraints.tightFor(
+                                width: 38,
+                                height: 38,
+                              ),
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                            ),
                           if (widget.albumName != null ||
                               _c.selectedDay != null ||
                               _c.days > 0)

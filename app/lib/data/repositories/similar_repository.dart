@@ -69,7 +69,7 @@ class SimilarRepository {
   }
 
   Future<List<SimilarGroupView>> scan({
-    int scanLimit = 2000,
+    int? scanLimit,
     bool Function(String)? exclude,
     void Function(List<SimilarGroupView>)? onSnapshot,
   }) async {
@@ -84,10 +84,18 @@ class SimilarRepository {
     final candidates = <String, MediaItem>{};
     final pending = <MediaItem>[];
     final hashes = <String, Fingerprint>{};
-    for (var page = 0; active() && candidates.length < scanLimit; page++) {
+    for (
+      var page = 0;
+      active() && (scanLimit == null || candidates.length < scanLimit);
+      page++
+    ) {
       final batch = await _repo.page(path: path, page: page);
       if (!active()) return [];
       if (batch.isEmpty) break;
+      status.value = (
+        progress: 0.0,
+        label: '读取照片  ${candidates.length + batch.length}',
+      );
       for (final item in batch) {
         if (item.isVideo || candidates.containsKey(item.id)) continue;
         candidates[item.id] = item;
@@ -113,6 +121,7 @@ class SimilarRepository {
 
     report(reused);
     final preview = Stopwatch()..start();
+    var nextPreview = 512;
     Future<void> publish() async {
       if (onSnapshot == null || hashes.length < 2) return;
       final current = await _match(candidates, hashes, exclude);
@@ -142,13 +151,19 @@ class SimilarRepository {
       hashes.addAll(computed);
       report(reused + next.clamp(0, pending.length));
       if (next < pending.length) {
-        await checkpoint();
+        // 索引为整体快照，避免每 32 张就反复重写整库或比对全部指纹。
+        if (start == 0 || next % 1024 == 0) await checkpoint();
         if (!active()) return [];
-        if (start == 0 || preview.elapsedMilliseconds >= 1500) await publish();
+        // 大图库逐渐拉开中间结果的间隔，避免反复比对同一批照片。
+        if ((start == 0 && reused < 2) ||
+            (next >= nextPreview && preview.elapsedMilliseconds >= 4000)) {
+          await publish();
+          nextPreview = next + (hashes.length ~/ 2).clamp(512, 8192);
+        }
         if (!active()) return [];
       }
     }
-    _index.retain(candidates.values);
+    if (scanLimit == null) _index.retain(candidates.values);
     final writing = _index.flush();
     indexed = hashes.length;
     skipped = total - indexed;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
@@ -24,10 +25,12 @@ class JourneyReview extends StatefulWidget {
     required this.deleted,
     required this.onCommit,
     this.onReviewed,
+    this.timed = false,
   });
   final List<MediaItem> items;
   final String title;
-  final ValueChanged<String>? onReviewed;
+  final bool timed;
+  final Future<void> Function(String)? onReviewed;
   final PreviewLibrary library;
   final Set<String> deleted;
   final Future<int> Function(List<String>)? onCommit;
@@ -44,11 +47,24 @@ class _JourneyReviewState extends State<JourneyReview> {
   int _index = 0;
   bool _saving = false;
   bool _rightFavorite = false;
-  MediaItem? get _item => _index < _queue.length ? _queue[_index] : null;
+  int _seconds = 180;
+  Timer? _timer;
+  MediaItem? get _item =>
+      _seconds > 0 && _index < _queue.length ? _queue[_index] : null;
 
   @override
   void initState() {
     super.initState();
+    if (widget.timed) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (_index >= _queue.length) {
+          timer.cancel();
+          return;
+        }
+        setState(() => _seconds--);
+        if (_seconds == 0) timer.cancel();
+      });
+    }
     SharedPreferences.getInstance().then((prefs) {
       if (mounted && prefs.getBool('right_favorite') == true) {
         setState(() => _rightFavorite = true);
@@ -69,6 +85,7 @@ class _JourneyReviewState extends State<JourneyReview> {
   );
   @override
   void dispose() {
+    _timer?.cancel();
     _preload.dispose();
     super.dispose();
   }
@@ -89,7 +106,8 @@ class _JourneyReviewState extends State<JourneyReview> {
         await FavoriteStore.addAll([item.id]);
       }
       if (!mounted) return;
-      widget.onReviewed?.call(item.id);
+      await widget.onReviewed?.call(item.id);
+      if (!mounted) return;
       _index++;
       _warm();
     } catch (_) {
@@ -189,7 +207,9 @@ class _JourneyReviewState extends State<JourneyReview> {
                               ),
                             ),
                             Text(
-                              '还剩 ${_queue.length - _index} 条回忆',
+                              widget.timed
+                                  ? '还剩 ${_seconds ~/ 60}:${(_seconds % 60).toString().padLeft(2, "0")} · 已整理 $_index 项'
+                                  : '还剩 ${_queue.length - _index} 条回忆',
                               style: AppText.sub(c),
                             ),
                           ],
@@ -230,6 +250,8 @@ class _JourneyReviewState extends State<JourneyReview> {
                                 Text(
                                   _queue.isEmpty
                                       ? '这些回忆都在待删箱里'
+                                      : widget.timed
+                                      ? '这次整理了 $_index 项'
                                       : (widget.onReviewed == null
                                             ? '这一站，整理好了'
                                             : '这批整理好了'),
@@ -241,7 +263,9 @@ class _JourneyReviewState extends State<JourneyReview> {
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  widget.onReviewed == null
+                                  widget.timed
+                                      ? '剩下的下次再看，未处理项会保留。'
+                                      : widget.onReviewed == null
                                       ? '回到足迹，可以继续看其他地方。'
                                       : '待删项目可在首页待删箱里查看。',
                                   style: AppText.sub(c),

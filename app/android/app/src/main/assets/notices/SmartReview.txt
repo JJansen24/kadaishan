@@ -1,0 +1,9 @@
+MediaPipe EfficientNet-Lite0, INT8, version 1 (unmodified)
+https://storage.googleapis.com/mediapipe-models/image_classifier/efficientnet_lite0/int8/1/efficientnet_lite0.tflite
+MediaPipe / Google. License in model metadata: Apache License 2.0.
+Google AI Edge LiteRT 1.4.0 (Google LLC and contributors)
+https://github.com/google-ai-edge/LiteRT
+ZXing Core 3.5.3 (ZXing authors)
+https://github.com/zxing/zxing
+These components are distributed under the Apache License, Version 2.0.
+See Apache-2.0.txt in this directory.

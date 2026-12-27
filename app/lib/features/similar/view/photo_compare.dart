@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
+import '../../../data/repositories/review_catalog.dart';
 import '../../../data/services/photo_detail.dart';
+import '../../../data/services/smart_review.dart';
 import '../../../widgets/media_thumb.dart';
 
 /// 只返回保留项。关闭或取消确认都不会改动原先的勾选。
@@ -14,6 +18,51 @@ class PhotoCompare extends StatefulWidget {
 }
 
 class _PhotoCompareState extends State<PhotoCompare> {
+  SmartScan? _scan;
+  String? _advice;
+
+  Future<void> _pickBest() async {
+    if (_scan != null) return;
+    final scan = SmartScan();
+    setState(() {
+      _scan = scan;
+      _advice = null;
+    });
+    try {
+      final rows = widget.items.map((m) => CatalogEntry(m)).toList();
+      final values = <String, String>{};
+      await scan.read(rows, values, cached: true, progress: (_, _) {});
+      if (!mounted) return;
+      final missing = rows.where((e) => !values.containsKey(e.id)).toList();
+      if (missing.isNotEmpty) {
+        await scan.read(
+          missing,
+          values,
+          cached: false,
+          qualityOnly: true,
+          progress: (_, _) {},
+        );
+      }
+      if (!mounted) return;
+      final best = PhotoAssessment.bestOf(widget.items, values);
+      if (best != null) {
+        _zoom.value = Matrix4.identity();
+        _pick(best.index);
+        _advice =
+            '第 ${best.index + 1} 张 · 画质参考 ${best.score} 分 · ${best.reason}';
+      }
+    } catch (_) {
+      // 读取失败时仍可以手动比较。
+    } finally {
+      if (mounted) {
+        setState(() {
+          _scan = null;
+          _advice ??= '部分照片未能读取，请手动对比。';
+        });
+      }
+    }
+  }
+
   final _zoom = TransformationController();
   final _pair = [0, 1];
   int _active = 1;
@@ -37,6 +86,7 @@ class _PhotoCompareState extends State<PhotoCompare> {
 
   @override
   void dispose() {
+    unawaited(_scan?.stop());
     _zoom.dispose();
     super.dispose();
   }
@@ -155,6 +205,16 @@ class _PhotoCompareState extends State<PhotoCompare> {
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
         actions: [
+          TextButton(
+            onPressed: _scan == null ? _pickBest : null,
+            style: TextButton.styleFrom(
+              foregroundColor: c.accent,
+              disabledForegroundColor: Colors.white70,
+              minimumSize: const Size(44, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+            ),
+            child: Text(_scan == null ? '帮我挑' : '分析中'),
+          ),
           IconButton(
             tooltip: '还原缩放',
             icon: const Icon(Icons.fit_screen_rounded),
@@ -168,6 +228,15 @@ class _PhotoCompareState extends State<PhotoCompare> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Column(
             children: [
+              if (_advice != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    _advice!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ),
               Expanded(
                 child: Flex(
                   direction: landscape ? Axis.horizontal : Axis.vertical,

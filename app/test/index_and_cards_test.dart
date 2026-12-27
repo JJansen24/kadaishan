@@ -106,6 +106,32 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('全库相似扫描能找到第 2000 张之后的重复照片', () async {
+    final dir = await Directory.systemTemp.createTemp('full_scan');
+    addTearDown(() => dir.delete(recursive: true));
+    final items = List.generate(2003, (i) => photo('$i'));
+    final index = FingerprintIndex(directory: () async => dir);
+    await index.open();
+    for (final (i, item) in items.indexed) {
+      final n = i == 2002 ? 2002 : i + 1;
+      index.put(item, (
+        pHash: n * 0x4a5ba361bc4ace9b,
+        dHash: n * 0x1238ad7b41c3b91d,
+      ));
+    }
+    final repo = SimilarRepository(repo: _Library(items), index: index);
+    addTearDown(repo.dispose);
+    final groups = await repo.scan();
+    expect(repo.indexed, 2003);
+    expect(repo.reused, 2003);
+    expect(
+      groups.any(
+        (g) => g.items.map((m) => m.id).toSet().containsAll(['2001', '2002']),
+      ),
+      isTrue,
+    );
+  });
+
   test('随机换组避开当前队列且不标记已看', () async {
     final repo = _DirectLibrary(List.generate(40, (i) => photo('$i')));
     final controller = OrganizeController(repo: repo);

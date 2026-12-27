@@ -85,14 +85,13 @@ void main() {
       expect(await store.loadSeen(), isEmpty);
     });
 
-    test('seen 超过上限时裁剪最旧的', () async {
+    test('大型相册跨重启保留全部已看记录', () async {
       const store = ProgressStore();
       final many = List.generate(5200, (i) => 'id$i');
       await store.saveSeen(many.toSet());
       final loaded = await store.loadSeen();
-      // 上限 5000
-      expect(loaded.length, lessThanOrEqualTo(5000));
-      // 保留的是靠后的
+      expect(loaded.length, many.length);
+      expect(loaded.contains('id0'), isTrue);
       expect(loaded.contains('id5199'), isTrue);
     });
 
@@ -120,16 +119,18 @@ void main() {
 
     test('清除进度', () async {
       const store = ProgressStore();
-      await store.save(OrganizeProgress(
-        queueSignature: 'x',
-        cursor: 1,
-        markedIds: const [],
-        favIds: const [],
-        seenIds: const {},
-        filter: 'all',
-        sort: 'newest',
-        updatedAt: DateTime.now(),
-      ));
+      await store.save(
+        OrganizeProgress(
+          queueSignature: 'x',
+          cursor: 1,
+          markedIds: const [],
+          favIds: const [],
+          seenIds: const {},
+          filter: 'all',
+          sort: 'newest',
+          updatedAt: DateTime.now(),
+        ),
+      );
       await store.clearProgress();
       expect(await store.load(), isNull);
     });

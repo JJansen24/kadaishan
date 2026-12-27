@@ -9,6 +9,11 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    // 单架构包只带匹配的推理库，避免其他架构被误认为可安装。
+    if (project.findProperty("target-platform") == "android-arm64") {
+        packaging.jniLibs.excludes.addAll(listOf("**/armeabi-v7a/*.so", "**/x86_64/*.so", "**/x86/*.so"))
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -50,4 +55,6 @@ flutter {
 
 dependencies {
     implementation("com.github.bumptech.glide:glide:4.16.0")
+    implementation("com.google.ai.edge.litert:litert:1.4.0")
+    implementation("com.google.zxing:core:3.5.3")
 }

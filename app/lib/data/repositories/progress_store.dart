@@ -196,12 +196,7 @@ class ProgressStore {
 
   Future<void> saveSeen(Set<String> ids) async {
     final sp = await SharedPreferences.getInstance();
-    // 只保留最近 5000 条，避免无限膨胀
-    final list = ids.toList();
-    final trimmed = list.length > 5000
-        ? list.sublist(list.length - 5000)
-        : list;
-    await sp.setStringList(_seenKey, trimmed);
+    await sp.setStringList(_seenKey, ids.toList(growable: false));
   }
 
   Future<void> addSeen(Iterable<String> ids) async {

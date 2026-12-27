@@ -1,9 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
-import '../../../data/services/photo_detail.dart';
+import '../../../data/services/blur_scan.dart';
 import '../../footprint/widgets/journey_review.dart';
 import '../../viewer/preview_actions.dart';
 import '../organize_controller.dart';
@@ -32,7 +34,11 @@ enum CleanupSuggestion {
 
 Map<String, Object?> suggestionScope(OrganizeController ctrl, DateTime now) => {
   'album': ctrl.albumId,
-  'excluded': {...ctrl.trash.ids, ...ctrl.reviewedSuggestions}.toList(),
+  'excluded': {
+    ...ctrl.trash.ids,
+    ...ctrl.seenIds,
+    ...ctrl.reviewedSuggestions,
+  }.toList(),
   'screenshotBefore': now
       .subtract(const Duration(days: 30))
       .millisecondsSinceEpoch,
@@ -71,7 +77,7 @@ Future<void> openSuggestions(
         library: library,
         deleted: {},
         onCommit: null,
-        onReviewed: ctrl.reviewedSuggestions.add,
+        onReviewed: ctrl.recordSuggestion,
       ),
     ),
   );
@@ -94,6 +100,14 @@ class _SuggestionsState extends State<_Suggestions> {
   CleanupSuggestion? _loading;
   String? _note;
   int _checked = 0;
+  BlurScan? _scan;
+
+  @override
+  void dispose() {
+    unawaited(_scan?.cancel());
+    super.dispose();
+  }
+
   bool get _active => mounted && ModalRoute.isCurrentOf(context) == true;
 
   Future<void> _open(CleanupSuggestion kind) async {
@@ -123,26 +137,20 @@ class _SuggestionsState extends State<_Suggestions> {
       final items = rows?.map(MediaItem.fromStore).toList() ?? [];
       final matches = <MediaItem>[];
       if (soft) {
-        // 检查小批量缩略图，退出面板后不再请求下一批。
-        var readable = 0;
-        for (
-          var i = 0;
-          i < items.length && matches.length < widget.limit;
-          i += 6
-        ) {
-          final batch = items.skip(i).take(6).toList();
-          final scores = await measureDetails(batch);
-          if (!_active) return;
-          for (final (j, score) in scores.indexed) {
-            if (score == null) continue;
-            readable++;
-            if (score < 36 && matches.length < widget.limit) {
-              matches.add(batch[j]);
-            }
-          }
-          setState(() => _checked += batch.length);
+        final scan = _scan = BlurScan();
+        await scan.scan(
+          items,
+          shouldStop: () => !_active || matches.length >= widget.limit,
+          onBatch: (found) {
+            matches.addAll(found.take(widget.limit - matches.length));
+            setState(() => _checked = scan.checked);
+          },
+        );
+        _scan = null;
+        if (!_active) return;
+        if (scan.checked == scan.skipped && items.isNotEmpty) {
+          _note = '这批照片缺少可供判断的细节';
         }
-        if (readable == 0 && items.isNotEmpty) _note = '这批照片缺少可供判断的细节';
       } else {
         matches.addAll(items);
       }

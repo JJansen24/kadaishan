@@ -106,10 +106,11 @@ class _TrashBinPageState extends State<TrashBinPage>
 
   Future<void> _commit() async {
     if (_busy || (_selecting && _selected.isEmpty)) return;
-    final ids = !_selecting
+    final requested = !_selecting
         ? _items.map((e) => e.id).toList()
         : _selected.toList();
-    if (ids.isEmpty) return;
+    if (requested.isEmpty) return;
+    final ids = requested.take(2000).toList();
 
     setState(() => _busy = true);
     int deleted;
@@ -117,15 +118,9 @@ class _TrashBinPageState extends State<TrashBinPage>
       // 授权可能刚在设置中改变，删除前重新判断；不复用页面加载时的结果。
       final mode = await widget.permissions.deleteConfirmation();
       if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
-      if (ids.length > 2000) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('请分批选择，每次最多删除 2000 项')));
-        return;
-      }
       if (mode.askInApp) {
-        final targets = !_selecting
-            ? _items
-            : _items.where((e) => _selected.contains(e.id)).toList();
+        final batch = ids.toSet();
+        final targets = _items.where((e) => batch.contains(e.id)).toList();
         final ok = await _showPermanentDeleteSheet(context, targets);
         if (!mounted || ok != true) return;
       }
@@ -301,10 +296,7 @@ class _TrashBinPageState extends State<TrashBinPage>
                                 const SizedBox(height: 1),
                                 Text(
                                   '免去每次删图弹出系统确认框',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: c.ink2,
-                                  ),
+                                  style: TextStyle(fontSize: 12, color: c.ink2),
                                 ),
                               ],
                             ),
@@ -471,7 +463,7 @@ class _TrashBinPageState extends State<TrashBinPage>
                           ),
                         )
                       : Text(
-                          '删除 $count 项',
+                          count > 2000 ? '先删除 2000 项' : '删除 $count 项',
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -827,10 +819,7 @@ class _DeletePreviewStack extends StatelessWidget {
             Positioned(
               left: 0,
               top: 4,
-              child: Transform.rotate(
-                angle: -0.10,
-                child: card(sample[2].id),
-              ),
+              child: Transform.rotate(angle: -0.10, child: card(sample[2].id)),
             ),
           Positioned(
             left: sample.length >= 3 ? 8 : 3,

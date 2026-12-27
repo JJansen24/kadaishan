@@ -125,6 +125,26 @@ class OrganizeController extends ChangeNotifier {
   final Set<String> _seen = {};
   // 建议整理是临时队列，不改写首页的进度或看过记录。
   final Set<String> reviewedSuggestions = {};
+  Iterable<String> get seenIds => _seen;
+  bool reviewed(String id) =>
+      _seen.contains(id) || reviewedSuggestions.contains(id);
+
+  Future<void> recordSuggestion(String id) async {
+    if (!reviewedSuggestions.add(id)) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      'reviewed_suggestions',
+      reviewedSuggestions.toList(),
+    );
+  }
+
+  // 专项保留不改变本轮已操作部分，也不丢掉原先的恢复提示。
+  Future<void> keepOutsideRound(Iterable<String> ids) async {
+    await flush();
+    _seen.addAll(ids);
+    await _progress.saveSeen(_seen);
+    reconcileTrash(external: ids.toSet());
+  }
 
   /// 是否跳过已看过的（默认开）
   bool skipSeen = true;
@@ -194,6 +214,9 @@ class OrganizeController extends ChangeNotifier {
 
     final sp = await SharedPreferences.getInstance();
     _favorites = FavoriteStore(sp);
+    reviewedSuggestions.addAll(
+      sp.getStringList('reviewed_suggestions') ?? const [],
+    );
     rightFavorite = sp.getBool('right_favorite') ?? false;
     selectedDay = DateTime.tryParse(sp.getString('round_date') ?? '');
     final period = sp.getInt('round_days');
@@ -406,9 +429,15 @@ class OrganizeController extends ChangeNotifier {
       _batches.clear();
       _cursor = 0;
       if (ids.isNotEmpty) {
-        final byId = {for (final item in items) item.id: item};
+        // 其他入口刚保留过的项不应因恢复旧队列再次出现。
+        final done = ids.take(saved!.cursor).toSet();
+        final byId = {
+          for (final item in items)
+            if (done.contains(item.id) || !_seen.contains(item.id))
+              item.id: item,
+        };
         _queue.addAll(ids.map((id) => byId[id]).whereType<MediaItem>());
-        _cursor = ids.take(saved!.cursor).where(byId.containsKey).length;
+        _cursor = ids.take(saved.cursor).where(byId.containsKey).length;
       } else {
         _queue.addAll(items);
         if (shuffle || _sort == SortMode.random) _queue.shuffle();
@@ -437,14 +466,15 @@ class OrganizeController extends ChangeNotifier {
   }
 
   /// 从相似页返回时，剔除已放进待删箱的未处理照片。
-  void reconcileTrash() {
+  void reconcileTrash({Set<String> external = const {}}) {
     if (_stage != OrganizeStage.swiping) return;
     final remaining = _queue
         .skip(_cursor)
-        .where((m) => !_trash.contains(m.id))
+        .where((m) => !_trash.contains(m.id) && !external.contains(m.id))
         .toList();
     if (remaining.length == total - _cursor) return;
     _queue.replaceRange(_cursor, total, remaining);
+    if (_cursor > 0) _scheduleProgress();
     if (!hasMore) {
       _stage = _cursor == 0 ? OrganizeStage.empty : OrganizeStage.finished;
     }

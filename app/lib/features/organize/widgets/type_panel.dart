@@ -1,4 +1,5 @@
 import 'cleanup_suggestions.dart';
+import '../../../data/repositories/review_protection.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -20,10 +21,16 @@ class TypePanel extends StatefulWidget {
 class _TypePanelState extends State<TypePanel> {
   OrganizeController get ctrl => widget.controller;
   late final _scope = suggestionScope(ctrl, DateTime.now());
-  late final _summary = typesChannel.invokeMapMethod<String, dynamic>(
-    'summary',
-    _scope,
-  );
+  late final _summary = _readSummary();
+  Future<Map<String, dynamic>?> _readSummary() async {
+    final protected = await ReviewProtection.load();
+    _scope['excluded'] = {
+      ...(_scope['excluded'] as List<String>),
+      ...protected,
+    }.toList();
+    return typesChannel.invokeMapMethod<String, dynamic>('summary', _scope);
+  }
+
   late int _limit = ctrl.roundLimit;
   late int _days = ctrl.days;
   late DateTime? _day = ctrl.selectedDay;

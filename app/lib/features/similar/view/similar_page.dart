@@ -6,6 +6,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/similar_repository.dart';
+import '../../../data/repositories/review_protection.dart';
 import 'photo_compare.dart';
 import '../../../data/repositories/trash_bin.dart';
 import '../../../widgets/app_ui.dart';
@@ -45,6 +46,26 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
   int _run = 0;
   int _lastRevision = 0;
   bool _paused = false;
+  Set<String> _protected = {};
+  Future<bool> _refreshProtection() async {
+    try {
+      final updated = await ReviewProtection.load();
+      if (!mounted) return false;
+      setState(() {
+        _protected = updated;
+        for (final g in _groups) {
+          g.selectedIds.removeWhere(updated.contains);
+        }
+      });
+      return true;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法核对收藏和相簿保护，请重试')));
+      }
+      return false;
+    }
+  }
 
   @override
   void initState() {
@@ -58,6 +79,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(SimilarPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.visible && !oldWidget.visible && _scanned) _refreshProtection();
     if (widget.visible &&
         !_paused &&
         !oldWidget.visible &&
@@ -100,10 +122,10 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
       await prefs.setBool('similar_pending', true);
       if (!_trash.isLoaded) await _trash.load();
       if (!mounted || run != _run) return;
-      final limit = DeviceProfile.lowEnd ? 600 : 2000;
+      _protected = await ReviewProtection.load();
+      if (!mounted || run != _run) return;
       final groups = await _repo.scan(
-        scanLimit: limit,
-        exclude: _trash.contains,
+        exclude: (id) => _trash.contains(id) || _protected.contains(id),
         onSnapshot: (groups) {
           if (!mounted || run != _run || groups.length < _groups.length) return;
           void update() {
@@ -178,6 +200,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
       ),
     );
     if (mounted && _trash.revision != before) _syncTrash();
+    if (mounted) await _refreshProtection();
   }
 
   Future<void> _compare(SimilarGroupView group) async {
@@ -197,19 +220,29 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
   }
 
   Future<void> _deleteSelected([SimilarGroupView? group, String? keep]) async {
+    if (!await _refreshProtection() || !mounted) return;
     final items = keep == null
         ? _selected(group == null ? _shown : [group])
         : group!.items
-              .where((i) => i.id != keep && !_trash.contains(i.id))
+              .where(
+                (i) =>
+                    i.id != keep &&
+                    !_trash.contains(i.id) &&
+                    !_protected.contains(i.id),
+              )
               .toList();
-    if (items.isEmpty) return;
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没有可清理项，收藏和受保护相簿已跳过')));
+      return;
+    }
     final ok = await showAppConfirmDialog(
       context: context,
       title: keep == null
           ? '清理 ${items.length} 张相似照片？'
-          : '只保留第 ${group!.items.indexWhere((i) => i.id == keep) + 1} 张？',
+          : '保留第 ${group!.items.indexWhere((i) => i.id == keep) + 1} 张？',
       message: keep != null
-          ? '整组其余 ${items.length} 张都会移入待删箱，包括未勾选的照片。原件不会立即删除。'
+          ? '同组另 ${items.length} 张将移入待删箱，包括未勾选项。已跳过收藏和受保护相簿。'
           : '约可释放 ${(_bytes(items) / (1 << 20)).toStringAsFixed(1)} MB\n它们会先进入待删箱，7 天内可还原',
       icon: Icons.auto_awesome_rounded,
       cancelLabel: '取消',
@@ -270,7 +303,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
                     Text(
                       _scanning
                           ? (_groups.isEmpty
-                                ? '正在后台比对'
+                                ? '扫描可访问的照片，跳过收藏和保护相簿'
                                 : '已发现 ${_groups.length} 组 · 正在更新')
                           : _paused
                           ? '扫描已暂停'
@@ -291,6 +324,30 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 16),
+        if (_scanning)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.pageH,
+              0,
+              AppSpace.pageH,
+              10,
+            ),
+            child: ValueListenableBuilder(
+              valueListenable: _repo.status,
+              builder: (context, state, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(state.label, style: AppText.sub(c)),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(
+                    value: state.progress == 0 ? null : state.progress,
+                    color: c.accentDeep,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (_scanned && _error == null && _groups.isNotEmpty) ...[
           SizedBox(
             height: 40,
@@ -445,6 +502,11 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
           onDelete: () => _deleteSelected(g),
           preview: _scanning,
           onToggle: (id) {
+            if (_protected.contains(id)) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('这张照片已受保护')));
+              return;
+            }
             setState(() {
               if (!g.selectedIds.remove(id)) {
                 if (g.selectedIds.length == g.count - 1) {
@@ -459,7 +521,12 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
           },
           onToggleOthers: () => setState(() {
             if (g.selectedIds.isEmpty) {
-              g.selectedIds.addAll(g.items.skip(1).map((item) => item.id));
+              g.selectedIds.addAll(
+                g.items
+                    .skip(1)
+                    .map((item) => item.id)
+                    .where((id) => !_protected.contains(id)),
+              );
             } else {
               g.selectedIds.clear();
             }
