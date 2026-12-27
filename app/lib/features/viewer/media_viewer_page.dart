@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../data/services/thumb_cache.dart';
 import '../../widgets/media_thumb.dart';
@@ -52,12 +55,18 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   bool _loading = true;
   bool _zoomed = false;
   bool _chromeVisible = true;
-
   bool _dragging = false;
+  int _loadGen = 0;
 
   @override
   void initState() {
     super.initState();
+    // 第 0 帧即同步读取内存中最高清晰度缓存，翻页露头瞬间零黑闪/零转圈。
+    final cached = thumbCache.getLargestBelow(widget.item.id, 1 << 30);
+    if (cached != null) {
+      _bytes = cached;
+      _loading = false;
+    }
     _tc = TransformationController()..addListener(_handleTransform);
     _zoomCtrl =
         AnimationController(
@@ -92,16 +101,44 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   }
 
   @override
+  void didUpdateWidget(MediaViewerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.id != widget.item.id) {
+      _tc.value = Matrix4.identity();
+      _zoomed = false;
+      final cached = thumbCache.getLargestBelow(widget.item.id, 1 << 30);
+      _bytes = cached;
+      _loading = cached == null;
+      final size = _target;
+      if (size != null) _load(size);
+    }
+  }
+
+  @override
   void dispose() {
+    _loadGen++;
     _tc.dispose();
     _zoomCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _load(int target) async {
-    // 先用手边已有的最高档立即显示
-    final cached = thumbCache.getLargestBelow(widget.item.id, 1 << 30);
-    if (cached != null && mounted) {
+    final gen = ++_loadGen;
+    final item = widget.item;
+    // 若内存里已有足够清晰档则直接复用，不再重复解码。
+    final exact = thumbCache.getAtLeast(item.id, target);
+    if (exact != null) {
+      if (mounted && _bytes != exact) {
+        setState(() {
+          _bytes = exact;
+          _loading = false;
+        });
+      }
+      return;
+    }
+
+    final cached = thumbCache.getLargestBelow(item.id, 1 << 30);
+    if (cached != null && _bytes == null && mounted) {
       setState(() {
         _bytes = cached;
         _loading = false;
@@ -109,11 +146,11 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     }
 
     final data = await thumbCache.load(
-      widget.item,
+      item,
       target,
-      needed: () => mounted && _target == target,
+      needed: () => mounted && gen == _loadGen && _target == target,
     );
-    if (!mounted || target != _target) return;
+    if (!mounted || gen != _loadGen || target != _target) return;
     if (data != null) {
       setState(() {
         _bytes = data;
@@ -173,16 +210,16 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     }
 
     final screen = MediaQuery.sizeOf(context);
-    final asset = widget.item.asset;
-    final ratio = asset.orientatedWidth > 0 && asset.orientatedHeight > 0
-        ? asset.orientatedWidth / asset.orientatedHeight
-        : 1.0;
-    final infoTop =
-        ((screen.height - screen.width / ratio) / 2).clamp(
-          MediaQuery.paddingOf(context).top,
-          screen.height,
-        ) +
-        12;
+    final safePadding = MediaQuery.paddingOf(context);
+    final rawRatio = widget.item.orientatedAspectRatio;
+    final ratio = rawRatio.isFinite && rawRatio > 0 ? rawRatio : 1.0;
+    final fitted = applyBoxFit(BoxFit.contain, Size(ratio, 1), screen);
+    final mediaTop = (screen.height - fitted.destination.height) / 2;
+    final infoTop = math.max(mediaTop, safePadding.top) + 12.0;
+    final sideInset = fitted.destination.width >= 200
+        ? (screen.width - fitted.destination.width) / 2
+        : 0.0;
+    final infoHorizontal = sideInset + 14.0;
     final showChrome = !_zoomed && _chromeVisible && !_dragging;
     return MotionPhotoView(
       fullscreen: true,
@@ -215,8 +252,34 @@ class _MediaViewerPageState extends State<MediaViewerPage>
               ),
             ),
             Positioned(
-              left: 14,
-              right: 14,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: showChrome ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: Container(
+                    height: safePadding.bottom + 132,
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x00000000),
+                          Color(0x52000000),
+                          Color(0xA8000000),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: infoHorizontal,
+              right: infoHorizontal,
               top: infoTop,
               child: IgnorePointer(
                 ignoring: !showChrome,
@@ -233,7 +296,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
             Positioned(
               left: 0,
               right: 0,
-              bottom: MediaQuery.paddingOf(context).bottom + 14,
+              bottom: safePadding.bottom + 14,
               child: IgnorePointer(
                 ignoring: !showChrome,
                 child: AnimatedOpacity(
@@ -247,7 +310,10 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                           padding: const EdgeInsets.only(bottom: 12),
                           child: Text(
                             widget.position!,
-                            style: const TextStyle(color: Colors.white),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontFeatures: AppText.tnum,
+                            ),
                           ),
                         ),
                       PreviewActions(
@@ -296,6 +362,57 @@ class _MediaPagerState extends State<MediaPager> {
   late final _pages = PageController(initialPage: _index);
   bool _zoomed = false;
   bool _scrubbing = false;
+  bool _paging = false;
+  int? _prefetchSize;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final size = MediaViewSize.fullscreen(context);
+    if (_prefetchSize != size) {
+      _prefetchSize = size;
+      _prefetchNeighbors(size);
+    }
+  }
+
+  @override
+  void didUpdateWidget(MediaPager oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final size = _prefetchSize;
+    if (size != null && widget.items.length != oldWidget.items.length) {
+      _prefetchNeighbors(size);
+    }
+  }
+
+  /// 静默预热相邻 1 页的高清大图/视频封面到内存缓存，
+  /// 保证手指滑出邻页第 1 帧就同步出清图，零白闪、零模糊跳清。
+  void _prefetchNeighbors(int size) {
+    final activeIndex = _index;
+    for (final offset in const [-1, 1]) {
+      final j = activeIndex + offset;
+      if (j < 0 || j >= widget.items.length) continue;
+      final item = widget.items[j];
+      if (thumbCache.getAtLeast(item.id, size) != null) continue;
+      unawaited(
+        thumbCache.load(
+          item,
+          size,
+          needed: () => mounted && (_index - j).abs() <= 1,
+        ),
+      );
+    }
+  }
+
+  bool _handleScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      if (!_paging && mounted) setState(() => _paging = true);
+    } else if (notification is ScrollEndNotification) {
+      if (_paging && mounted) setState(() => _paging = false);
+    }
+    return false;
+  }
+
   @override
   void dispose() {
     _pages.dispose();
@@ -303,58 +420,66 @@ class _MediaPagerState extends State<MediaPager> {
   }
 
   @override
-  Widget build(BuildContext context) => PageView.builder(
-    controller: _pages,
-    scrollDirection: Axis.horizontal,
-    itemCount: widget.items.length,
-    physics: (_zoomed || _scrubbing)
-        ? const NeverScrollableScrollPhysics()
-        : null,
-    onPageChanged: (i) {
-      setState(() {
-        _index = i;
-        _zoomed = false;
-        _scrubbing = false;
-      });
-      widget.onChanged?.call(i);
-    },
-    itemBuilder: (context, i) {
-      final item = widget.items[i];
-      final active = i == _index;
-      final position = '${i + 1} / ${widget.total ?? widget.items.length}';
-      if (item.isVideo) {
-        // 邻页只显示封面，滑出当前页即释放播放器，避免相邻视频同时出声。
-        return active
-            ? VideoViewerPage(
-                item: item,
-                position: position,
-                onScrubbing: (v) {
-                  if (mounted && _index == i && _scrubbing != v) {
-                    setState(() => _scrubbing = v);
-                  }
-                },
-              )
-            : MediaThumb(
-                item: item,
-                size: MediaViewSize.fullscreen(context),
-                fit: BoxFit.contain,
-                showVideoBadge: false,
-              );
-      }
-      return TickerMode(
-        enabled: active,
-        child: MediaViewerPage(
-          item: item,
-          position: position,
-          heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
-          onZoom: (v) {
-            if (mounted && _index == i && _zoomed != v) {
-              setState(() => _zoomed = v);
-            }
-          },
-        ),
-      );
-    },
+  Widget build(BuildContext context) => NotificationListener<ScrollNotification>(
+    onNotification: _handleScroll,
+    child: PageView.builder(
+      controller: _pages,
+      scrollDirection: Axis.horizontal,
+      itemCount: widget.items.length,
+      physics: (_zoomed || _scrubbing)
+          ? const NeverScrollableScrollPhysics()
+          : null,
+      onPageChanged: (i) {
+        setState(() {
+          _index = i;
+          _zoomed = false;
+          _scrubbing = false;
+        });
+        final size = _prefetchSize;
+        if (size != null) _prefetchNeighbors(size);
+        widget.onChanged?.call(i);
+      },
+      itemBuilder: (context, i) {
+        final item = widget.items[i];
+        final active = i == _index;
+        final position = '${i + 1} / ${widget.total ?? widget.items.length}';
+        if (item.isVideo) {
+          // 邻页采用与 VideoViewerPage 同构的轻量封面（零位移、零播放器实例）；
+          // 翻页动画完全落稳后才初始化播放器，杜绝滑页卡顿与画面跳动。
+          return active
+              ? VideoViewerPage(
+                  key: ValueKey('v-${item.id}'),
+                  item: item,
+                  position: position,
+                  readyToPlay: !_paging,
+                  onScrubbing: (v) {
+                    if (mounted && _index == i && _scrubbing != v) {
+                      setState(() => _scrubbing = v);
+                    }
+                  },
+                )
+              : VideoSlidePreview(
+                  key: ValueKey('vs-${item.id}'),
+                  item: item,
+                  position: position,
+                );
+        }
+        return TickerMode(
+          key: ValueKey('p-${item.id}'),
+          enabled: active,
+          child: MediaViewerPage(
+            item: item,
+            position: position,
+            heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
+            onZoom: (v) {
+              if (mounted && _index == i && _zoomed != v) {
+                setState(() => _zoomed = v);
+              }
+            },
+          ),
+        );
+      },
+    ),
   );
 }
 

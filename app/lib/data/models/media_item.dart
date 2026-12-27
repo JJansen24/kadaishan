@@ -79,8 +79,19 @@ class MediaItem {
   final int? sizeBytes;
 
   double get aspectRatio => height == 0 ? 1 : width / height;
-  bool get isTall => aspectRatio < 0.9;
-  bool get isWide => aspectRatio > 1.1;
+
+  /// 按 EXIF / 视频旋转角纠偏后的真实展示宽高比。
+  /// 竖拍视频在 MediaStore 中原始宽高常为横屏 + orientation=90/270，
+  /// 全屏预览必须使用此属性，避免加载前后在横竖比例间猛然跳变。
+  double get orientatedAspectRatio {
+    final ow = asset.orientatedWidth;
+    final oh = asset.orientatedHeight;
+    if (ow > 0 && oh > 0) return ow / oh;
+    return aspectRatio;
+  }
+
+  bool get isTall => orientatedAspectRatio < 0.9;
+  bool get isWide => orientatedAspectRatio > 1.1;
 
   /// 月分组键，如 "2024-05"
   String get monthKey =>

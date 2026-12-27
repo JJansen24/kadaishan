@@ -22,6 +22,7 @@ class MediaThumb extends StatefulWidget {
     required this.size,
     this.fit = BoxFit.cover,
     this.showVideoBadge = true,
+    this.darkPlaceholder = false,
     this.heroTag,
     this.priority,
   });
@@ -33,6 +34,9 @@ class MediaThumb extends StatefulWidget {
 
   final BoxFit fit;
   final bool showVideoBadge;
+
+  /// 全屏暗黑预览中使用透明占位，避免加载瞬间闪出浅米色亮块。
+  final bool darkPlaceholder;
 
   /// 传入后自动包一层 Hero，供点击放大时做共享元素转场
   final Object? heroTag;
@@ -150,6 +154,17 @@ class _MediaThumbState extends State<MediaThumb> {
   }
 
   Widget _placeholder(BuildContext context) {
+    if (widget.darkPlaceholder) {
+      return _loading
+          ? const SizedBox.shrink()
+          : const Center(
+              child: Icon(
+                Icons.image_not_supported_outlined,
+                size: 32,
+                color: Colors.white24,
+              ),
+            );
+    }
     return DecoratedBox(
       decoration: const BoxDecoration(
         gradient: LinearGradient(

@@ -15,6 +15,7 @@ import 'package:fanpian/features/viewer/media_viewer_page.dart';
 import 'package:fanpian/features/viewer/preview_actions.dart';
 import 'package:fanpian/features/viewer/video_viewer_page.dart';
 import 'package:fanpian/widgets/app_ui.dart';
+import 'package:fanpian/widgets/media_thumb.dart';
 
 Uint8List _sampleJpg() =>
     Uint8List.fromList(img.encodeJpg(img.Image(width: 8, height: 8)));
@@ -620,6 +621,120 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('这张照片已受保护'), findsNothing);
     expect(find.text('已加入待删箱 4 张'), findsNothing);
+  });
+
+  testWidgets('横图切换竖拍旋转视频：邻页与激活页画面居中 0px 跳变、旋转比例准确、底栏齐平', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(thumbCache.clear);
+
+    final created = DateTime(2026, 6, 1, 12, 0);
+    final landscapePhoto = MediaItem(
+      id: 'p_wide',
+      asset: AssetEntity(
+        id: 'p_wide',
+        typeInt: AssetType.image.index,
+        width: 1920,
+        height: 1080,
+        orientation: 0,
+        createDateSecond: created.millisecondsSinceEpoch ~/ 1000,
+        title: 'WIDE.JPG',
+      ),
+      createdAt: created,
+      isVideo: false,
+      width: 1920,
+      height: 1080,
+      durationMs: 0,
+      title: 'WIDE.JPG',
+      sizeBytes: 512000,
+    );
+    // Android 竖拍视频：MediaStore 原始宽高为 1920×1080 + orientation=90
+    final rotatedPortraitVideo = MediaItem(
+      id: 'v_tall',
+      asset: AssetEntity(
+        id: 'v_tall',
+        typeInt: AssetType.video.index,
+        width: 1920,
+        height: 1080,
+        duration: 8,
+        orientation: 90,
+        createDateSecond: created.millisecondsSinceEpoch ~/ 1000,
+        title: 'TALL.MP4',
+      ),
+      createdAt: created,
+      isVideo: true,
+      width: 1920,
+      height: 1080,
+      durationMs: 8000,
+      title: 'TALL.MP4',
+      sizeBytes: 6 * 1024 * 1024,
+    );
+
+    expect(rotatedPortraitVideo.orientatedAspectRatio, closeTo(9 / 16, 0.001));
+    thumbCache.put(landscapePhoto.id, 2048, _sampleJpg());
+    thumbCache.put(rotatedPortraitVideo.id, 2048, _sampleJpg());
+
+    await tester.pumpWidget(
+      _wrap(
+        MediaPager(
+          items: [landscapePhoto, rotatedPortraitVideo],
+          initial: 0,
+          heroPrefix: 'smooth',
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // 记录图片页底部操作胶囊的垂直坐标
+    final photoActionsRect = tester.getRect(find.byType(PreviewActions));
+
+    // 向左慢拖约 30%（未过中线）：先跨过 touchSlop 认领横向手势，再拖出右侧邻页 VideoSlidePreview
+    final gesture = await tester.startGesture(const Offset(320, 420));
+    await gesture.moveBy(const Offset(-25, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-100, 0));
+    await tester.pump();
+
+    expect(find.byType(VideoSlidePreview), findsOneWidget);
+    expect(find.byType(VideoViewerPage), findsNothing);
+    final slideFrame = tester.getRect(
+      find.descendant(
+        of: find.byType(VideoSlidePreview),
+        matching: find.byType(MediaThumb),
+      ),
+    );
+    // 邻页竖拍视频封面已按旋转后 9:16 严格居中，不会被错压成 16:9 横条
+    expect(slideFrame.height, greaterThan(slideFrame.width));
+    expect(slideFrame.width / slideFrame.height, closeTo(9 / 16, 0.01));
+    expect(slideFrame.center.dy, closeTo(844 / 2, 0.5));
+
+    // 继续滑过中线并松手落稳进入 VideoViewerPage
+    await gesture.moveBy(const Offset(-180, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VideoViewerPage), findsOneWidget);
+    final activeFrame = tester.getRect(
+      find.descendant(
+        of: find.byType(VideoViewerPage),
+        matching: find.byType(MediaThumb),
+      ),
+    );
+    final videoActionsRect = tester.getRect(find.byType(PreviewActions));
+
+    // 邻页 -> 激活页：画面尺寸与垂直中心 0px 跳变
+    expect(activeFrame.size.width, closeTo(slideFrame.size.width, 0.5));
+    expect(activeFrame.size.height, closeTo(slideFrame.size.height, 0.5));
+    expect(activeFrame.center.dy, closeTo(slideFrame.center.dy, 0.5));
+
+    // 图片页 -> 视频页：底部操作胶囊位置 0px 跳变
+    expect(videoActionsRect.bottom, closeTo(photoActionsRect.bottom, 0.5));
+    expect(videoActionsRect.top, closeTo(photoActionsRect.top, 0.5));
   });
 }
 
