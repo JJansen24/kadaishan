@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../data/services/thumb_cache.dart';
 import '../../widgets/media_thumb.dart';
+import '../../widgets/preview_anchor.dart';
 import 'motion_badge.dart';
 import 'preview_actions.dart';
 import 'pull_to_close.dart';
@@ -225,9 +226,11 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                   ),
           );
 
-    if (widget.heroTag != null) {
-      image = Hero(tag: widget.heroTag!, child: image);
-    }
+    // 只切换 Hero 的参与状态，避免落页时重新挂载图片。下拉由路由独立接管。
+    image = HeroMode(
+      enabled: widget.heroTag != null && !_dragging,
+      child: Hero(tag: widget.heroTag ?? widget.item.id, child: image),
+    );
 
     final screen = MediaQuery.sizeOf(context);
     final safePadding = MediaQuery.paddingOf(context);
@@ -264,6 +267,8 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                   minScale: 1,
                   maxScale: 4,
                   child: PullToClose(
+                    tag: widget.heroTag,
+                    ratio: ratio,
                     enabled: !_zoomed,
                     onDragging: (value) {
                       setState(() => _dragging = value);
@@ -388,6 +393,10 @@ class _MediaPagerState extends State<MediaPager> {
   bool _zoomed = false;
   bool _scrubbing = false;
   bool _paging = false;
+  int? _pendingIndex;
+  String? _undoId;
+  Timer? _undoTimer;
+  bool _undoing = false;
   bool _chromeVisible = true;
   bool _videoHasTransport = false;
   bool _scrubPreviewing = false;
@@ -437,13 +446,117 @@ class _MediaPagerState extends State<MediaPager> {
     if (notification is ScrollStartNotification) {
       if (!_paging && mounted) setState(() => _paging = true);
     } else if (notification is ScrollEndNotification) {
-      if (_paging && mounted) setState(() => _paging = false);
+      if (!_paging || !mounted) return false;
+      final next = _pendingIndex ?? _index;
+      final changed = next != _index && next < widget.items.length;
+      setState(() {
+        _paging = false;
+        _pendingIndex = null;
+        if (!changed) return;
+        _index = next;
+        _zoomed = _scrubbing = _videoHasTransport = _scrubPreviewing = false;
+        _chromeVisible = true;
+        _pauseActiveVideo = null;
+      });
+      if (changed) {
+        final size = _prefetchSize;
+        if (size != null) _prefetchNeighbors(size);
+        widget.onChanged?.call(next);
+        // 翻到别的照片时，只在需要时滚动来源列表，让当前缩略图留在可见范围内。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _index != next || next >= widget.items.length) return;
+          final target = PreviewAnchor.find(
+            '${widget.heroPrefix}-${widget.items[next].id}',
+          );
+          if (target != null &&
+              target.visibleTarget(Offset.zero & MediaQuery.sizeOf(context)) ==
+                  null) {
+            target.showOnScreen();
+          }
+        });
+      }
     }
     return false;
   }
 
+  void _afterTrash(MediaItem item, bool restored, PreviewLibrary library) {
+    if (!mounted) return;
+    if (restored) {
+      setState(() {
+        if (_undoId == item.id) {
+          _undoTimer?.cancel();
+          _undoId = null;
+        }
+      });
+      return;
+    }
+    final items = widget.items;
+    final from = _index;
+    if (from >= items.length || items[from].id != item.id || _paging) return;
+    final bin = library.trash;
+    var next = from + 1;
+    while (next < items.length && bin.contains(items[next].id)) {
+      next++;
+    }
+    if (next == items.length) {
+      next = from - 1;
+      while (next >= 0 && bin.contains(items[next].id)) {
+        next--;
+      }
+    }
+    if (next < 0) {
+      Navigator.pop(context);
+      return;
+    }
+    _undoTimer?.cancel();
+    setState(() => _undoId = item.id);
+    _undoTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _undoId = null);
+    });
+    _pauseActiveVideo?.call();
+    _goTo(next);
+  }
+
+  void _goTo(int index) {
+    if (!_pages.hasClients || index == _index) return;
+    if ((index - _index).abs() > 1 || MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(index);
+    } else {
+      _pages.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  Future<void> _undo() async {
+    final id = _undoId;
+    if (_undoing || id == null || _paging) return;
+    final library = context.getInheritedWidgetOfExactType<PreviewLibrary>();
+    if (library == null) return;
+    _undoing = true;
+    try {
+      await library.trash.restore(id);
+      library.changed();
+      if (!mounted || id != _undoId) return;
+      _undoTimer?.cancel();
+      setState(() => _undoId = null);
+      final index = widget.items.indexWhere((m) => m.id == id);
+      if (!_paging && index >= 0 && !_zoomed && !_scrubbing) _goTo(index);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('未能撤销，请检查待删箱')));
+      }
+    } finally {
+      _undoing = false;
+    }
+  }
+
   @override
   void dispose() {
+    _undoTimer?.cancel();
     _pages.dispose();
     super.dispose();
   }
@@ -477,18 +590,8 @@ class _MediaPagerState extends State<MediaPager> {
                   ? const NeverScrollableScrollPhysics()
                   : null,
               onPageChanged: (i) {
-                setState(() {
-                  _index = i;
-                  _zoomed = false;
-                  _scrubbing = false;
-                  _chromeVisible = true;
-                  _videoHasTransport = false;
-                  _scrubPreviewing = false;
-                  _pauseActiveVideo = null;
-                });
-                final size = _prefetchSize;
-                if (size != null) _prefetchNeighbors(size);
-                widget.onChanged?.call(i);
+                // 越过中线只更新候选页，等滚动落稳再转交播放器和操作栏。
+                _pendingIndex = i;
               },
               itemBuilder: (context, i) {
                 final item = widget.items[i];
@@ -500,6 +603,7 @@ class _MediaPagerState extends State<MediaPager> {
                   return active
                       ? VideoViewerPage(
                           key: ValueKey('v-${item.id}'),
+                          heroTag: '${widget.heroPrefix}-${item.id}',
                           item: item,
                           position: position,
                           readyToPlay: !_paging,
@@ -562,6 +666,34 @@ class _MediaPagerState extends State<MediaPager> {
               },
             ),
           ),
+          if (_undoId != null && _chromeVisible)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: MediaQuery.paddingOf(context).top + 62,
+              child: Center(
+                child: Material(
+                  color: const Color(0xee252528),
+                  shape: const StadiumBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 18, right: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          '已移入待删箱',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                        TextButton(
+                          onPressed: _paging ? null : _undo,
+                          child: const Text('撤销'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           // 固定不动的底部柔黑托底与操作胶囊：左右切换媒体时纹丝不动，仅中间内容滑动。
           // 渐变仅覆盖固定底栏自身高度，绝不蒙灰位于其上方的视频纯白播控条。
           if (currentItem != null) ...[
@@ -596,7 +728,7 @@ class _MediaPagerState extends State<MediaPager> {
               right: 0,
               bottom: safeBottom + 14,
               child: IgnorePointer(
-                ignoring: !_chromeVisible,
+                ignoring: !_chromeVisible || _paging || _scrubbing,
                 child: AnimatedOpacity(
                   opacity: _chromeVisible ? 1 : 0,
                   duration: const Duration(milliseconds: 180),
@@ -620,6 +752,7 @@ class _MediaPagerState extends State<MediaPager> {
                         duration: const Duration(milliseconds: 140),
                         child: PreviewActions(
                           item: currentItem,
+                          onTrashChanged: _afterTrash,
                           beforeShare: () => _pauseActiveVideo?.call(),
                         ),
                       ),
@@ -643,16 +776,20 @@ Future<void> openMediaViewer(
   VoidCallback? onDelete,
   VoidCallback? onKeep,
 }) async {
-  await Navigator.of(context).push<void>(
-    PreviewRoute(
-      builder: (_) => item.isVideo
-          ? VideoViewerPage(item: item, onDelete: onDelete, onKeep: onKeep)
-          : MediaViewerPage(
-              item: item,
-              heroTag: heroTag,
-              onDelete: onDelete,
-              onKeep: onKeep,
-            ),
-    ),
+  await PreviewRoute.show(
+    context,
+    (_) => item.isVideo
+        ? VideoViewerPage(
+            item: item,
+            heroTag: heroTag,
+            onDelete: onDelete,
+            onKeep: onKeep,
+          )
+        : MediaViewerPage(
+            item: item,
+            heroTag: heroTag,
+            onDelete: onDelete,
+            onKeep: onKeep,
+          ),
   );
 }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'preview_anchor.dart';
 import '../data/models/media_item.dart';
 import '../data/services/thumb_cache.dart';
 
@@ -118,7 +119,10 @@ class _MediaThumbState extends State<MediaThumb> {
     }
 
     if (widget.heroTag != null) {
-      child = Hero(tag: widget.heroTag!, child: child);
+      child = PreviewAnchor(
+        tag: widget.heroTag!,
+        child: Hero(tag: widget.heroTag!, child: child),
+      );
     }
     return child;
   }

@@ -43,6 +43,18 @@ class AlbumLayout {
     }
   }
 
+  /// 连续翻页或跳过待删项时，即使对应格子尚未构建也能定位。
+  double? revealOffset(int index, double top, double height) {
+    if (index < 0 || index >= _geometry.length || height <= 0) return null;
+    final tile = _geometry[index];
+    final center = tile.scrollOffset + tile.mainAxisExtent / 2;
+    if (center >= top && center < top + height) return null;
+    if (tile.mainAxisExtent >= height) return center - height / 2;
+    return center < top
+        ? tile.scrollOffset
+        : tile.trailingScrollOffset - height;
+  }
+
   void viewport(double offset, double height) {
     if (_top != offset) _forward = offset > _top;
     _top = offset;

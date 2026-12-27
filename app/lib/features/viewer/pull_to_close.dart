@@ -1,28 +1,76 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 黑色遮罩和媒体分层绘制，拖动中透出真实的来源页。松手以后沿用
-/// Navigator 的反向动画，从当前缩放继续收起，不额外等待一次退出动画。
+import '../../widgets/preview_anchor.dart';
+
+/// 下拉和退场共用同一棵渲染树，视频纹理直到退场结束才释放。
 class PreviewRoute extends PageRouteBuilder<void> {
   PreviewRoute({required WidgetBuilder builder})
     : super(
         opaque: false,
         allowSnapshotting: false,
         transitionDuration: const Duration(milliseconds: 260),
-        reverseTransitionDuration: const Duration(milliseconds: 225),
+        reverseTransitionDuration: const Duration(milliseconds: 280),
         pageBuilder: (context, _, _) => builder(context),
       );
 
+  // 等退场结束再让列表移除待删项，避免落点在动画中途移动。
+  static Future<void> show(BuildContext context, WidgetBuilder builder) async {
+    final route = PreviewRoute(builder: builder);
+    await Navigator.of(context).push<void>(route);
+    await route.completed;
+  }
+
   late final AnimationController _pull;
+  PreviewAnchorBox? _source;
+  Rect? _target;
+  double _ratio = 1;
+  bool _closing = false;
+
+  void _start(Object? tag, double ratio, Size screen) {
+    if (_closing) return;
+    _pull.stop();
+    _restore();
+    _ratio = ratio.isFinite && ratio > 0 ? ratio : 1;
+    final source = PreviewAnchor.find(tag);
+    _target = source?.visibleTarget(Offset.zero & screen);
+    if (_target != null) _source = source;
+  }
+
+  void _restore() {
+    _source?.opacity = 1;
+    _source = null;
+  }
+
+  void _syncSource() {
+    if (_closing) {
+      if (animation!.value <= .22) _restore();
+    } else {
+      _source?.opacity = _pull.value > 0 ? 0 : 1;
+    }
+  }
 
   @override
   void install() {
     super.install();
-    _pull = AnimationController.unbounded(vsync: navigator!);
+    _pull = AnimationController.unbounded(vsync: navigator!)
+      ..addListener(_syncSource);
+    animation!.addListener(_syncSource);
+  }
+
+  @override
+  bool didPop(void result) {
+    _closing = _pull.value > 0;
+    _pull.stop();
+    return super.didPop(result);
   }
 
   @override
   void dispose() {
+    _restore();
+    animation!.removeListener(_syncSource);
     _pull.dispose();
     super.dispose();
   }
@@ -34,7 +82,7 @@ class PreviewRoute extends PageRouteBuilder<void> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final height = MediaQuery.sizeOf(context).height;
+    final screen = MediaQuery.sizeOf(context);
     final reduced = MediaQuery.disableAnimationsOf(context);
     return AnimatedBuilder(
       animation: _pull,
@@ -42,31 +90,58 @@ class PreviewRoute extends PageRouteBuilder<void> {
       builder: (_, page) {
         final dy = _pull.value;
         final pulling = dy > 0;
-        final leaving = pulling && animation.status == AnimationStatus.reverse;
-        final end = leaving
-            ? Curves.easeOutCubic.transform(1 - animation.value)
-            : 0.0;
-        // 渐进阻尼，拖过阈值仍会变小，手指往回移则沿原曲线放大。
-        final progress = dy / (height * .38 + dy);
-        final scale = reduced ? 1.0 : (1 - .62 * progress) * (1 - .74 * end);
+        final t = _closing ? 1 - animation.value : 0.0;
+        final end = Curves.easeOutCubic.transform(t);
+        final center = screen.center(Offset.zero);
+        final distance = (dy / screen.height).clamp(0.0, .68);
+        final dragScale = 1 - distance * .78;
+        final dragCenter = center + Offset(0, dy * .8);
+        final target = _target;
+        final media = applyBoxFit(
+          BoxFit.contain,
+          Size(_ratio, 1),
+          screen,
+        ).destination;
+        // 保持单一缩放比例，列表的裁切靠圆角遮罩过渡，不把照片压扁成格子。
+        final finalScale = target == null
+            ? dragScale * .72
+            : math.min(
+                dragScale,
+                math.max(
+                  target.width / media.width,
+                  target.height / media.height,
+                ),
+              );
+        final scale = reduced
+            ? 1.0
+            : dragScale + (finalScale - dragScale) * end;
         final offset =
-            dy * (1 - .30 * progress) + (reduced ? 0 : height * .09 * end);
-        final opacity = leaving
-            ? 1 - Curves.easeIn.transform(1 - animation.value)
+            Offset.lerp(
+              dragCenter,
+              target?.center ?? dragCenter + Offset(0, screen.height * .08),
+              reduced ? 0 : end,
+            )! -
+            center;
+        final opacity = _closing && target != null && !reduced
+            ? 1 - const Interval(.78, 1, curve: Curves.easeInOut).transform(t)
             : Curves.easeOut.transform(animation.value);
+        final shade = (1 - distance * 1.6).clamp(0.0, 1.0) * (1 - end);
         return ColoredBox(
-          color: Colors.black.withValues(
-            alpha: opacity * (1 - progress * 1.22).clamp(0, 1) * (1 - end),
-          ),
-          child: Transform.translate(
-            transformHitTests: false,
-            offset: Offset(0, offset),
-            child: Transform.scale(
+          color: Colors.black.withValues(alpha: shade * opacity),
+          child: ClipRRect(
+            clipBehavior: pulling && target != null && !reduced
+                ? Clip.antiAlias
+                : Clip.none,
+            clipper: pulling && target != null && !reduced
+                ? _ReturnClip(center + offset, media * scale, target.size, end)
+                : null,
+            child: Transform.translate(
               transformHitTests: false,
-              scale: scale,
-              child: Opacity(
-                opacity: opacity,
-                child: HeroMode(enabled: !pulling, child: page!),
+              offset: offset,
+              child: Transform.scale(
+                transformHitTests: false,
+                scale: scale,
+                child: Opacity(opacity: opacity, child: page!),
               ),
             ),
           ),
@@ -76,17 +151,44 @@ class PreviewRoute extends PageRouteBuilder<void> {
   }
 }
 
+class _ReturnClip extends CustomClipper<RRect> {
+  const _ReturnClip(this.center, this.frame, this.tile, this.t);
+  final Offset center;
+  final Size frame;
+  final Size? tile;
+  final double t;
+  @override
+  RRect getClip(Size size) {
+    final visible = Size.lerp(frame, tile ?? frame, t)!;
+    return RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: center,
+        width: visible.width,
+        height: visible.height,
+      ),
+      Radius.circular(14 * t),
+    );
+  }
+
+  @override
+  bool shouldReclip(_ReturnClip old) => true;
+}
+
 /// 在图片缩放层内部或视频画面上识别单指下拉，播放器控制条不参与。
 class PullToClose extends StatefulWidget {
   const PullToClose({
     super.key,
     required this.child,
     this.enabled = true,
+    this.tag,
+    this.ratio = 1,
     this.onDragging,
   });
 
   final Widget child;
   final bool enabled;
+  final Object? tag;
+  final double ratio;
   final ValueChanged<bool>? onDragging;
 
   @override
@@ -175,9 +277,15 @@ class _PullToCloseState extends State<PullToClose> {
         dragStartBehavior: DragStartBehavior.down,
         onVerticalDragStart: enabled
             ? (_) {
-                final pull = _pull;
-                pull?.stop();
-                _distance = pull?.value ?? 0;
+                final route = ModalRoute.of(context);
+                if (route is PreviewRoute) {
+                  route._start(
+                    widget.tag,
+                    widget.ratio,
+                    MediaQuery.sizeOf(context),
+                  );
+                  _distance = route._pull.value;
+                }
               }
             : null,
         onVerticalDragUpdate: enabled ? _update : null,

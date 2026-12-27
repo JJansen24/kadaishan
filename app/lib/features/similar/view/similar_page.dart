@@ -192,11 +192,9 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
 
   Future<void> _preview(SimilarGroupView group, int i) async {
     final before = _trash.revision;
-    await Navigator.push<void>(
+    await PreviewRoute.show(
       context,
-      PreviewRoute(
-        builder: (_) => SimilarViewer(items: List.of(group.items), initial: i),
-      ),
+      (_) => SimilarViewer(items: List.of(group.items), initial: i),
     );
     if (mounted && _trash.revision != before) _syncTrash();
     if (mounted) await _refreshProtection();

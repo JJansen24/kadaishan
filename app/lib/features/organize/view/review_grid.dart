@@ -167,14 +167,12 @@ class _ReviewGridState extends State<ReviewGrid> {
       showAppToast(context, text, tone: AppToastTone.warning);
 
   Future<void> _preview(int index) async {
-    await Navigator.push<void>(
+    await PreviewRoute.show(
       context,
-      PreviewRoute(
-        builder: (_) => MediaPager(
-          items: [for (final e in _rows) e.item],
-          initial: index,
-          heroPrefix: 'review',
-        ),
+      (_) => MediaPager(
+        items: [for (final e in _rows) e.item],
+        initial: index,
+        heroPrefix: 'review',
       ),
     );
     if (!mounted) return;

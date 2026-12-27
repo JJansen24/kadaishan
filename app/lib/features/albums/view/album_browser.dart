@@ -144,23 +144,36 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
   Future<void> _preview(int index) async {
     final feed = _feed;
     void focus(int i) {
+      final initial = feed.previewIndex == null;
       feed.previewIndex = i;
       _prefetch(feed);
+      if (initial || !mounted || !feed.scroll.hasClients) return;
+      final position = feed.scroll.position;
+      if (!position.hasContentDimensions) return;
+      final offset = feed.layout.revealOffset(
+        i,
+        position.pixels,
+        position.viewportDimension,
+      );
+      if (offset != null) {
+        feed.scroll.jumpTo(
+          offset.clamp(position.minScrollExtent, position.maxScrollExtent),
+        );
+      }
     }
 
     focus(index);
     try {
-      await Navigator.of(context).push<void>(
-        PreviewRoute(
-          builder: (_) => ValueListenableBuilder(
-            valueListenable: feed.revision,
-            builder: (_, _, _) => MediaPager(
-              items: feed.items,
-              initial: index,
-              total: feed.total,
-              heroPrefix: 'album',
-              onChanged: focus,
-            ),
+      await PreviewRoute.show(
+        context,
+        (_) => ValueListenableBuilder(
+          valueListenable: feed.revision,
+          builder: (_, _, _) => MediaPager(
+            items: feed.items,
+            initial: index,
+            total: feed.total,
+            heroPrefix: 'album',
+            onChanged: focus,
           ),
         ),
       );

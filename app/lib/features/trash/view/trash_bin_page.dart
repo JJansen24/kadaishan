@@ -79,11 +79,7 @@ class _TrashBinPageState extends State<TrashBinPage>
       // 部分定制系统未提供此设置入口。
     }
     if (mounted) {
-      showAppToast(
-        context,
-        '系统未提供媒体管理入口，仍可使用系统确认',
-        tone: AppToastTone.warning,
-      );
+      showAppToast(context, '系统未提供媒体管理入口，仍可使用系统确认', tone: AppToastTone.warning);
     }
   }
 
@@ -249,7 +245,11 @@ class _TrashBinPageState extends State<TrashBinPage>
                                   );
                                   return;
                                 }
-                                await openMediaViewer(context, item);
+                                await openMediaViewer(
+                                  context,
+                                  item,
+                                  heroTag: 'trash-${item.id}',
+                                );
                                 if (mounted) _reload();
                               }
                             },
@@ -597,7 +597,11 @@ class _TrashThumbState extends State<_TrashThumb> {
     if (_item == null) {
       return ColoredBox(color: c.ink.withValues(alpha: 0.06));
     }
-    return MediaThumb(item: _item!, size: DeviceProfile.thumbRow);
+    return MediaThumb(
+      item: _item!,
+      size: DeviceProfile.thumbRow,
+      heroTag: 'trash-${_item!.id}',
+    );
   }
 }
 

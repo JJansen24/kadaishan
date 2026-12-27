@@ -18,6 +18,7 @@ class VideoViewerPage extends StatefulWidget {
   const VideoViewerPage({
     super.key,
     required this.item,
+    this.heroTag,
     this.onDelete,
     this.onKeep,
     this.position,
@@ -30,6 +31,7 @@ class VideoViewerPage extends StatefulWidget {
     this.onBindPause,
   });
   final MediaItem item;
+  final Object? heroTag;
   final String? position;
   final VoidCallback? onDelete, onKeep;
 
@@ -102,22 +104,23 @@ class VideoSlidePreview extends StatelessWidget {
                     showVideoBadge: false,
                     darkPlaceholder: true,
                   ),
-                  Center(
-                    child: Container(
-                      width: 54,
-                      height: 54,
-                      decoration: BoxDecoration(
-                        color: const Color(0x66141416),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white24),
-                      ),
-                      child: const Icon(
-                        Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 34,
+                  if (!Preference.videoAutoplay.read(context))
+                    Center(
+                      child: Container(
+                        width: 54,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          color: const Color(0x66141416),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 34,
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -203,7 +206,8 @@ class _VideoStageFrame extends StatelessWidget {
           Size(effectiveRatio, 1),
           constraints.biggest,
         );
-        final frameTop = (constraints.maxHeight - fitted.destination.height) / 2;
+        final frameTop =
+            (constraints.maxHeight - fitted.destination.height) / 2;
         final badgeTop = math.max(0.0, safeTop - frameTop) + 12.0;
         return Center(
           child: AspectRatio(
@@ -239,8 +243,11 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   bool _scrubPreviewing = false;
   bool _foreground = true;
   bool _surfaceReady = false;
+  bool _showTextureDuringPull = false;
+  double? _displayRatio;
   bool _showSpinner = false;
   bool _openingStarted = false;
+  bool _deferredPlay = false;
   bool _reportedTransport = false;
   int _generation = 0;
   Timer? _spinnerTimer;
@@ -253,8 +260,10 @@ class _VideoViewerPageState extends State<VideoViewerPage>
 
   void _setDragging(bool dragging) {
     if (_dragging == dragging) return;
+    if (dragging) _showTextureDuringPull = _surfaceReady;
     setState(() => _dragging = dragging);
     widget.onChromeVisible?.call(!dragging);
+    if (!dragging) _resumeDeferredPlay();
   }
 
   void _setScrubbing(bool active) {
@@ -290,11 +299,35 @@ class _VideoViewerPageState extends State<VideoViewerPage>
       if (widget.readyToPlay) {
         _open();
       }
-    } else if (!oldWidget.readyToPlay &&
-        widget.readyToPlay &&
-        !_openingStarted) {
-      _open();
+    } else if (!oldWidget.readyToPlay && widget.readyToPlay) {
+      if (!_openingStarted) {
+        _open();
+      } else {
+        _resumeDeferredPlay();
+      }
     }
+  }
+
+  // 初始化恰好在拖动期间完成时，只有手势取消、仍停在本页才补上自动播放。
+  void _resumeDeferredPlay() {
+    if (!_deferredPlay || _dragging || !widget.readyToPlay) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !_deferredPlay || _dragging || !widget.readyToPlay) {
+        return;
+      }
+      _deferredPlay = false;
+      final player = _player;
+      if (player == null ||
+          !_foreground ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      try {
+        await player.play();
+      } catch (_) {
+        if (mounted && player == _player) setState(() => _failed = true);
+      }
+    });
   }
 
   void _armSpinnerDelay(int generation) {
@@ -312,6 +345,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
 
   Future<void> _open() async {
     _openingStarted = true;
+    _deferredPlay = false;
     final generation = ++_generation;
     final old = _player;
     _player = null;
@@ -346,15 +380,18 @@ class _VideoViewerPageState extends State<VideoViewerPage>
           _foreground &&
           Preference.videoAutoplay.read(context) &&
           ModalRoute.of(context)?.isCurrent == true) {
-        await player.play();
+        _deferredPlay = _dragging || !widget.readyToPlay;
+        if (!_deferredPlay) await player.play();
       }
       if (!active()) return;
-      // 等首帧提交纹理后再淡入 VideoPlayer，底下高清封面托底彻底消除黑闪。
+      // 先挂载纹理，下一帧从封面淡入；自动播放的异步返回可能晚于 UI 帧。
+      if (!mounted) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (active() && !_surfaceReady) {
           setState(() => _surfaceReady = true);
         }
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     } catch (_) {
       if (!active()) return;
       _spinnerTimer?.cancel();
@@ -371,7 +408,10 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 自行处理生命周期，避免插件回到前台自动恢复有声播放。
     _foreground = state == AppLifecycleState.resumed;
-    if (!_foreground) _player?.pause();
+    if (!_foreground) {
+      _deferredPlay = false;
+      _player?.pause();
+    }
   }
 
   @override
@@ -379,22 +419,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     _spinnerTimer?.cancel();
     _spinnerTimer = null;
     widget.onBindPause?.call(null);
-    if (_reportedTransport) {
-      _reportedTransport = false;
-      widget.onHasTransport?.call(false);
-    }
-    if (_scrubPreviewing) {
-      _scrubPreviewing = false;
-      widget.onScrubPreviewing?.call(false);
-    }
-    if (_dragging) {
-      _dragging = false;
-      widget.onChromeVisible?.call(true);
-    }
-    if (_scrubbing) {
-      _scrubbing = false;
-      widget.onScrubbing?.call(false);
-    }
+    // 翻页时由父级一次性重置播控状态，避免子树卸载时回写父级。
     _generation++;
     WidgetsBinding.instance.removeObserver(this);
     _player?.dispose();
@@ -423,6 +448,8 @@ class _VideoViewerPageState extends State<VideoViewerPage>
 
   // 角标和画面共用同一个内容矩形，横屏和竖屏都不把黑边算进去。
   Widget _frame(double ratio, Widget content) => PullToClose(
+    tag: widget.heroTag,
+    ratio: ratio,
     onDragging: _setDragging,
     child: _VideoStageFrame(
       item: widget.item,
@@ -571,169 +598,115 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   @override
   Widget build(BuildContext context) {
     final player = _player;
-    final c = context.c;
-    final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final initialized = player != null && player.value.isInitialized;
-    final bg = ModalRoute.of(context) is PreviewRoute
-        ? Colors.transparent
-        : Colors.black;
+    final ready = player != null && player.value.isInitialized ? player : null;
+    return ListenableBuilder(
+      listenable: ready ?? kAlwaysDismissedAnimation,
+      child: ready == null ? null : VideoPlayer(ready),
+      builder: (context, video) => _stage(context, ready, video),
+    );
+  }
 
-    if (!initialized) {
-      return Scaffold(
-        backgroundColor: bg,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: _frame(
-                _resolveRatio(null),
-                Stack(
+  Widget _stage(
+    BuildContext context,
+    VideoPlayerController? player,
+    Widget? video,
+  ) {
+    final failed = _failed || (player?.value.hasError ?? false);
+    final value = player?.value;
+    final showTexture = _dragging ? _showTextureDuringPull : _surfaceReady;
+    final ratio = _dragging && _displayRatio != null
+        ? _displayRatio!
+        : _resolveRatio(showTexture ? value : null);
+    final busy = player == null ? _showSpinner : value!.isBuffering;
+    final paused = player == null
+        ? !widget.readyToPlay
+        : !value!.isPlaying && !_scrubPreviewing;
+    return Scaffold(
+      backgroundColor: ModalRoute.of(context) is PreviewRoute
+          ? Colors.transparent
+          : Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: player == null || failed ? null : () => _toggle(player),
+              // 旋转元数据与解码尺寸不一致时平滑校正，手指下拉后固定当前画框。
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: ratio),
+                duration: _dragging || MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+                builder: (_, current, child) {
+                  _displayRatio = current;
+                  return _frame(current, child!);
+                },
+                child: Stack(
                   fit: StackFit.expand,
                   children: [
                     _coverThumb(context),
-                    if (_failed)
+                    if (video != null && !failed)
+                      AnimatedOpacity(
+                        opacity: showTexture ? 1 : 0,
+                        duration: const Duration(milliseconds: 140),
+                        curve: Curves.easeOut,
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio: _resolveRatio(value),
+                            child: video,
+                          ),
+                        ),
+                      ),
+                    if (failed)
                       Center(child: _retry())
-                    else ...[
+                    else if (busy && !_dragging && widget.readyToPlay)
+                      Center(
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          padding: const EdgeInsets.all(11),
+                          decoration: const BoxDecoration(
+                            color: Color(0x70141416),
+                            shape: BoxShape.circle,
+                          ),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: context.c.accent,
+                          ),
+                        ),
+                      )
+                    else if (paused && !_dragging)
                       Center(
                         child: IgnorePointer(
-                          child: AnimatedOpacity(
-                            opacity: !widget.readyToPlay && !_showSpinner
-                                ? 1
-                                : 0,
-                            duration: const Duration(milliseconds: 140),
-                            curve: Curves.easeOut,
-                            child: Container(
-                              width: 54,
-                              height: 54,
-                              decoration: BoxDecoration(
-                                color: const Color(0x66141416),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white24),
-                              ),
-                              child: const Icon(
-                                Icons.play_arrow_rounded,
-                                color: Colors.white,
-                                size: 34,
-                              ),
+                          child: Container(
+                            width: 54,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              color: const Color(0x66141416),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: const Icon(
+                              Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 34,
                             ),
                           ),
                         ),
                       ),
-                      if (_showSpinner)
-                        Center(
-                          child: Container(
-                            width: 48,
-                            height: 48,
-                            padding: const EdgeInsets.all(11),
-                            decoration: const BoxDecoration(
-                              color: Color(0x70141416),
-                              shape: BoxShape.circle,
-                            ),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.4,
-                              color: c.accent,
-                            ),
-                          ),
-                        ),
-                    ],
                   ],
                 ),
               ),
             ),
-            _buildBottomOverlay(
-              context: context,
-              safeBottom: safeBottom,
-              readyPlayer: null,
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Scaffold(
-      backgroundColor: bg,
-      body: ValueListenableBuilder(
-        valueListenable: player,
-        child: VideoPlayer(player),
-        builder: (context, value, video) {
-          final hasError = value.hasError;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Positioned.fill(
-                child: hasError
-                    ? _frame(
-                        _resolveRatio(null),
-                        Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            _coverThumb(context),
-                            Center(child: _retry()),
-                          ],
-                        ),
-                      )
-                    : GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => _toggle(player),
-                        child: _frame(
-                          _resolveRatio(value),
-                          Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              // 同尺寸高清封面始终垫底，消除首帧黑闪与切帧空洞。
-                              _coverThumb(context),
-                              AnimatedOpacity(
-                                opacity: _surfaceReady ? 1 : 0,
-                                duration: const Duration(milliseconds: 140),
-                                curve: Curves.easeOut,
-                                child: video!,
-                              ),
-                              if (value.isBuffering)
-                                Center(
-                                  child: Container(
-                                    width: 48,
-                                    height: 48,
-                                    padding: const EdgeInsets.all(11),
-                                    decoration: const BoxDecoration(
-                                      color: Color(0x70141416),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.4,
-                                      color: c.accent,
-                                    ),
-                                  ),
-                                )
-                              else if (!value.isPlaying && !_scrubPreviewing)
-                                Center(
-                                  child: Container(
-                                    width: 58,
-                                    height: 58,
-                                    decoration: BoxDecoration(
-                                      color: const Color(0x7A141416),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.white24),
-                                    ),
-                                    child: const Icon(
-                                      Icons.play_arrow_rounded,
-                                      color: Colors.white,
-                                      size: 36,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-              ),
-              _buildBottomOverlay(
-                context: context,
-                safeBottom: safeBottom,
-                readyPlayer: hasError ? null : player,
-              ),
-            ],
-          );
-        },
+          ),
+          _buildBottomOverlay(
+            context: context,
+            safeBottom: MediaQuery.paddingOf(context).bottom,
+            readyPlayer: failed ? null : player,
+          ),
+        ],
       ),
     );
   }

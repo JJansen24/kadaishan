@@ -492,9 +492,11 @@ class PreviewActions extends StatefulWidget {
     this.onDelete,
     this.onKeep,
     this.beforeShare,
+    this.onTrashChanged,
   });
   final MediaItem item;
   final VoidCallback? onDelete, onKeep, beforeShare;
+  final void Function(MediaItem, bool restored, PreviewLibrary)? onTrashChanged;
   @override
   State<PreviewActions> createState() => _PreviewActionsState();
 }
@@ -592,7 +594,12 @@ class _PreviewActionsState extends State<PreviewActions> {
                   library.changed();
                   if (context.mounted &&
                       ModalRoute.isCurrentOf(context) == true) {
-                    Navigator.pop(context);
+                    final changed = widget.onTrashChanged;
+                    if (changed == null) {
+                      Navigator.pop(context);
+                    } else {
+                      changed(item, restore, library);
+                    }
                   }
                 }),
               ),

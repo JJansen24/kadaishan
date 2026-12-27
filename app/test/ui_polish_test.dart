@@ -1,6 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart'
+    as video;
+import 'package:fanpian/data/repositories/trash_bin.dart';
+import 'package:fanpian/widgets/preview_anchor.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -9,6 +16,7 @@ import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/models/media_item.dart';
 import 'package:fanpian/data/services/media_permission_service.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
+import 'package:fanpian/features/albums/view/album_layout.dart';
 import 'package:fanpian/features/organize/widgets/date_picker_sheet.dart';
 import 'package:fanpian/features/organize/widgets/empty_states.dart';
 import 'package:fanpian/features/viewer/media_viewer_page.dart';
@@ -191,6 +199,118 @@ void main() {
     await tester.tapAt(center);
     await tester.pumpAndSettle();
     expect(infoOpacity().opacity, 1.0);
+  });
+
+  test('相簿翻页保留可见项位置，跨屏跳转时露出目标缩略图', () {
+    final layout = AlbumLayout()
+      ..update(List.generate(60, (i) => _item('album-$i')), 409);
+    // 两列宽 200，4:3 的照片高度 150，行间距 9。
+    expect(layout.revealOffset(4, 0, 500), isNull);
+    expect(layout.revealOffset(40, 0, 500), 20 * 159 + 150 - 500);
+    expect(layout.revealOffset(2, 1800, 500), 159);
+    expect(layout.revealOffset(60, 0, 500), isNull);
+  });
+
+  testWidgets('翻页后下拉收回当前列表底部的缩略图，取消或结束后恢复原图', (tester) async {
+    final items = [_item('one'), _item('two')];
+    for (final item in items) {
+      thumbCache.put(item.id, 2048, _sampleJpg());
+    }
+    await tester.pumpWidget(
+      _wrap(
+        Scaffold(
+          body: Stack(
+            children: [
+              for (var i = 0; i < 2; i++)
+                Positioned(
+                  left: 30 + i * 600,
+                  top: 450,
+                  width: 110,
+                  height: 100,
+                  child: MediaThumb(
+                    item: items[i],
+                    size: 2048,
+                    heroTag: 'grid-${items[i].id}',
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final target = tester.getCenter(find.byType(MediaThumb).last);
+    PreviewRoute.show(
+      tester.element(find.byType(MediaThumb).first),
+      (_) => MediaPager(items: items, initial: 0, heroPrefix: 'grid'),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(PageView), const Offset(-620, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    final image = find.descendant(
+      of: find.byType(MediaViewerPage),
+      matching: find.byType(Image),
+    );
+    final origin = tester.getCenter(image);
+    final cancel = await tester.startGesture(origin);
+    await cancel.moveBy(const Offset(0, 50));
+    await tester.pump();
+    expect(PreviewAnchor.find('grid-two')!.opacity, 0);
+    expect(PreviewAnchor.find('grid-one')!.opacity, 1);
+    await cancel.cancel();
+    await tester.pumpAndSettle();
+    expect(PreviewAnchor.find('grid-two')!.opacity, 1);
+    final drag = await tester.startGesture(origin);
+    await drag.moveBy(const Offset(0, 140));
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 195));
+    expect((tester.getCenter(image) - target).distance, lessThan(20));
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaPager), findsNothing);
+    expect(PreviewAnchor.find('grid-two')!.opacity, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(PreviewAnchor.find('grid-two'), isNull);
+  });
+
+  testWidgets('预览待删跳过已标记项，撤销回到原图，最后一项完成后回列表', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final trash = TrashBin();
+    await trash.load();
+    await trash.add('two', sizeBytes: 32);
+    final items = [_item('one'), _item('two'), _item('three')];
+    for (final item in items) {
+      thumbCache.put(item.id, 2048, _sampleJpg());
+    }
+    await tester.pumpWidget(
+      PreviewLibrary(
+        trash: trash,
+        changed: () {},
+        child: _wrap(const Scaffold(body: Text('原列表'))),
+      ),
+    );
+    PreviewRoute.show(
+      tester.element(find.text('原列表')),
+      (_) => MediaPager(items: items, initial: 0, heroPrefix: 'pending'),
+    );
+    await tester.pumpAndSettle();
+    Future<void> mark() async {
+      await tester.tap(find.byTooltip('移入待删箱'));
+      await tester.pumpAndSettle();
+    }
+
+    await mark();
+    expect(trash.contains('one'), isTrue);
+    expect(find.text('3 / 3'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(trash.contains('one'), isFalse);
+    expect(find.text('1 / 3'), findsOneWidget);
+    await mark();
+    await mark();
+    expect(find.byType(MediaPager), findsNothing);
+    expect(trash.count, 3);
   });
 
   testWidgets('大图下拉跟手，短拉或取消回弹，松手后才退出', (tester) async {
@@ -403,7 +523,10 @@ void main() {
                   children: [
                     const Expanded(
                       child: Center(
-                        child: Text('视频页面', style: TextStyle(color: Colors.white)),
+                        child: Text(
+                          '视频页面',
+                          style: TextStyle(color: Colors.white),
+                        ),
                       ),
                     ),
                     Listener(
@@ -499,13 +622,11 @@ void main() {
           body: PermissionStateView(
             access: MediaAccess.notDetermined,
             permissions: perm,
-            onRequest: ({
-              required includeLocation,
-              required includeManageMedia,
-            }) {
-              requestedWithLocation = includeLocation;
-              requestedWithManageMedia = includeManageMedia;
-            },
+            onRequest:
+                ({required includeLocation, required includeManageMedia}) {
+                  requestedWithLocation = includeLocation;
+                  requestedWithManageMedia = includeManageMedia;
+                },
             onOpenSettings: () {},
             onSelectMore: () {},
           ),
@@ -623,15 +744,26 @@ void main() {
     expect(find.text('已加入待删箱 4 张'), findsNothing);
   });
 
-  testWidgets('横图切换竖拍旋转视频：邻页与激活页画面居中 0px 跳变、旋转比例准确、底栏齐平', (
-    tester,
-  ) async {
+  testWidgets('横图切换竖拍旋转视频：邻页与激活页画面居中 0px 跳变、旋转比例准确、底栏齐平', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(thumbCache.clear);
 
+    final original = video.VideoPlayerPlatform.instance;
+    final player = _TestPlayer();
+    video.VideoPlayerPlatform.instance = player;
+    const media = MethodChannel('com.fluttercandies/photo_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      media,
+      (call) async => call.method == 'getMediaUrl' ? 'content://video/7' : null,
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(media, null);
+      video.VideoPlayerPlatform.instance = original;
+    });
     final created = DateTime(2026, 6, 1, 12, 0);
     final landscapePhoto = MediaItem(
       id: 'p_wide',
@@ -744,11 +876,39 @@ void main() {
     expect(videoActionsRect.left, closeTo(photoActionsRect.left, 0.5));
     expect(videoActionsRect.bottom, closeTo(photoActionsRect.bottom, 0.5));
     expect(videoActionsRect.top, closeTo(photoActionsRect.top, 0.5));
+
+    // 拖过中线再滑回，原播放器不能被封面替换或重新创建。
+    expect(player.playing, isTrue);
+    final initialState = tester.state(find.byType(VideoViewerPage));
+    final reverse = await tester.startGesture(const Offset(50, 400));
+    await reverse.moveBy(const Offset(25, 0));
+    await tester.pump();
+    await reverse.moveBy(const Offset(225, 0));
+    await tester.pump();
+    expect(find.byType(MediaViewerPage), findsOneWidget);
+    expect(tester.state(find.byType(VideoViewerPage)), same(initialState));
+    expect(player.disposals, 0);
+    expect(player.playing, isTrue);
+    await reverse.moveBy(const Offset(-220, 0));
+    await reverse.up();
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(VideoViewerPage)), same(initialState));
+    expect(player.disposals, 0);
+    final finish = await tester.startGesture(const Offset(50, 400));
+    await finish.moveBy(const Offset(25, 0));
+    await tester.pump();
+    await finish.moveBy(const Offset(280, 0));
+    await tester.pump();
+    expect(player.disposals, 0);
+    await finish.up();
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(initialState.mounted, isFalse);
+    await tester.pump();
+    expect(player.disposals, 1);
   });
 
-  testWidgets('实况照片全屏即刻探测预热，长按 250ms 内快速起播，离开页面自动释放预热', (
-    tester,
-  ) async {
+  testWidgets('实况照片全屏即刻探测预热，长按 250ms 内快速起播，离开页面自动释放预热', (tester) async {
     const motionChannel = MethodChannel('cn.fanpian/motion');
     const liveChannel = MethodChannel('cn.fanpian/live');
     final messenger =
@@ -784,8 +944,10 @@ void main() {
 
     // 手指长按仅 250ms（旧版 500ms 根本不会触发）即迅速起播
     final center = tester.getCenter(find.byType(InteractiveViewer));
+    await tester.pump(const Duration(seconds: 16));
     final hold = await tester.startGesture(center);
     await tester.pump(const Duration(milliseconds: 250));
+    expect(motionMethods.where((m) => m == 'warm').length, greaterThan(1));
     await tester.pump();
     expect(liveMethods, ['play']);
 
@@ -798,6 +960,56 @@ void main() {
     await tester.pump();
     expect(motionMethods.last, 'cool');
   });
+}
+
+class _TestPlayer extends video.VideoPlayerPlatform {
+  int disposals = 0;
+  bool playing = false;
+  @override
+  Future<void> init() async {}
+  @override
+  Future<int> createWithOptions(video.VideoCreationOptions options) async => 7;
+  @override
+  Stream<video.VideoEvent> videoEventsFor(int playerId) {
+    final events = StreamController<video.VideoEvent>(onCancel: () async {});
+    events.add(
+      video.VideoEvent(
+        eventType: video.VideoEventType.initialized,
+        duration: const Duration(seconds: 8),
+        size: const Size(1080, 1920),
+      ),
+    );
+    return events.stream;
+  }
+
+  @override
+  Future<void> setMixWithOthers(bool mixWithOthers) async {}
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+  @override
+  Future<void> play(int playerId) async {
+    playing = true;
+  }
+
+  @override
+  Future<void> pause(int playerId) async {
+    playing = false;
+  }
+
+  @override
+  Future<Duration> getPosition(int playerId) async =>
+      const Duration(seconds: 1);
+  @override
+  Widget buildViewWithOptions(video.VideoViewOptions options) =>
+      const SizedBox.expand();
+  @override
+  Future<void> dispose(int playerId) async {
+    disposals++;
+  }
 }
 
 class _FakePermService extends MediaPermissionService {

@@ -81,6 +81,8 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     if (!_foreground) {
       _stop();
       _cool();
+    } else if (widget.fullscreen) {
+      _warm();
     }
   }
 
@@ -97,8 +99,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     }
   }
 
-  void _warm() {
-    if (!_available || !_visible || !_foreground || _warmed) return;
+  void _warm({bool touch = false}) {
+    // 原生端会回收闲置会话，触摸时幂等确认，已存在的播放器只续期。
+    if (!_available || !_visible || !_foreground || (_warmed && !touch)) return;
     _warmed = true;
     unawaited(
       _channel.invokeMethod<void>('warm', widget.item.id).catchError((_) {}),
@@ -272,7 +275,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
             ),
             (instance) {
               // 手指按下第 0ms 即静默预热解码器，按满 220ms 瞬间开动。
-              instance.onLongPressDown = (_) => _warm();
+              instance.onLongPressDown = (_) => _warm(touch: true);
               instance.onLongPressStart = (_) => _play(held: true);
               instance.onLongPressEnd = (_) => _releaseHold();
               instance.onLongPressCancel = _releaseHold;
