@@ -116,7 +116,8 @@ if ($doWeb) {
     Write-Host "==> 同步前端静态文件..." -ForegroundColor Cyan
     $tarLocal = Join-Path $env:TEMP "fanpian-web-upload.tar.gz"
     if (Test-Path $tarLocal) { Remove-Item $tarLocal -Force }
-    & tar -czf "$tarLocal" --exclude="*.apk" -C "$localWebDir" .
+    # 官网可独立使用 Git 管理，仓库元数据和本地配置不能进入公开目录。
+    & tar -czf "$tarLocal" --exclude="*.apk" --exclude=".git" --exclude=".gitignore" --exclude=".env*" -C "$localWebDir" .
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $remoteTar = "$remoteSiteDir/.web-upload.tar.gz"
     try {
