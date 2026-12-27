@@ -1,4 +1,5 @@
-import 'package:flutter/services.dart';
+import 'cleanup_suggestions.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -18,8 +19,11 @@ class TypePanel extends StatefulWidget {
 
 class _TypePanelState extends State<TypePanel> {
   OrganizeController get ctrl => widget.controller;
-  late final _summary = const MethodChannel('cn.fanpian/types')
-      .invokeMapMethod<String, dynamic>('summary', {'album': ctrl.albumId});
+  late final _scope = suggestionScope(ctrl, DateTime.now());
+  late final _summary = typesChannel.invokeMapMethod<String, dynamic>(
+    'summary',
+    _scope,
+  );
   late int _limit = ctrl.roundLimit;
   late int _days = ctrl.days;
   late DateTime? _day = ctrl.selectedDay;
@@ -268,6 +272,62 @@ class _TypePanelState extends State<TypePanel> {
                             Expanded(child: t),
                           ],
                         ],
+                      ),
+                    ),
+                  ),
+                if (counts != null && counts['all'] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Material(
+                      borderRadius: BorderRadius.circular(16),
+                      color: context.isDark ? c.popover : c.paper2,
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => openSuggestions(
+                          context,
+                          ctrl,
+                          counts,
+                          _scope,
+                          _limit,
+                          widget.close,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 18,
+                                color: c.accentDeep,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '建议整理',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: c.ink,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  '旧截图、大视频等',
+                                  textAlign: TextAlign.right,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppText.sub(c),
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: c.ink3,
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),

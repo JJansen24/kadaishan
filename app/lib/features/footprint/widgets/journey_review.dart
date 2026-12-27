@@ -23,9 +23,11 @@ class JourneyReview extends StatefulWidget {
     required this.library,
     required this.deleted,
     required this.onCommit,
+    this.onReviewed,
   });
   final List<MediaItem> items;
   final String title;
+  final ValueChanged<String>? onReviewed;
   final PreviewLibrary library;
   final Set<String> deleted;
   final Future<int> Function(List<String>)? onCommit;
@@ -87,6 +89,7 @@ class _JourneyReviewState extends State<JourneyReview> {
         await FavoriteStore.addAll([item.id]);
       }
       if (!mounted) return;
+      widget.onReviewed?.call(item.id);
       _index++;
       _warm();
     } catch (_) {
@@ -168,7 +171,7 @@ class _JourneyReviewState extends State<JourneyReview> {
                           backgroundColor: c.glass,
                           foregroundColor: c.ink,
                         ),
-                        tooltip: '返回足迹详情',
+                        tooltip: widget.onReviewed == null ? '返回足迹详情' : '返回整理',
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.close_rounded),
                       ),
@@ -225,7 +228,11 @@ class _JourneyReviewState extends State<JourneyReview> {
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
-                                  _queue.isEmpty ? '这些回忆都在待删箱里' : '这一站，整理好了',
+                                  _queue.isEmpty
+                                      ? '这些回忆都在待删箱里'
+                                      : (widget.onReviewed == null
+                                            ? '这一站，整理好了'
+                                            : '这批整理好了'),
                                   style: TextStyle(
                                     fontSize: 22,
                                     color: c.ink,
@@ -233,11 +240,18 @@ class _JourneyReviewState extends State<JourneyReview> {
                                   ),
                                 ),
                                 const SizedBox(height: 8),
-                                Text('回到足迹，可以继续看其他地方。', style: AppText.sub(c)),
+                                Text(
+                                  widget.onReviewed == null
+                                      ? '回到足迹，可以继续看其他地方。'
+                                      : '待删项目可在首页待删箱里查看。',
+                                  style: AppText.sub(c),
+                                ),
                                 const SizedBox(height: 16),
                                 FilledButton(
                                   onPressed: () => Navigator.pop(context),
-                                  child: const Text('回到足迹'),
+                                  child: Text(
+                                    widget.onReviewed == null ? '回到足迹' : '返回整理',
+                                  ),
                                 ),
                               ],
                             ),

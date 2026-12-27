@@ -6,6 +6,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/similar_repository.dart';
+import 'photo_compare.dart';
 import '../../../data/repositories/trash_bin.dart';
 import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
@@ -179,17 +180,40 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
     if (mounted && _trash.revision != before) _syncTrash();
   }
 
-  Future<void> _deleteSelected([SimilarGroupView? group]) async {
-    final items = _selected(group == null ? _shown : [group]);
+  Future<void> _compare(SimilarGroupView group) async {
+    final snapshot = List<MediaItem>.of(group.items);
+    final keep = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => PhotoCompare(items: snapshot)),
+    );
+    if (!mounted ||
+        keep == null ||
+        !_groups.contains(group) ||
+        !group.items.any((i) => i.id == keep) ||
+        _trash.contains(keep)) {
+      return;
+    }
+    await _deleteSelected(group, keep);
+  }
+
+  Future<void> _deleteSelected([SimilarGroupView? group, String? keep]) async {
+    final items = keep == null
+        ? _selected(group == null ? _shown : [group])
+        : group!.items
+              .where((i) => i.id != keep && !_trash.contains(i.id))
+              .toList();
     if (items.isEmpty) return;
     final ok = await showAppConfirmDialog(
       context: context,
-      title: '清理 ${items.length} 张相似照片？',
-      message:
-          '约可释放 ${(_bytes(items) / (1 << 20)).toStringAsFixed(1)} MB\n它们会先进入待删箱，7 天内可还原',
+      title: keep == null
+          ? '清理 ${items.length} 张相似照片？'
+          : '只保留第 ${group!.items.indexWhere((i) => i.id == keep) + 1} 张？',
+      message: keep != null
+          ? '整组其余 ${items.length} 张都会移入待删箱，包括未勾选的照片。原件不会立即删除。'
+          : '约可释放 ${(_bytes(items) / (1 << 20)).toStringAsFixed(1)} MB\n它们会先进入待删箱，7 天内可还原',
       icon: Icons.auto_awesome_rounded,
       cancelLabel: '取消',
-      confirmLabel: '清理',
+      confirmLabel: keep == null ? '清理' : '移入待删箱',
       destructive: true,
     );
     if (!mounted || ok != true) return;
@@ -417,6 +441,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
           key: ValueKey(g.items.first.id),
           group: g,
           onPreview: (i) => _preview(g, i),
+          onCompare: () => _compare(g),
           onDelete: () => _deleteSelected(g),
           preview: _scanning,
           onToggle: (id) {
@@ -491,6 +516,7 @@ class _GroupCard extends StatelessWidget {
   const _GroupCard({
     super.key,
     required this.onPreview,
+    required this.onCompare,
     required this.onDelete,
     required this.group,
     required this.preview,
@@ -500,6 +526,7 @@ class _GroupCard extends StatelessWidget {
   });
 
   final ValueChanged<int> onPreview;
+  final VoidCallback onCompare;
   final VoidCallback onDelete;
   final SimilarGroupView group;
   final bool preview;
@@ -584,7 +611,17 @@ class _GroupCard extends StatelessWidget {
                       onTap: onIgnore,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  if (!ignored)
+                    TextButton(
+                      onPressed: onCompare,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(52, 42),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('对比'),
+                    )
+                  else
+                    const SizedBox(width: 8),
                   Expanded(
                     child: _Action(
                       destructive: group.selectedIds.isNotEmpty,

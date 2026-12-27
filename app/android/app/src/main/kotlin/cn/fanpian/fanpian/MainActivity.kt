@@ -72,7 +72,7 @@ class MainActivity : FlutterActivity() {
             try {
                 when(call.method) {
                     "summary" -> result.success(summary(call))
-                    "motion" -> result.success(readRound(call))
+                    "motion", "suggestion" -> result.success(readRound(call))
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) { result.error("filter",e.message,null) }
@@ -168,6 +168,9 @@ class MainActivity : FlutterActivity() {
     private fun summary(call:MethodCall): Map<String,Any> {
         val counts = mutableMapOf<String,Int>()
         val covers = mutableMapOf<String,Any>()
+        val excluded = call.argument<List<String>>("excluded").orEmpty().toHashSet()
+        val screenshotBefore = call.argument<Number>("screenshotBefore")?.toLong() ?: 0L
+        val recordingBefore = call.argument<Number>("recordingBefore")?.toLong() ?: 0L
         val album = call.argument<String>("album")
         val where = "media_type IN (1,3) AND _size > 0" + if(album==null) "" else " AND bucket_id = ?"
         contentResolver.query(MediaStore.Files.getContentUri("external"), columns + "bucket_display_name",
@@ -187,12 +190,20 @@ class MainActivity : FlutterActivity() {
                         else -> Unit
                     }
                 }
-                special(c)?.let { count(it) }
+                val kind = special(c)
+                kind?.let { count(it) }
+                if (c.getString(0) in excluded) continue
+                val taken = c.getLong(5).takeIf { it > 0 } ?: c.getLong(6) * 1000
+                if (taken > 0 && kind == "screenshot" && taken < screenshotBefore) count("oldScreens")
+                if (taken > 0 && kind == "recording" && taken < recordingBefore) count("oldRecordings")
+                if (c.getInt(1) == 3 && c.getLong(8) > largeVideoBytes) count("largeVideos")
             }
             if (!complete) counts["motion"] = -1
         }
         return mapOf("counts" to counts,"covers" to covers)
     }
+
+    private val largeVideoBytes = 200L * 1024 * 1024
 
     // 一次查询取回本轮所需的元数据。遇到已处理的项目只读 ID，不传回 Flutter。
     private fun readRound(call: MethodCall, onCount: ((Int) -> Unit)? = null): List<Map<String, Any?>> {
@@ -200,7 +211,8 @@ class MainActivity : FlutterActivity() {
         val excluded = call.argument<List<String>>("excluded").orEmpty().toHashSet()
         val ids = call.argument<List<String>>("ids").orEmpty()
         val filter = call.argument<String>("filter")
-        val specialized = filter in setOf("recording","gif","screenshot","selfie")
+        val suggestion = if (call.method == "suggestion") call.argument<String>("suggestion") else null
+        val specialized = filter in setOf("recording","gif","screenshot","selfie") || suggestion == "softPhotos"
         val clauses = mutableListOf(
             when (call.argument<String>("filter")) {
                 "photo", "screenshot", "selfie", "gif", "motion" -> "media_type = 1"
@@ -209,6 +221,10 @@ class MainActivity : FlutterActivity() {
             },
             "_size > 0"
         )
+        if (suggestion == "largeVideos") clauses.add("_size > $largeVideoBytes")
+        if (suggestion == "oldScreens" || suggestion == "oldRecordings") {
+            clauses.add("(datetaken > 0 OR date_added > 0)")
+        }
         val args = mutableListOf<String>()
         call.argument<String>("album")?.let {
             clauses.add("bucket_id = ?")
@@ -271,7 +287,9 @@ class MainActivity : FlutterActivity() {
                 if (wrapped && it.position >= start) break
                 val id = it.getString(0)
                 if (excluded.contains(id)) continue
-                if (specialized && special(it) != filter) continue
+                if (suggestion == "softPhotos") {
+                    if (special(it) in setOf("screenshot", "gif") || minOf(it.getInt(2),it.getInt(3)) < 480) continue
+                } else if (specialized && special(it) != filter) continue
                 if (filter == "motion" && !live(it)) continue
                 rows.add(row(it))
             }

@@ -17,6 +17,8 @@ import '../../../data/services/region_lookup.dart';
 import '../../../widgets/media_thumb.dart';
 import 'journey_timeline.dart';
 
+part 'trip_route_map.dart';
+
 /// 共享的地图瓦片磁盘缓存实例（将 webrd01~04 归一化到同一缓存键，上限严控 28MB，兼顾秒开与轻量占用）。
 MapCachingProvider? _sharedTileCache;
 final _cacheRevision = ValueNotifier<int>(0);
@@ -372,12 +374,13 @@ class _StreetTilesState extends State<_StreetTiles> {
 class _JourneyMapState extends State<JourneyMap>
     with SingleTickerProviderStateMixin {
   final MapController _mapCtrl = MapController();
-  late final AnimationController _geoFlyCtrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 440),
-  )
-    ..addListener(_onGeoFlyTick)
-    ..addStatusListener(_onGeoFlyStatus);
+  late final AnimationController _geoFlyCtrl =
+      AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 440),
+        )
+        ..addListener(_onGeoFlyTick)
+        ..addStatusListener(_onGeoFlyStatus);
   final ValueNotifier<bool> _flying = ValueNotifier<bool>(false);
   LatLng? _flyFromCenter, _flyToCenter;
   double _flyFromZoom = 4.5, _flyToZoom = 4.5;
@@ -913,7 +916,8 @@ class _JourneyMapState extends State<JourneyMap>
     } else {
       scopeTotal = region.items.length;
     }
-    final isSubset = clusterItems.isNotEmpty && clusterItems.length < scopeTotal;
+    final isSubset =
+        clusterItems.isNotEmpty && clusterItems.length < scopeTotal;
 
     openFootprintVisit(
       context,

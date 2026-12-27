@@ -123,6 +123,8 @@ class OrganizeController extends ChangeNotifier {
   final List<MediaItem> _favs = [];
   final _addedFavorites = <String>{};
   final Set<String> _seen = {};
+  // 建议整理是临时队列，不改写首页的进度或看过记录。
+  final Set<String> reviewedSuggestions = {};
 
   /// 是否跳过已看过的（默认开）
   bool skipSeen = true;

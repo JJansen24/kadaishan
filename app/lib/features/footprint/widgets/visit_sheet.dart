@@ -176,9 +176,7 @@ class _VisitSheetState extends State<_VisitSheet> {
     final region = widget.region;
     if (_place == _focusKey) {
       final spot = widget.focusLabel ?? widget.initialPlace ?? region.name;
-      return _local.length == 1
-          ? '在$spot的那一刻'
-          : '在$spot的 ${_local.length} 个瞬间';
+      return _local.length == 1 ? '在$spot的那一刻' : '在$spot的 ${_local.length} 个瞬间';
     }
     if (_place != null) {
       return _local.length == 1
@@ -256,7 +254,8 @@ class _VisitSheetState extends State<_VisitSheet> {
             Column(
               children: [
                 _header(context, compact),
-                if (hasPlaces) _placeStrip(context),
+                if (hasPlaces || (enabled && !compact))
+                  _placeStrip(context, hasPlaces),
                 Expanded(child: enabled ? _grid(bottom) : _empty(context)),
               ],
             ),
@@ -469,7 +468,7 @@ class _VisitSheetState extends State<_VisitSheet> {
     );
   }
 
-  Widget _placeStrip(BuildContext context) {
+  Widget _placeStrip(BuildContext context, bool hasPlaces) {
     final c = context.c;
     final stripKeys = <String?>[
       if (_hasFocus) _focusKey,
@@ -483,59 +482,84 @@ class _VisitSheetState extends State<_VisitSheet> {
         padding: const EdgeInsets.fromLTRB(16, 4, 10, 12),
         child: Row(
           children: [
-            for (final name in stripKeys)
-              Builder(
-                builder: (ctx) {
-                  final selected = name == _place;
-                  final label = name == _focusKey
-                      ? '当前点位 (${_focusList.length})'
-                      : (name ?? '全部');
-                  return Semantics(
-                    selected: selected,
-                    button: true,
-                    child: GestureDetector(
-                      onTap: () {
-                        _change(name, _filter);
-                        Scrollable.ensureVisible(
-                          ctx,
-                          alignment: .5,
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
-                        );
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        alignment: Alignment.center,
-                        margin: const EdgeInsets.only(right: 7),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? (context.isDark ? c.accent : c.ink)
-                              : c.popover,
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(
+            if (_shown.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.route_rounded, size: 17),
+                  label: const Text('旅程'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: c.accentDeep,
+                    side: BorderSide(color: c.accentDeep.withValues(alpha: .5)),
+                  ),
+                  onPressed: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => TripStories(
+                        region: widget.region,
+                        items: _shown,
+                        name: _place == _focusKey
+                            ? widget.region.name
+                            : _place ?? widget.region.name,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (hasPlaces)
+              for (final name in stripKeys)
+                Builder(
+                  builder: (ctx) {
+                    final selected = name == _place;
+                    final label = name == _focusKey
+                        ? '当前点位 (${_focusList.length})'
+                        : (name ?? '全部');
+                    return Semantics(
+                      selected: selected,
+                      button: true,
+                      child: GestureDetector(
+                        onTap: () {
+                          _change(name, _filter);
+                          Scrollable.ensureVisible(
+                            ctx,
+                            alignment: .5,
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                          );
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          alignment: Alignment.center,
+                          margin: const EdgeInsets.only(right: 7),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          decoration: BoxDecoration(
                             color: selected
                                 ? (context.isDark ? c.accent : c.ink)
-                                : c.glassLine,
+                                : c.popover,
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: selected
+                                  ? (context.isDark ? c.accent : c.ink)
+                                  : c.glassLine,
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          label,
-                          style: TextStyle(
-                            color: selected
-                                ? (context.isDark ? c.accentText : c.paper)
-                                : c.ink,
-                            fontSize: 14,
-                            fontWeight: selected
-                                ? FontWeight.w800
-                                : FontWeight.w500,
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: selected
+                                  ? (context.isDark ? c.accentText : c.paper)
+                                  : c.ink,
+                              fontSize: 14,
+                              fontWeight: selected
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                },
-              ),
+                    );
+                  },
+                ),
           ],
         ),
       ),

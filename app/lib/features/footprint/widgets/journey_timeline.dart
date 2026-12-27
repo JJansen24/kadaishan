@@ -15,6 +15,7 @@ import '../../albums/view/album_layout.dart';
 import '../../viewer/media_viewer_page.dart';
 import '../../viewer/preview_actions.dart';
 import 'journey_review.dart';
+import 'trip_stories.dart';
 
 part 'visit_sheet.dart';
 
