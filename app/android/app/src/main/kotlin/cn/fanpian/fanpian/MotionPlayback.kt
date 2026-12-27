@@ -51,12 +51,22 @@ internal class MotionPlayback(engine: FlutterEngine, private val photo: MotionPh
                         session.prepare()
                     }
                 }
-                "stop" -> {
+                "freeze", "resume" -> {
+                    val token = (call.arguments as Number).toLong()
+                    current?.setPaging(token, call.method == "freeze")
+                    result.success(null)
+                }
+                "stop", "discard" -> {
                     val token = (call.arguments as Number).toLong()
                     val s = current
                     if (s != null && s.token == token) {
-                        s.pauseAndStandby()
-                        scheduleIdleRelease()
+                        if (call.method == "discard") {
+                            // 已翻离的页面无需回到首帧，直接在工作线程释放。
+                            s.release()
+                        } else {
+                            s.pauseAndStandby()
+                            scheduleIdleRelease()
+                        }
                     }
                     result.success(null)
                 }
@@ -198,6 +208,23 @@ internal class MotionPlayback(engine: FlutterEngine, private val photo: MotionPh
                 applyVolume(p)
                 if (prepared) {
                     startInternal(p, newToken)
+                }
+            }
+        }
+
+        // 翻页只暂停，不归零、不解绑 Surface。取消手势时从当前帧继续。
+        fun setPaging(activeToken: Long, paging: Boolean) {
+            worker.post {
+                if (released || !wantPlay || token != activeToken || !prepared) return@post
+                val p = player ?: return@post
+                try {
+                    if (paging) {
+                        if (p.isPlaying) p.pause()
+                    } else if (!p.isPlaying) {
+                        p.start()
+                    }
+                } catch (_: Exception) {
+                    markFailed()
                 }
             }
         }

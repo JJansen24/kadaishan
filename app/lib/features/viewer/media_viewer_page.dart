@@ -34,6 +34,7 @@ class MediaViewerPage extends StatefulWidget {
     this.position,
     this.onZoom,
     this.showBottomBar = true,
+    this.paging = false,
     this.onChromeVisible,
   });
 
@@ -46,6 +47,7 @@ class MediaViewerPage extends StatefulWidget {
 
   /// 是否由本页自行渲染底部操作栏。在 [MediaPager] 中置 false，改由外层固定不动。
   final bool showBottomBar;
+  final bool paging;
 
   /// 通知外层分页器同步显隐固定底部操作栏（单击隐藏、放大或下拉退出时）。
   final ValueChanged<bool>? onChromeVisible;
@@ -246,6 +248,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     final showChrome = !_zoomed && _chromeVisible && !_dragging;
     return MotionPhotoView(
       fullscreen: true,
+      paging: widget.paging,
       item: widget.item,
       fit: BoxFit.contain,
       child: image,
@@ -648,6 +651,7 @@ class _MediaPagerState extends State<MediaPager> {
                   enabled: active,
                   child: MediaViewerPage(
                     item: item,
+                    paging: _paging,
                     position: position,
                     showBottomBar: false,
                     heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,

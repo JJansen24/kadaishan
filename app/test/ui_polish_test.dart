@@ -11,6 +11,7 @@ import 'package:fanpian/widgets/preview_anchor.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'package:fanpian/core/user_preferences.dart';
 import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/models/media_item.dart';
@@ -906,6 +907,94 @@ void main() {
     expect(initialState.mounted, isFalse);
     await tester.pump();
     expect(player.disposals, 1);
+  });
+
+  testWidgets('自动实况翻页冻结原帧，退回续播，手势期间不探测邻页或创建新播放器', (tester) async {
+    SharedPreferences.setMockInitialValues({'option.motionAutoplay': true});
+    final prefs = UserPreferences(await SharedPreferences.getInstance());
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const motion = MethodChannel('cn.fanpian/motion');
+    const live = MethodChannel('cn.fanpian/live');
+    final calls = <String>[];
+    int? token;
+    messenger.setMockMethodCallHandler(motion, (call) async {
+      calls.add('${call.method}:${call.arguments}');
+      return call.method == 'probe' ? true : null;
+    });
+    messenger.setMockMethodCallHandler(live, (call) async {
+      calls.add(call.method);
+      if (call.method == 'play') {
+        token = call.arguments['token'];
+        return 87;
+      }
+      expect(call.arguments, token);
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(motion, null);
+      messenger.setMockMethodCallHandler(live, null);
+      prefs.dispose();
+    });
+    final items = [_item('live-a'), _item('live-b')];
+    for (final item in items) {
+      thumbCache.put(item.id, 2048, _sampleJpg());
+    }
+    await tester.pumpWidget(
+      PreferenceScope(
+        notifier: prefs,
+        child: _wrap(MediaPager(items: items, initial: 0, heroPrefix: 'live')),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(calls, ['probe:live-a', 'warm:live-a', 'play']);
+    await messenger.handlePlatformMessage(
+      live.name,
+      live.codec.encodeMethodCall(MethodCall('frame', [token, 1440, 1080])),
+      null,
+    );
+    await tester.pump();
+    bool frozen() => tester.widget<Texture>(find.byType(Texture)).freeze;
+    expect(frozen(), isFalse);
+    Future<TestGesture> start() async {
+      final drag = await tester.startGesture(const Offset(690, 300));
+      await drag.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      await drag.moveBy(const Offset(-160, 0));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(frozen(), isTrue);
+      return drag;
+    }
+
+    final cancel = await start();
+    expect(calls.last, 'freeze');
+    await cancel.moveBy(const Offset(160, 0));
+    await cancel.up();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(frozen(), isFalse);
+    expect(calls.last, 'resume');
+    final finish = await start();
+    await finish.moveBy(const Offset(-360, 0));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(calls, [
+      'probe:live-a',
+      'warm:live-a',
+      'play',
+      'freeze',
+      'resume',
+      'freeze',
+    ]);
+    await finish.up();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 230));
+    expect(
+      calls,
+      containsAllInOrder(['discard', 'probe:live-b', 'warm:live-b', 'play']),
+    );
+    expect(calls.where((e) => e == 'play').length, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('实况照片全屏即刻探测预热，长按 250ms 内快速起播，离开页面自动释放预热', (tester) async {

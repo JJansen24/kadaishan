@@ -20,12 +20,14 @@ class MotionPhotoView extends StatefulWidget {
     required this.builder,
     this.fit = BoxFit.cover,
     this.fullscreen = false,
+    this.paging = false,
   });
 
   final MediaItem item;
   final Widget child;
   final BoxFit fit;
   final bool fullscreen;
+  final bool paging;
   final Widget Function(Widget photo, Widget badge) builder;
 
   @override
@@ -50,6 +52,11 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   int? _token;
   Timer? _timeout;
   Timer? _autoplay;
+  Timer? _settle;
+  bool _checked = false;
+  bool _frozen = false;
+  bool get _ready =>
+      _visible && _foreground && !widget.paging && _settle == null;
   bool _foreground = true;
   bool _started = false;
 
@@ -57,7 +64,6 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _check();
   }
 
   @override
@@ -69,10 +75,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     if (!_visible) {
       _stop(rebuild: false);
       _cool();
-    } else if (_available && widget.fullscreen && _foreground) {
-      _warm();
+    } else {
+      _prepareVisible();
     }
-    _scheduleAutoplay();
   }
 
   @override
@@ -81,8 +86,8 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     if (!_foreground) {
       _stop();
       _cool();
-    } else if (widget.fullscreen) {
-      _warm();
+    } else {
+      _prepareVisible();
     }
   }
 
@@ -95,13 +100,62 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
             widget.item.asset.modifiedDateSecond) {
       _stop(rebuild: false);
       _cool(oldWidget.item.id);
-      _check();
+      _run++;
+      _checked = _available = _started = false;
     }
+    if (widget.paging != oldWidget.paging) {
+      _settle?.cancel();
+      _settle = null;
+      if (widget.paging) {
+        _autoplay?.cancel();
+        _autoplay = null;
+        if (_token != null) {
+          if (_frame != null && _texture != null) {
+            _freeze(true);
+          } else {
+            // 首帧尚未到达，避免滑到一半突然把静图换成视频。
+            _stop(rebuild: false);
+            _started = false;
+          }
+        }
+      } else {
+        // 连续翻页不为途经的图片反复创建解码器。取消翻页则复用原纹理。
+        _settle = Timer(Duration(milliseconds: _frozen ? 0 : 85), () {
+          _settle = null;
+          if (mounted) _prepareVisible();
+        });
+      }
+    }
+    _prepareVisible();
+  }
+
+  void _freeze(bool frozen) {
+    final token = _token;
+    if (token == null || frozen == _frozen) return;
+    _frozen = frozen;
+    unawaited(
+      _live
+          .invokeMethod<void>(frozen ? 'freeze' : 'resume', token)
+          .catchError((_) {}),
+    );
+  }
+
+  void _prepareVisible() {
+    if (!_ready) return;
+    if (!_checked) {
+      _checked = true;
+      _check();
+      return;
+    }
+    if (!_available) return;
+    if (_frozen) _freeze(false);
+    if (widget.fullscreen) _warm();
+    _scheduleAutoplay();
   }
 
   void _warm({bool touch = false}) {
     // 原生端会回收闲置会话，触摸时幂等确认，已存在的播放器只续期。
-    if (!_available || !_visible || !_foreground || (_warmed && !touch)) return;
+    if (!_available || !_ready || _token != null || (_warmed && !touch)) return;
     _warmed = true;
     unawaited(
       _channel.invokeMethod<void>('warm', widget.item.id).catchError((_) {}),
@@ -159,8 +213,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   // 仅在大图停稳后播放一次。预加载、返回卡片和长按松手都不触发重播。
   void _scheduleAutoplay() {
     if (!widget.fullscreen ||
-        !_visible ||
-        !_foreground ||
+        !_ready ||
         !_available ||
         _started ||
         _autoplay != null ||
@@ -176,7 +229,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   Future<void> _play({required bool held}) async {
     _autoplay?.cancel();
     _autoplay = null;
-    if (!_available || !_visible || !_foreground) return;
+    if (!_available || !_ready) return;
     _started = true;
     if (_token != null && !held) {
       _stop();
@@ -234,6 +287,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     final token = _token;
     if (token == null) return;
     _timeout?.cancel();
+    final discard = _frozen || widget.paging;
+    if (discard) _warmed = false;
+    _frozen = false;
     _token = null;
     _texture = null;
     _frame = null;
@@ -244,7 +300,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       _live.setMethodCallHandler(null);
     }
     unawaited(
-      _live.invokeMethod<void>('stop', token).catchError((Object _) {}),
+      _live
+          .invokeMethod<void>(discard ? 'discard' : 'stop', token)
+          .catchError((Object _) {}),
     );
     if (rebuild && mounted) {
       setState(() {});
@@ -257,6 +315,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _settle?.cancel();
     _stop(rebuild: false);
     _cool();
     super.dispose();
@@ -275,7 +334,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
             ),
             (instance) {
               // 手指按下第 0ms 即静默预热解码器，按满 220ms 瞬间开动。
-              instance.onLongPressDown = (_) => _warm(touch: true);
+              instance.onLongPressDown = (_) {
+                if (_autoplay == null) _warm(touch: true);
+              };
               instance.onLongPressStart = (_) => _play(held: true);
               instance.onLongPressEnd = (_) => _releaseHold();
               instance.onLongPressCancel = _releaseHold;
@@ -314,13 +375,16 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
                   height: m.asset.orientatedHeight.clamp(1, 100000).toDouble(),
                   // 拍摄时防抖裁剪可能改变宽高比，保持原图边界且不拉伸。
                   child: frame.isEmpty
-                      ? Texture(textureId: _texture!)
+                      ? Texture(textureId: _texture!, freeze: widget.paging)
                       : FittedBox(
                           fit: BoxFit.cover,
                           clipBehavior: Clip.hardEdge,
                           child: SizedBox.fromSize(
                             size: frame,
-                            child: Texture(textureId: _texture!),
+                            child: Texture(
+                              textureId: _texture!,
+                              freeze: widget.paging,
+                            ),
                           ),
                         ),
                 ),
