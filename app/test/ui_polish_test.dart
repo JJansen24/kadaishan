@@ -140,6 +140,42 @@ void main() {
     }
   });
 
+  testWidgets('预览的实况标识和文件大小陆续到达时，右上角日期与胶囊保持原位', (tester) async {
+    const motion = MethodChannel('cn.fanpian/motion');
+    final result = Completer<bool>();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      motion,
+      (call) async => call.method == 'probe' ? result.future : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(motion, null));
+    final asset = _item('live-tag').asset;
+    thumbCache.put(asset.id, 2048, _sampleJpg());
+    Future<void> show(int? bytes) async {
+      await tester.pumpWidget(
+        _wrap(
+          MediaViewerPage(item: MediaItem.fromAsset(asset, sizeBytes: bytes)),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await show(null);
+    final tag = find.byType(MediaInfo);
+    final initial = tester.getRect(tag);
+    final text = find.descendant(of: tag, matching: find.byType(Text)).first;
+    final age = tester.getTopLeft(text);
+    result.complete(true);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('实况'), findsOneWidget);
+    expect(tester.getRect(tag), initial);
+    await show(123 << 20);
+    expect(tester.getRect(tag), initial);
+    expect(tester.getTopLeft(text), age);
+    expect(find.text('123.0 MB'), findsOneWidget);
+  });
+
   testWidgets('预览页日期标签支持单击显隐、双击放大自动隐藏及底部元信息弹窗', (tester) async {
     final item = _item('101');
     thumbCache.put(item.id, 2048, _sampleJpg());

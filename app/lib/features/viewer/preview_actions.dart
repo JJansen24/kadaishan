@@ -34,6 +34,8 @@ class MediaInfo extends StatefulWidget {
 }
 
 class _MediaInfoState extends State<MediaInfo> {
+  // 邻页视频封面切换到播放器时复用已读大小，缓存随媒体对象回收。
+  static final _sizes = Expando<int>();
   int? _size;
   MediaItem get item => widget.item;
   @override
@@ -45,17 +47,18 @@ class _MediaInfoState extends State<MediaInfo> {
   @override
   void didUpdateWidget(MediaInfo oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.id != item.id) _readSize();
+    if (!identical(oldWidget.item, item)) _readSize();
   }
 
   Future<void> _readSize() async {
-    _size = null;
-    if ((item.sizeBytes ?? 0) > 0) return;
-    final id = item.id;
-    final sizes = await MediaRepository().fileSizes([id]);
-    if (mounted && item.id == id && sizes[id] != null) {
-      setState(() => _size = sizes[id]);
-    }
+    final source = item;
+    _size = _sizes[source];
+    if ((source.sizeBytes ?? 0) > 0 || _size != null) return;
+    final sizes = await MediaRepository().fileSizes([source.id]);
+    final bytes = sizes[source.id];
+    if (bytes == null || bytes <= 0) return;
+    _sizes[source] = bytes;
+    if (mounted && identical(item, source)) setState(() => _size = bytes);
   }
 
   static String age(DateTime date) {
@@ -94,6 +97,12 @@ class _MediaInfoState extends State<MediaInfo> {
   Widget build(BuildContext context) {
     final d = item.createdAt;
     final bytes = _size ?? item.sizeBytes ?? 0;
+    const labelStyle = TextStyle(
+      color: Colors.white,
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      fontFeatures: AppText.tnum,
+    );
     return Material(
       color: Colors.black45,
       shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
@@ -105,13 +114,17 @@ class _MediaInfoState extends State<MediaInfo> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                [age(d), if (bytes > 0) formatBytes(bytes)].join('  '),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: AppText.tnum,
+              Text(age(d), style: labelStyle),
+              const SizedBox(width: 6),
+              // 文件大小晚于首帧返回时，只更新数字，不移动日期和箭头。
+              SizedBox(
+                width: MediaQuery.textScalerOf(context).scale(12.5) * 4.8,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    bytes > 0 ? formatBytes(bytes) : '—',
+                    style: labelStyle,
+                  ),
                 ),
               ),
               const SizedBox(width: 3),

@@ -320,7 +320,27 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                   duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOut,
                   child: Row(
-                    children: [badge, const Spacer(), MediaInfo(widget.item)],
+                    // 实况标识异步出现，不能改变右侧日期的纵向位置或可用宽度。
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: FittedBox(fit: BoxFit.scaleDown, child: badge),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Align(
+                          alignment: Alignment.topRight,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: MediaInfo(widget.item),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
