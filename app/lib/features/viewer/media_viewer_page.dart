@@ -32,6 +32,8 @@ class MediaViewerPage extends StatefulWidget {
     this.onKeep,
     this.position,
     this.onZoom,
+    this.showBottomBar = true,
+    this.onChromeVisible,
   });
 
   final MediaItem item;
@@ -40,6 +42,12 @@ class MediaViewerPage extends StatefulWidget {
   final VoidCallback? onKeep;
   final String? position;
   final ValueChanged<bool>? onZoom;
+
+  /// 是否由本页自行渲染底部操作栏。在 [MediaPager] 中置 false，改由外层固定不动。
+  final bool showBottomBar;
+
+  /// 通知外层分页器同步显隐固定底部操作栏（单击隐藏、放大或下拉退出时）。
+  final ValueChanged<bool>? onChromeVisible;
 
   @override
   State<MediaViewerPage> createState() => _MediaViewerPageState();
@@ -77,10 +85,21 @@ class _MediaViewerPageState extends State<MediaViewerPage>
         });
   }
 
+  bool _lastNotifiedChrome = true;
+
+  void _syncChromeVisible() {
+    final visible = !_zoomed && _chromeVisible && !_dragging;
+    if (visible != _lastNotifiedChrome) {
+      _lastNotifiedChrome = visible;
+      widget.onChromeVisible?.call(visible);
+    }
+  }
+
   void _handleTransform() {
     final zoomed = _tc.value.getMaxScaleOnAxis() > 1.05;
     if (zoomed != _zoomed && mounted) {
       setState(() => _zoomed = zoomed);
+      _syncChromeVisible();
     }
     widget.onZoom?.call(zoomed);
   }
@@ -88,6 +107,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   void _handleSingleTap() {
     if (_zoomed) return;
     setState(() => _chromeVisible = !_chromeVisible);
+    _syncChromeVisible();
   }
 
   int? _target;
@@ -245,38 +265,42 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                   maxScale: 4,
                   child: PullToClose(
                     enabled: !_zoomed,
-                    onDragging: (value) => setState(() => _dragging = value),
+                    onDragging: (value) {
+                      setState(() => _dragging = value);
+                      _syncChromeVisible();
+                    },
                     child: photo,
                   ),
                 ),
               ),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: IgnorePointer(
-                child: AnimatedOpacity(
-                  opacity: showChrome ? 1 : 0,
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOut,
-                  child: Container(
-                    height: safePadding.bottom + 132,
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0x00000000),
-                          Color(0x52000000),
-                          Color(0xA8000000),
-                        ],
+            if (widget.showBottomBar)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: showChrome ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    child: Container(
+                      height: safePadding.bottom + 132,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0x00000000),
+                            Color(0x52000000),
+                            Color(0xA8000000),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
             Positioned(
               left: infoHorizontal,
               right: infoHorizontal,
@@ -293,39 +317,40 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                 ),
               ),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: safePadding.bottom + 14,
-              child: IgnorePointer(
-                ignoring: !showChrome,
-                child: AnimatedOpacity(
-                  opacity: showChrome ? 1 : 0,
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOut,
-                  child: Column(
-                    children: [
-                      if (widget.position != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Text(
-                            widget.position!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontFeatures: AppText.tnum,
+            if (widget.showBottomBar)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: safePadding.bottom + 14,
+                child: IgnorePointer(
+                  ignoring: !showChrome,
+                  child: AnimatedOpacity(
+                    opacity: showChrome ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    child: Column(
+                      children: [
+                        if (widget.position != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text(
+                              widget.position!,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontFeatures: AppText.tnum,
+                              ),
                             ),
                           ),
+                        PreviewActions(
+                          item: widget.item,
+                          onDelete: widget.onDelete,
+                          onKeep: widget.onKeep,
                         ),
-                      PreviewActions(
-                        item: widget.item,
-                        onDelete: widget.onDelete,
-                        onKeep: widget.onKeep,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -363,6 +388,10 @@ class _MediaPagerState extends State<MediaPager> {
   bool _zoomed = false;
   bool _scrubbing = false;
   bool _paging = false;
+  bool _chromeVisible = true;
+  bool _videoHasTransport = false;
+  bool _scrubPreviewing = false;
+  VoidCallback? _pauseActiveVideo;
   int? _prefetchSize;
 
   @override
@@ -420,67 +449,190 @@ class _MediaPagerState extends State<MediaPager> {
   }
 
   @override
-  Widget build(BuildContext context) => NotificationListener<ScrollNotification>(
-    onNotification: _handleScroll,
-    child: PageView.builder(
-      controller: _pages,
-      scrollDirection: Axis.horizontal,
-      itemCount: widget.items.length,
-      physics: (_zoomed || _scrubbing)
-          ? const NeverScrollableScrollPhysics()
-          : null,
-      onPageChanged: (i) {
-        setState(() {
-          _index = i;
-          _zoomed = false;
-          _scrubbing = false;
-        });
-        final size = _prefetchSize;
-        if (size != null) _prefetchNeighbors(size);
-        widget.onChanged?.call(i);
-      },
-      itemBuilder: (context, i) {
-        final item = widget.items[i];
-        final active = i == _index;
-        final position = '${i + 1} / ${widget.total ?? widget.items.length}';
-        if (item.isVideo) {
-          // 邻页采用与 VideoViewerPage 同构的轻量封面（零位移、零播放器实例）；
-          // 翻页动画完全落稳后才初始化播放器，杜绝滑页卡顿与画面跳动。
-          return active
-              ? VideoViewerPage(
-                  key: ValueKey('v-${item.id}'),
-                  item: item,
-                  position: position,
-                  readyToPlay: !_paging,
-                  onScrubbing: (v) {
-                    if (mounted && _index == i && _scrubbing != v) {
-                      setState(() => _scrubbing = v);
-                    }
-                  },
-                )
-              : VideoSlidePreview(
-                  key: ValueKey('vs-${item.id}'),
-                  item: item,
-                  position: position,
+  Widget build(BuildContext context) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final hasItems = widget.items.isNotEmpty;
+    final clampedIndex = hasItems
+        ? _index.clamp(0, widget.items.length - 1)
+        : 0;
+    final currentItem = hasItems ? widget.items[clampedIndex] : null;
+    final total = widget.total ?? widget.items.length;
+    final positionText = '${clampedIndex + 1} / $total';
+    final bg = ModalRoute.of(context) is PreviewRoute
+        ? Colors.transparent
+        : Colors.black;
+
+    return Scaffold(
+      backgroundColor: bg,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          NotificationListener<ScrollNotification>(
+            onNotification: _handleScroll,
+            child: PageView.builder(
+              controller: _pages,
+              scrollDirection: Axis.horizontal,
+              itemCount: widget.items.length,
+              physics: (_zoomed || _scrubbing)
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
+              onPageChanged: (i) {
+                setState(() {
+                  _index = i;
+                  _zoomed = false;
+                  _scrubbing = false;
+                  _chromeVisible = true;
+                  _videoHasTransport = false;
+                  _scrubPreviewing = false;
+                  _pauseActiveVideo = null;
+                });
+                final size = _prefetchSize;
+                if (size != null) _prefetchNeighbors(size);
+                widget.onChanged?.call(i);
+              },
+              itemBuilder: (context, i) {
+                final item = widget.items[i];
+                final active = i == _index;
+                final position = '${i + 1} / $total';
+                if (item.isVideo) {
+                  // 邻页采用与 VideoViewerPage 同构的轻量封面（零位移、零播放器实例）；
+                  // 底部操作栏由外层 MediaPager 固定不动，只有中间内容在滑动。
+                  return active
+                      ? VideoViewerPage(
+                          key: ValueKey('v-${item.id}'),
+                          item: item,
+                          position: position,
+                          readyToPlay: !_paging,
+                          showBottomBar: false,
+                          onChromeVisible: (v) {
+                            if (mounted && _index == i && _chromeVisible != v) {
+                              setState(() => _chromeVisible = v);
+                            }
+                          },
+                          onHasTransport: (v) {
+                            if (mounted &&
+                                _index == i &&
+                                _videoHasTransport != v) {
+                              setState(() => _videoHasTransport = v);
+                            }
+                          },
+                          onScrubbing: (v) {
+                            if (mounted && _index == i && _scrubbing != v) {
+                              setState(() => _scrubbing = v);
+                            }
+                          },
+                          onScrubPreviewing: (v) {
+                            if (mounted &&
+                                _index == i &&
+                                _scrubPreviewing != v) {
+                              setState(() => _scrubPreviewing = v);
+                            }
+                          },
+                          onBindPause: (fn) {
+                            if (_index == i) _pauseActiveVideo = fn;
+                          },
+                        )
+                      : VideoSlidePreview(
+                          key: ValueKey('vs-${item.id}'),
+                          item: item,
+                          position: position,
+                          showBottomBar: false,
+                        );
+                }
+                return TickerMode(
+                  key: ValueKey('p-${item.id}'),
+                  enabled: active,
+                  child: MediaViewerPage(
+                    item: item,
+                    position: position,
+                    showBottomBar: false,
+                    heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
+                    onChromeVisible: (v) {
+                      if (mounted && _index == i && _chromeVisible != v) {
+                        setState(() => _chromeVisible = v);
+                      }
+                    },
+                    onZoom: (v) {
+                      if (mounted && _index == i && _zoomed != v) {
+                        setState(() => _zoomed = v);
+                      }
+                    },
+                  ),
                 );
-        }
-        return TickerMode(
-          key: ValueKey('p-${item.id}'),
-          enabled: active,
-          child: MediaViewerPage(
-            item: item,
-            position: position,
-            heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
-            onZoom: (v) {
-              if (mounted && _index == i && _zoomed != v) {
-                setState(() => _zoomed = v);
-              }
-            },
+              },
+            ),
           ),
-        );
-      },
-    ),
-  );
+          // 固定不动的底部柔黑托底与操作胶囊：左右切换媒体时纹丝不动，仅中间内容滑动。
+          // 渐变仅覆盖固定底栏自身高度，绝不蒙灰位于其上方的视频纯白播控条。
+          if (currentItem != null) ...[
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _chromeVisible ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: Container(
+                    height: safeBottom + 86,
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x00000000),
+                          Color(0x52000000),
+                          Color(0xA8000000),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: safeBottom + 14,
+              child: IgnorePointer(
+                ignoring: !_chromeVisible,
+                child: AnimatedOpacity(
+                  opacity: _chromeVisible ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!_videoHasTransport)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            positionText,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontFeatures: AppText.tnum,
+                            ),
+                          ),
+                        ),
+                      AnimatedOpacity(
+                        opacity: _scrubPreviewing ? 0.35 : 1,
+                        duration: const Duration(milliseconds: 140),
+                        child: PreviewActions(
+                          item: currentItem,
+                          beforeShare: () => _pauseActiveVideo?.call(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 /// 打开查看器。任何列表里点图片都走这里，保证交互一致。

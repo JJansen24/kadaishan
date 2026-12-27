@@ -500,13 +500,33 @@ class PreviewActions extends StatefulWidget {
 }
 
 class _PreviewActionsState extends State<PreviewActions> {
+  Set<String>? _favIds;
   bool _favorite = false, _busy = false;
   @override
   void initState() {
     super.initState();
-    FavoriteStore.load().then((ids) {
-      if (mounted) setState(() => _favorite = ids.contains(widget.item.id));
-    });
+    _syncFavorite();
+  }
+
+  @override
+  void didUpdateWidget(PreviewActions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.id != widget.item.id) {
+      final cached = _favIds;
+      if (cached != null) {
+        _favorite = cached.contains(widget.item.id);
+      } else {
+        _syncFavorite();
+      }
+    }
+  }
+
+  Future<void> _syncFavorite() async {
+    final ids = await FavoriteStore.load();
+    if (!mounted) return;
+    _favIds = Set<String>.of(ids);
+    final fav = _favIds!.contains(widget.item.id);
+    if (fav != _favorite) setState(() => _favorite = fav);
   }
 
   Future<void> _run(Future<void> Function() task) async {
@@ -582,12 +602,17 @@ class _PreviewActionsState extends State<PreviewActions> {
                   ? Icons.favorite_rounded
                   : Icons.favorite_border_rounded,
               () => _run(() async {
+                final id = item.id;
                 if (_favorite) {
-                  await FavoriteStore.remove([item.id]);
+                  await FavoriteStore.remove([id]);
+                  _favIds?.remove(id);
                 } else {
-                  await FavoriteStore.addAll([item.id]);
+                  await FavoriteStore.addAll([id]);
+                  _favIds?.add(id);
                 }
-                if (mounted) setState(() => _favorite = !_favorite);
+                if (mounted && widget.item.id == id) {
+                  setState(() => _favorite = !_favorite);
+                }
               }),
               color: _favorite ? context.c.favorite : Colors.white,
             ),

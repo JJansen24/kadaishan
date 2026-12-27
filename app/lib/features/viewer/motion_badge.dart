@@ -1,11 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/user_preferences.dart';
 import '../../data/models/media_item.dart';
 import '../../widgets/app_toast.dart';
+
+/// 实况长按触发时长（220ms，对标系统相册 Live Photo 手感，避免默认 500ms 迟滞感）。
+const Duration kMotionLongPressDuration = Duration(milliseconds: 220);
 
 /// 保持静态照片、缩放和上层操作栏原位，首帧到达后才覆盖动态画面。
 class MotionPhotoView extends StatefulWidget {
@@ -39,6 +43,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   int _run = 0;
   bool _available = false;
   bool _visible = false;
+  bool _warmed = false;
   Size? _frame;
   bool _held = false;
   int? _texture;
@@ -61,14 +66,22 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     _visible =
         TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
-    if (!_visible) _stop(rebuild: false);
+    if (!_visible) {
+      _stop(rebuild: false);
+      _cool();
+    } else if (_available && widget.fullscreen && _foreground) {
+      _warm();
+    }
     _scheduleAutoplay();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (!_foreground) _stop();
+    if (!_foreground) {
+      _stop();
+      _cool();
+    }
   }
 
   @override
@@ -79,8 +92,27 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
         oldWidget.item.asset.modifiedDateSecond !=
             widget.item.asset.modifiedDateSecond) {
       _stop(rebuild: false);
+      _cool(oldWidget.item.id);
       _check();
     }
+  }
+
+  void _warm() {
+    if (!_available || !_visible || !_foreground || _warmed) return;
+    _warmed = true;
+    unawaited(
+      _channel.invokeMethod<void>('warm', widget.item.id).catchError((_) {}),
+    );
+  }
+
+  void _cool([String? id]) {
+    if (!_warmed) return;
+    _warmed = false;
+    unawaited(
+      _channel
+          .invokeMethod<void>('cool', id ?? widget.item.id)
+          .catchError((_) {}),
+    );
   }
 
   Future<void> _check() async {
@@ -89,14 +121,22 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     final key = '${m.id}:${m.asset.modifiedDateSecond}:${m.sizeBytes}';
     _started = false;
     _available = false;
+    _warmed = false;
     if (m.isVideo) return;
     if (_cache.containsKey(key)) {
       _available = _cache[key]!;
+      if (_available && widget.fullscreen && _visible && _foreground) {
+        _warm();
+      }
       _scheduleAutoplay();
       return;
     }
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    if (!mounted || run != _run) return;
+    // 全屏预览立即探测，避免点开大图立刻长按时还在空等 200ms；
+    // 卡片堆叠页保留短暂防抖，快速连滑时不浪费 IO。
+    if (!widget.fullscreen) {
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      if (!mounted || run != _run) return;
+    }
     try {
       final found = await _channel.invokeMethod<bool>('probe', m.id);
       if (found == null) return;
@@ -104,6 +144,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       _cache[key] = found;
       if (!mounted || run != _run || !found) return;
       setState(() => _available = true);
+      if (widget.fullscreen && _visible && _foreground) _warm();
       _scheduleAutoplay();
     } on PlatformException {
       return;
@@ -124,7 +165,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       return;
     }
     _autoplay = Timer(
-      const Duration(milliseconds: 300),
+      const Duration(milliseconds: 220),
       () => _play(held: false),
     );
   }
@@ -138,9 +179,13 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       _stop();
       return;
     }
+    if (held && Preference.haptics.read(context)) {
+      HapticFeedback.selectionClick();
+    }
     _active?._stop();
     _active = this;
     _held = held;
+    _warmed = true;
     final token = ++_serial;
     setState(() => _token = token);
     _live.setMethodCallHandler((call) async {
@@ -190,6 +235,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     _texture = null;
     _frame = null;
     _held = false;
+    if (failed) _warmed = false;
     if (_active == this) {
       _active = null;
       _live.setMethodCallHandler(null);
@@ -209,7 +255,38 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stop(rebuild: false);
+    _cool();
     super.dispose();
+  }
+
+  Map<Type, GestureRecognizerFactory> _longPressGestures({
+    bool includeTap = false,
+  }) {
+    if (!_available) return const {};
+    return <Type, GestureRecognizerFactory>{
+      LongPressGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+            () => LongPressGestureRecognizer(
+              duration: kMotionLongPressDuration,
+              debugOwner: this,
+            ),
+            (instance) {
+              // 手指按下第 0ms 即静默预热解码器，按满 220ms 瞬间开动。
+              instance.onLongPressDown = (_) => _warm();
+              instance.onLongPressStart = (_) => _play(held: true);
+              instance.onLongPressEnd = (_) => _releaseHold();
+              instance.onLongPressCancel = _releaseHold;
+            },
+          ),
+      if (includeTap)
+        TapGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              () => TapGestureRecognizer(debugOwner: this),
+              (instance) {
+                instance.onTap = () => _play(held: false);
+              },
+            ),
+    };
   }
 
   @override
@@ -217,11 +294,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     final m = widget.item;
     final frame = _frame;
     final playing = frame != null && _texture != null;
-    final photo = GestureDetector(
+    final photo = RawGestureDetector(
       behavior: HitTestBehavior.opaque,
-      onLongPressStart: _available ? (_) => _play(held: true) : null,
-      onLongPressEnd: _available ? (_) => _releaseHold() : null,
-      onLongPressCancel: _available ? _releaseHold : null,
+      gestures: _longPressGestures(),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -256,12 +331,9 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
         : Semantics(
             button: true,
             label: _token == null ? '播放实况照片' : '停止播放实况',
-            child: GestureDetector(
+            child: RawGestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => _play(held: false),
-              onLongPressStart: (_) => _play(held: true),
-              onLongPressEnd: (_) => _releaseHold(),
-              onLongPressCancel: _releaseHold,
+              gestures: _longPressGestures(includeTap: true),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 11,

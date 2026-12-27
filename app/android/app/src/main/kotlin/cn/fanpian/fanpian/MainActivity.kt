@@ -34,14 +34,25 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "cn.fanpian/motion",
             io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
         ).setMethodCallHandler { call, result ->
-            if (call.method != "probe") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            try {
-                result.success(motion.read(call.arguments as String))
-            } catch (_: Exception) {
-                result.success(null)
+            when (call.method) {
+                "probe" -> {
+                    try {
+                        result.success(motion.read(call.arguments as String))
+                    } catch (_: Exception) {
+                        result.success(null)
+                    }
+                }
+                "warm" -> {
+                    val id = call.arguments as? String
+                    if (id != null) runOnUiThread { playback?.warm(id) }
+                    result.success(null)
+                }
+                "cool" -> {
+                    val id = call.arguments as? String
+                    runOnUiThread { playback?.cool(id) }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
         }
         // 专项整理独立于首页、实况和足迹的读取队列。

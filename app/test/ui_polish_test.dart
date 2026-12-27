@@ -689,7 +689,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
 
-    // 记录图片页底部操作胶囊的垂直坐标
+    // 记录图片页底部操作胶囊的完整坐标矩形
     final photoActionsRect = tester.getRect(find.byType(PreviewActions));
 
     // 向左慢拖约 30%（未过中线）：先跨过 touchSlop 认领横向手势，再拖出右侧邻页 VideoSlidePreview
@@ -698,6 +698,14 @@ void main() {
     await tester.pump();
     await gesture.moveBy(const Offset(-100, 0));
     await tester.pump();
+
+    // 滑动中途：底部操作栏唯一且横向/纵向坐标 0px 纹丝不动，只有中间媒体在滑动
+    expect(find.byType(PreviewActions), findsOneWidget);
+    final midDragActionsRect = tester.getRect(find.byType(PreviewActions));
+    expect(midDragActionsRect.left, closeTo(photoActionsRect.left, 0.5));
+    expect(midDragActionsRect.right, closeTo(photoActionsRect.right, 0.5));
+    expect(midDragActionsRect.top, closeTo(photoActionsRect.top, 0.5));
+    expect(midDragActionsRect.bottom, closeTo(photoActionsRect.bottom, 0.5));
 
     expect(find.byType(VideoSlidePreview), findsOneWidget);
     expect(find.byType(VideoViewerPage), findsNothing);
@@ -733,8 +741,62 @@ void main() {
     expect(activeFrame.center.dy, closeTo(slideFrame.center.dy, 0.5));
 
     // 图片页 -> 视频页：底部操作胶囊位置 0px 跳变
+    expect(videoActionsRect.left, closeTo(photoActionsRect.left, 0.5));
     expect(videoActionsRect.bottom, closeTo(photoActionsRect.bottom, 0.5));
     expect(videoActionsRect.top, closeTo(photoActionsRect.top, 0.5));
+  });
+
+  testWidgets('实况照片全屏即刻探测预热，长按 250ms 内快速起播，离开页面自动释放预热', (
+    tester,
+  ) async {
+    const motionChannel = MethodChannel('cn.fanpian/motion');
+    const liveChannel = MethodChannel('cn.fanpian/live');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final motionMethods = <String>[];
+    final liveMethods = <String>[];
+
+    messenger.setMockMethodCallHandler(motionChannel, (call) async {
+      motionMethods.add(call.method);
+      if (call.method == 'probe') return true;
+      return null;
+    });
+    messenger.setMockMethodCallHandler(liveChannel, (call) async {
+      liveMethods.add(call.method);
+      if (call.method == 'play') return 77;
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(motionChannel, null);
+      messenger.setMockMethodCallHandler(liveChannel, null);
+      thumbCache.clear();
+    });
+
+    final item = _item('motion_fast_99', title: 'MVIMG_0099.JPG');
+    thumbCache.put(item.id, 2048, _sampleJpg());
+
+    await tester.pumpWidget(_wrap(MediaViewerPage(item: item)));
+    // 全屏无需苦等 200ms 才 probe，首帧微任务即可发现实况并自动发出 warm 预热
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('实况'), findsOneWidget);
+    expect(motionMethods, containsAllInOrder(['probe', 'warm']));
+
+    // 手指长按仅 250ms（旧版 500ms 根本不会触发）即迅速起播
+    final center = tester.getCenter(find.byType(InteractiveViewer));
+    final hold = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    expect(liveMethods, ['play']);
+
+    await hold.up();
+    await tester.pump();
+    expect(liveMethods, ['play', 'stop']);
+
+    // 卸载页面后自动释放预热解码器
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(motionMethods.last, 'cool');
   });
 }
 

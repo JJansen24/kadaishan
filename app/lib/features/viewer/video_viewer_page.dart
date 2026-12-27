@@ -23,6 +23,11 @@ class VideoViewerPage extends StatefulWidget {
     this.position,
     this.onScrubbing,
     this.readyToPlay = true,
+    this.showBottomBar = true,
+    this.onChromeVisible,
+    this.onHasTransport,
+    this.onScrubPreviewing,
+    this.onBindPause,
   });
   final MediaItem item;
   final String? position;
@@ -35,13 +40,28 @@ class VideoViewerPage extends StatefulWidget {
   /// 待翻页落稳后再初始化，避免在横向滑动动画中途抢占主线程造成掉帧。
   final bool readyToPlay;
 
+  /// 是否由本页自行渲染底部操作栏。在 [MediaPager] 中置 false，改由外层固定不动。
+  final bool showBottomBar;
+
+  /// 通知外层分页器同步显隐固定底部操作栏（例如下拉退出时）。
+  final ValueChanged<bool>? onChromeVisible;
+
+  /// 通知外层分页器当前视频播控条是否已就绪（播控条已内嵌页码，避免双份页码重叠）。
+  final ValueChanged<bool>? onHasTransport;
+
+  /// 通知外层分页器是否正在拖动进度条预览，用于柔和压暗底部固定操作栏。
+  final ValueChanged<bool>? onScrubPreviewing;
+
+  /// 供外层固定操作栏在分享等动作前暂停当前视频。
+  final ValueChanged<VoidCallback?>? onBindPause;
+
   @override
   State<VideoViewerPage> createState() => _VideoViewerPageState();
 }
 
 /// 分页器中非当前页的视频轻量封面：
-/// 与 [VideoViewerPage] 共享完全一致的全屏居中几何舞台与底栏定位，
-/// 但不创建任何播放器实例，保证左右滑动进入视频页时画面与底栏 0px 跳变。
+/// 与 [VideoViewerPage] 共享完全一致的全屏居中几何舞台，
+/// 但不创建任何播放器实例，保证左右滑动进入视频页时画面 0px 跳变。
 class VideoSlidePreview extends StatelessWidget {
   const VideoSlidePreview({
     super.key,
@@ -49,11 +69,13 @@ class VideoSlidePreview extends StatelessWidget {
     this.position,
     this.onDelete,
     this.onKeep,
+    this.showBottomBar = true,
   });
 
   final MediaItem item;
   final String? position;
   final VoidCallback? onDelete, onKeep;
+  final bool showBottomBar;
 
   @override
   Widget build(BuildContext context) {
@@ -100,49 +122,55 @@ class VideoSlidePreview extends StatelessWidget {
               ),
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              child: Container(
-                height: safeBottom + 132,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0x00000000),
-                      Color(0x52000000),
-                      Color(0xA8000000),
-                    ],
+          if (showBottomBar) ...[
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: Container(
+                  height: safeBottom + 132,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x00000000),
+                        Color(0x52000000),
+                        Color(0xA8000000),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: safeBottom + 14,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (position != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      position!,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontFeatures: AppText.tnum,
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: safeBottom + 14,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (position != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        position!,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontFeatures: AppText.tnum,
+                        ),
                       ),
                     ),
+                  PreviewActions(
+                    item: item,
+                    onDelete: onDelete,
+                    onKeep: onKeep,
                   ),
-                PreviewActions(item: item, onDelete: onDelete, onKeep: onKeep),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -213,8 +241,21 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   bool _surfaceReady = false;
   bool _showSpinner = false;
   bool _openingStarted = false;
+  bool _reportedTransport = false;
   int _generation = 0;
   Timer? _spinnerTimer;
+
+  void _notifyTransport(bool hasTransport) {
+    if (_reportedTransport == hasTransport) return;
+    _reportedTransport = hasTransport;
+    widget.onHasTransport?.call(hasTransport);
+  }
+
+  void _setDragging(bool dragging) {
+    if (_dragging == dragging) return;
+    setState(() => _dragging = dragging);
+    widget.onChromeVisible?.call(!dragging);
+  }
 
   void _setScrubbing(bool active) {
     if (_scrubbing == active) return;
@@ -225,12 +266,14 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   void _setScrubPreviewing(bool active) {
     if (_scrubPreviewing == active) return;
     setState(() => _scrubPreviewing = active);
+    widget.onScrubPreviewing?.call(active);
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.onBindPause?.call(() => _player?.pause());
     if (widget.readyToPlay) {
       _open();
     }
@@ -298,6 +341,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
       _spinnerTimer?.cancel();
       _showSpinner = false;
       setState(() {});
+      _notifyTransport(!player.value.hasError);
       if (mounted &&
           _foreground &&
           Preference.videoAutoplay.read(context) &&
@@ -317,6 +361,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
       _showSpinner = false;
       final failed = _player;
       _player = null;
+      _notifyTransport(false);
       setState(() => _failed = true);
       await failed?.dispose();
     }
@@ -333,6 +378,19 @@ class _VideoViewerPageState extends State<VideoViewerPage>
   void dispose() {
     _spinnerTimer?.cancel();
     _spinnerTimer = null;
+    widget.onBindPause?.call(null);
+    if (_reportedTransport) {
+      _reportedTransport = false;
+      widget.onHasTransport?.call(false);
+    }
+    if (_scrubPreviewing) {
+      _scrubPreviewing = false;
+      widget.onScrubPreviewing?.call(false);
+    }
+    if (_dragging) {
+      _dragging = false;
+      widget.onChromeVisible?.call(true);
+    }
     if (_scrubbing) {
       _scrubbing = false;
       widget.onScrubbing?.call(false);
@@ -365,7 +423,7 @@ class _VideoViewerPageState extends State<VideoViewerPage>
 
   // 角标和画面共用同一个内容矩形，横屏和竖屏都不把黑边算进去。
   Widget _frame(double ratio, Widget content) => PullToClose(
-    onDragging: (dragging) => setState(() => _dragging = dragging),
+    onDragging: _setDragging,
     child: _VideoStageFrame(
       item: widget.item,
       ratio: ratio,
@@ -390,6 +448,50 @@ class _VideoViewerPageState extends State<VideoViewerPage>
     required VideoPlayerController? readyPlayer,
   }) {
     final hasTransport = readyPlayer != null;
+    if (!widget.showBottomBar) {
+      if (!hasTransport) return const SizedBox.shrink();
+      // 外层 MediaPager 固定渲染底部操作栏（高度 58dp，位于 safeBottom + 14），
+      // 播控条自带柔和托底渐变紧贴于固定操作栏正上方 6dp 处悬浮，互不挤压也不被蒙灰。
+      return Stack(
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: safeBottom + 72,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _dragging ? 0 : 1,
+                duration: const Duration(milliseconds: 150),
+                child: Container(
+                  height: 132,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x00000000), Color(0x5E000000)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: safeBottom + 78,
+            child: _controls(
+              _Transport(
+                player: readyPlayer,
+                positionLabel: widget.position,
+                onToggle: () => _toggle(readyPlayer),
+                onScrubbing: _setScrubbing,
+                onPreviewing: _setScrubPreviewing,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Stack(
       children: [
         // 仅作视觉托底的底部柔黑渐变，不阻挡上方画面点击与下拉退出。
