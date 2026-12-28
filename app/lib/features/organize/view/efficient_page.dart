@@ -16,6 +16,7 @@ import '../../trash/view/trash_bin_page.dart';
 import '../../viewer/preview_actions.dart';
 import '../organize_controller.dart';
 import '../../../data/services/smart_review.dart';
+import '../../../data/services/cleanup_plan.dart';
 import 'smart_panel.dart';
 import 'review_grid.dart';
 
@@ -135,6 +136,86 @@ class _EfficientPageState extends State<EfficientPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _startGoal(CleanupGoal goal) async {
+    final data = _data!;
+    MatchResult? copies;
+    if (goal == CleanupGoal.space && data.candidates.isNotEmpty) {
+      final check = await showModalBottomSheet<bool>(
+        context: context,
+        shape: context.c.sheetShape(26),
+        builder: (ctx) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('想腾出 1 GB 空间？', style: AppText.h1Small(ctx.c)),
+                const SizedBox(height: 10),
+                Text(
+                  '可以先挑大文件、旧截图和录屏。也可以在本机核对重复文件，只列出内容一致的多余副本。视频较多时核对会久一些。',
+                  style: AppText.sub(ctx.c),
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('直接挑选'),
+                ),
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('先核对重复文件'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (!mounted || check == null) return;
+      if (check) {
+        copies = await showModalBottomSheet<MatchResult>(
+          context: context,
+          shape: context.c.sheetShape(26),
+          builder: (_) => _ScanSheet(data: data, duplicate: true),
+        );
+        if (!mounted || copies == null) return;
+      }
+    }
+    final plan = CleanupPlan(goal, data, now: DateTime.now(), copies: copies);
+    if (plan.entries.isEmpty) {
+      showAppToast(
+        context,
+        goal == CleanupGoal.recent
+            ? '最近 30 天新增的内容都整理好了'
+            : '暂时没有合适的项目，收藏和保护相簿已跳过',
+      );
+      return;
+    }
+    if (goal == CleanupGoal.timed) {
+      await _cards(plan.entries, timed: true);
+    } else {
+      final openBin = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ReviewGrid(
+            controller: ctrl,
+            title: goal.title,
+            entries: plan.entries,
+            onCards: _cards,
+            plan: plan,
+            hints: plan.reasons,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      ctrl.reconcileTrash();
+      if (openBin == true) {
+        await _bin();
+        if (mounted) await _load(refresh: false);
+        return;
+      }
+    }
+    if (mounted) await _load(refresh: false);
   }
 
   Future<void> _suggestion(
@@ -522,39 +603,86 @@ class _EfficientPageState extends State<EfficientPage> {
               borderRadius: BorderRadius.circular(8),
             ),
             const SizedBox(height: 20),
-            Text('还有 ${all.entries.length} 项待整理', style: AppText.h1Small(c)),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '还有 ${all.entries.length} 项待整理',
+                    style: AppText.h1Small(c),
+                  ),
+                ),
+                TextButton(
+                  onPressed: all.entries.isEmpty ? null : () => _open(all),
+                  child: const Text('批量整理'),
+                ),
+              ],
+            ),
             const SizedBox(height: 6),
             Text(
               '累计释放 ${formatBytes(_released)}  ·  待删箱约 ${formatBytes(pending)}',
               style: AppText.sub(c),
             ),
             const SizedBox(height: 16),
+            Text(
+              '按目标整理',
+              style: TextStyle(
+                color: c.ink2,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 9),
             Row(
               children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: all.entries.isEmpty ? null : () => _open(all),
-                    icon: const Icon(Icons.grid_view_rounded, size: 17),
-                    label: const Text('批量整理'),
+                for (final goal in CleanupGoal.values) ...[
+                  if (goal != CleanupGoal.space) const SizedBox(width: 7),
+                  Expanded(
+                    child: Material(
+                      color: c.popover,
+                      borderRadius: BorderRadius.circular(16),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: all.entries.isEmpty
+                            ? null
+                            : () => _startGoal(goal),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                            horizontal: 4,
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(
+                                switch (goal) {
+                                  CleanupGoal.space => Icons.storage_rounded,
+                                  CleanupGoal.timed => Icons.timer_outlined,
+                                  CleanupGoal.recent =>
+                                    Icons.date_range_rounded,
+                                },
+                                color: all.entries.isEmpty
+                                    ? c.ink3
+                                    : c.positive,
+                                size: 23,
+                              ),
+                              const SizedBox(height: 7),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  goal.title,
+                                  style: TextStyle(
+                                    color: c.ink,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: all.entries.isEmpty
-                        ? null
-                        : () async {
-                            await _cards(
-                              all.entries.take(60).toList(),
-                              timed: true,
-                            );
-                            if (mounted) {
-                              await _load(refresh: false);
-                            }
-                          },
-                    child: const Text('整理 3 分钟'),
-                  ),
-                ),
+                ],
               ],
             ),
             if (resume != null && resume != all)

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/repositories/trash_bin.dart';
@@ -151,5 +153,53 @@ void main() {
     await tester.tap(find.text('永久删除'));
     await tester.pumpAndSettle();
     expect(calls, 2);
+  });
+
+  testWidgets('旧版待删记录独立保留，按原因和日期查看，重启后仍可还原新增整批', (t) async {
+    final sp = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    await sp.setString(
+      'trash_bin_v1',
+      jsonEncode([
+        for (final id in ['1', '2'])
+          {'id': id, 'at': now.millisecondsSinceEpoch, 'size': 1},
+      ]),
+    );
+    final bin = TrashBin();
+    await bin.load();
+    expect(bin.items.map((e) => e.batchKey).toSet(), hasLength(2));
+    await bin.addAll([
+      for (final id in ['3', '4'])
+        PendingDelete(
+          id: id,
+          addedAt: now,
+          sizeBytes: 5,
+          source: '批量整理',
+          reason: '截图',
+        ),
+    ]);
+    final trash = TrashBin();
+    await trash.load();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: TrashBinPage(
+          trash: trash,
+          permissions: _Permissions(),
+          onCommit: (ids) async => fail('还原不能触发删除'),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    for (final label in ['按日期', '按原因', '按批次']) {
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+      if (label == '按原因') expect(find.textContaining('截图'), findsOneWidget);
+    }
+    await t.tap(find.text('还原整批').first);
+    await t.pumpAndSettle();
+    final restored = TrashBin();
+    await restored.load();
+    expect(restored.ids, ['1', '2']);
   });
 }

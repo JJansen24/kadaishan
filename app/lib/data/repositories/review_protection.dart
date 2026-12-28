@@ -5,7 +5,7 @@ import 'progress_store.dart';
 
 const catalogChannel = MethodChannel('cn.fanpian/catalog');
 
-/// 只约束推荐和批量清理。手动打开原图后仍可单独操作。
+/// 推荐和批量清理跳过保护项。手动待删后，永久删除前仍须复核。
 class ReviewProtection {
   static const _key = 'protected_albums';
   static Future<Set<String>> albums() async =>

@@ -6,6 +6,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/trash_bin.dart';
+import '../../../data/repositories/review_protection.dart';
+import 'trash_groups.dart';
 import '../../../data/services/media_permission_service.dart';
 import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
@@ -44,6 +46,7 @@ class _TrashBinPageState extends State<TrashBinPage>
   bool _selecting = false;
   bool _busy = false;
   bool _deleting = false;
+  TrashGrouping _grouping = TrashGrouping.all;
 
   @override
   void initState() {
@@ -103,31 +106,59 @@ class _TrashBinPageState extends State<TrashBinPage>
     _reload();
   }
 
+  Future<void> _restoreBatch(String key) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.trash.restoreBatch(key);
+      if (mounted) showAppToast(context, '已还原整批，原文件未改动');
+    } finally {
+      if (mounted) {
+        _busy = false;
+        _reload();
+      }
+    }
+  }
+
   Future<void> _commit() async {
     if (_busy || (_selecting && _selected.isEmpty)) return;
     final requested = !_selecting
         ? _items.map((e) => e.id).toList()
         : _selected.toList();
     if (requested.isEmpty) return;
-    final ids = requested.take(2000).toList();
-
     setState(() => _busy = true);
     int deleted;
+    int? skipped;
     try {
+      final protected = await ReviewProtection.load();
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      final safe = requested
+          .where(widget.trash.contains)
+          .where((id) => !protected.contains(id));
+      skipped = requested.where(protected.contains).length;
+      final ids = safe.take(2000).toList();
+      if (ids.isEmpty) {
+        showAppToast(context, '没有可删除项，已跳过收藏和受保护相簿', tone: AppToastTone.warning);
+        return;
+      }
       // 授权可能刚在设置中改变，删除前重新判断；不复用页面加载时的结果。
       final mode = await widget.permissions.deleteConfirmation();
       if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       if (mode.askInApp) {
         final batch = ids.toSet();
         final targets = _items.where((e) => batch.contains(e.id)).toList();
-        final ok = await _showPermanentDeleteSheet(context, targets);
+        final ok = await _showPermanentDeleteSheet(context, targets, skipped);
         if (!mounted || ok != true) return;
       }
       setState(() => _deleting = true);
       deleted = await widget.onCommit(ids);
     } catch (_) {
       if (mounted) {
-        showAppToast(context, '未能完成删除，请稍后重试', tone: AppToastTone.error);
+        showAppToast(
+          context,
+          skipped == null ? '无法核对收藏和相簿保护，未执行删除' : '未能完成删除，请稍后重试',
+          tone: AppToastTone.error,
+        );
       }
       return;
     } finally {
@@ -140,7 +171,8 @@ class _TrashBinPageState extends State<TrashBinPage>
     if (!mounted) return;
     showAppToast(
       context,
-      deleted == 0 ? '未删除任何项目，已保留在待删箱' : '已删除 $deleted 项',
+      (deleted == 0 ? '未删除任何项目，已保留在待删箱' : '已删除 $deleted 项') +
+          (skipped > 0 ? ' · 已跳过 $skipped 项保护内容' : ''),
       tone: deleted == 0 ? AppToastTone.info : AppToastTone.success,
     );
   }
@@ -204,23 +236,31 @@ class _TrashBinPageState extends State<TrashBinPage>
                   ],
                 ),
               ),
-              const SizedBox(height: 20),
+              if (_items.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.pageH,
+                    14,
+                    AppSpace.pageH,
+                    10,
+                  ),
+                  child: TrashGroupPicker(
+                    value: _grouping,
+                    onChanged: (value) {
+                      if (!_busy) setState(() => _grouping = value);
+                    },
+                  ),
+                ),
               Expanded(
                 child: _items.isEmpty
                     ? _buildEmpty(context)
-                    : GridView.builder(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpace.pageH,
-                        ),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 4,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                            ),
-                        itemCount: _items.length,
-                        itemBuilder: (context, i) {
-                          final it = _items[i];
+                    : TrashGroups(
+                        items: _items,
+                        grouping: _grouping,
+                        onRestoreBatch: _busy || _selecting
+                            ? null
+                            : _restoreBatch,
+                        tile: (context, it) {
                           return _TrashTile(
                             key: ValueKey(it.id),
                             pending: it,
@@ -610,6 +650,7 @@ class _TrashThumbState extends State<_TrashThumb> {
 Future<bool?> _showPermanentDeleteSheet(
   BuildContext context,
   List<PendingDelete> targets,
+  int skipped,
 ) {
   final count = targets.length;
   final bytes = targets.fold<int>(0, (sum, e) => sum + e.sizeBytes);
@@ -683,7 +724,9 @@ Future<bool?> _showPermanentDeleteSheet(
                           ),
                           const SizedBox(height: 5),
                           Text(
-                            subtitle,
+                            skipped > 0
+                                ? '$subtitle\n已跳过 $skipped 项保护内容'
+                                : subtitle,
                             style: AppText.sub(c).copyWith(
                               fontSize: 13.5,
                               height: 1.45,

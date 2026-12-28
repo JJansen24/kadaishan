@@ -9,17 +9,38 @@ class PendingDelete {
     required this.addedAt,
     required this.sizeBytes,
     this.title,
+    this.batch,
+    this.source = '历史记录',
+    this.reason,
   });
 
   final String id;
   final DateTime addedAt;
   final int sizeBytes;
   final String? title;
+  final String? batch, reason;
+  final String source;
+  String get reasonLabel => reason ?? source;
+  // 旧版没有批次，不能把同一天互不相关的操作合并成一批。
+  String get batchKey => batch ?? 'legacy:$id';
+
+  PendingDelete withBatch(String key) => PendingDelete(
+    id: id,
+    addedAt: addedAt,
+    sizeBytes: sizeBytes,
+    title: title,
+    batch: key,
+    source: source,
+    reason: reason,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'at': addedAt.millisecondsSinceEpoch,
     'size': sizeBytes,
+    if (batch != null) 'batch': batch,
+    'source': source,
+    if (reason != null) 'reason': reason,
     if (title != null) 'title': title,
   };
 
@@ -28,6 +49,9 @@ class PendingDelete {
     addedAt: DateTime.fromMillisecondsSinceEpoch(j['at'] as int),
     sizeBytes: (j['size'] as num?)?.toInt() ?? 0,
     title: j['title'] as String?,
+    batch: j['batch'] as String?,
+    source: j['source'] as String? ?? '历史记录',
+    reason: j['reason'] as String?,
   );
 }
 
@@ -41,6 +65,9 @@ class TrashBin {
   final int retentionDays;
 
   static const _key = 'trash_bin_v1';
+  static int _serial = 0;
+  static String newBatch() =>
+      '${DateTime.now().microsecondsSinceEpoch}-${_serial++}';
 
   final Map<String, PendingDelete> _items = {};
   final List<String> _order = [];
@@ -93,11 +120,21 @@ class TrashBin {
   }
 
   /// 加入待删（已存在则忽略）
-  Future<void> add(String id, {int sizeBytes = 0, String? title}) async {
+  Future<void> add(
+    String id, {
+    int sizeBytes = 0,
+    String? title,
+    String source = '手动待删',
+    String? batch,
+    String? reason,
+  }) async {
     if (_items.containsKey(id)) return;
     final p = PendingDelete(
       id: id,
       addedAt: DateTime.now(),
+      source: source,
+      batch: batch ?? newBatch(),
+      reason: reason,
       sizeBytes: sizeBytes,
       title: title,
     );
@@ -107,9 +144,10 @@ class TrashBin {
   }
 
   Future<void> addAll(Iterable<PendingDelete> list) async {
+    final batch = newBatch();
     for (final p in list) {
       if (_items.containsKey(p.id)) continue;
-      _items[p.id] = p;
+      _items[p.id] = p.batch == null ? p.withBatch(batch) : p;
       _order.add(p.id);
     }
     await _persist();
@@ -121,6 +159,11 @@ class TrashBin {
     _order.remove(id);
     await _persist();
   }
+
+  /// 还原整批只移出仍在待删箱里的项目，不操作原文件。
+  Future<void> restoreBatch(String key) => removeDeleted(
+    _items.values.where((e) => e.batchKey == key).map((e) => e.id),
+  );
 
   /// 物理删除成功后再从待删箱移除
   Future<void> removeDeleted(Iterable<String> ids) async {

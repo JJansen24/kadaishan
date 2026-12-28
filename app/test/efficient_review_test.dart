@@ -1,3 +1,5 @@
+import 'package:fanpian/data/services/cleanup_plan.dart';
+
 import 'dart:async';
 
 import 'package:fanpian/core/theme/app_colors.dart';
@@ -332,5 +334,79 @@ void main() {
       ['3'],
     );
     expect(find.textContaining('还有 2 项待整理'), findsOneWidget);
+  });
+
+  test('近 30 天按入库时间筛选，排除保护、已看、待删、过期和未来项', () {
+    final now = DateTime(2026, 6, 15);
+    final data = ReviewCatalog(
+      [
+        for (var i = 1; i <= 7; i++)
+          CatalogEntry(
+            MediaItem.fromStore(row(i)),
+            album: i == 1 ? 'locked' : 'a',
+            kind: 'screenshot',
+            added:
+                now
+                    .subtract(
+                      Duration(
+                        days: switch (i) {
+                          5 => 31,
+                          6 => 30,
+                          7 => -1,
+                          _ => 1,
+                        },
+                      ),
+                    )
+                    .millisecondsSinceEpoch ~/
+                1000,
+          ),
+      ],
+      favorites: {'2'},
+      protectedAlbums: {'locked'},
+      reviewed: (id) => id == '3',
+      pending: (id) => id == '4',
+      now: now,
+    );
+    final plan = CleanupPlan(CleanupGoal.recent, data, now: now);
+    expect(plan.entries.single.id, '6');
+    expect(plan.bytes, 4096);
+  });
+  testWidgets('空间目标不预选，核对副本后保留一份并记录整批和原因', (t) async {
+    final ctrl = await launch(t);
+    await tap(t, '释放 1 GB');
+    await tap(t, '先核对重复文件');
+    expect(find.byType(MediaThumb), findsNWidgets(2));
+    expect(ctrl.trash.count, 0);
+    await tap(t, '全选');
+    expect(find.textContaining('本次预计可释放 8'), findsOneWidget);
+    await tap(t, '移入待删箱');
+    await tap(t, '移入待删箱');
+    expect(find.text('查看待删箱'), findsOneWidget);
+    expect(ctrl.trash.ids, unorderedEquals(['2', '3']));
+    expect(ctrl.trash.items.map((e) => e.batchKey).toSet(), hasLength(1));
+    expect(
+      ctrl.trash.items.map((e) => e.reasonLabel),
+      unorderedEquals(['重复副本', '截图']),
+    );
+  });
+
+  testWidgets('按目标勾选到达 1 GB 后停止，未确认不进待删箱', (t) async {
+    messenger.setMockMethodCallHandler(catalogChannel, (call) async {
+      return call.arguments['before'] == null
+          ? [
+              row(3, size: 600 << 20),
+              row(2, size: 424 << 20),
+              row(1, size: 300 << 20),
+            ]
+          : [];
+    });
+    final ctrl = await launch(t);
+    await tap(t, '释放 1 GB');
+    await tap(t, '选到 1 GB');
+    expect(find.textContaining('已达到预选目标'), findsOneWidget);
+    await tap(t, '移入待删箱');
+    expect(find.text('将 2 项移入待删箱？'), findsOneWidget);
+    await tap(t, '取消');
+    expect(ctrl.trash.count, 0);
   });
 }

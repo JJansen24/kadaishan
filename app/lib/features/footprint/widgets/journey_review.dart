@@ -12,6 +12,7 @@ import '../../../data/services/thumb_cache.dart';
 import '../../../widgets/app_toast.dart';
 import '../../../widgets/media_thumb.dart';
 import '../../organize/widgets/swipe_card_stack.dart';
+import '../../../data/repositories/trash_bin.dart';
 import '../../trash/view/trash_bin_page.dart';
 import '../../viewer/media_viewer_page.dart';
 import '../../viewer/preview_actions.dart';
@@ -48,6 +49,7 @@ class _JourneyReviewState extends State<JourneyReview> {
   int _index = 0;
   bool _saving = false;
   bool _rightFavorite = false;
+  final _batch = TrashBin.newBatch();
   int _seconds = 180;
   Timer? _timer;
   MediaItem? get _item =>
@@ -60,6 +62,12 @@ class _JourneyReviewState extends State<JourneyReview> {
       _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
         if (_index >= _queue.length) {
           timer.cancel();
+          return;
+        }
+        if (WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed ||
+            ModalRoute.isCurrentOf(context) != true ||
+            _saving) {
           return;
         }
         setState(() => _seconds--);
@@ -101,6 +109,12 @@ class _JourneyReviewState extends State<JourneyReview> {
           item.id,
           sizeBytes: item.sizeBytes ?? 0,
           title: item.title,
+          batch: _batch,
+          source: widget.timed
+              ? '整理 3 分钟'
+              : widget.onReviewed == null
+              ? '足迹整理'
+              : '逐张整理',
         );
         widget.library.changed();
       } else if (decision == SwipeDecision.favorite) {
@@ -151,6 +165,12 @@ class _JourneyReviewState extends State<JourneyReview> {
     final current = _item;
     final count = widget.library.trash.count;
     final compact = context.sh < 490;
+    final marked = widget.timed && current == null
+        ? _queue
+              .take(_index)
+              .where((e) => widget.library.trash.contains(e.id))
+              .length
+        : 0;
     return Scaffold(
       backgroundColor: c.paper,
       body: Stack(
@@ -234,6 +254,17 @@ class _JourneyReviewState extends State<JourneyReview> {
                     ],
                   ),
                 ),
+                if (widget.timed)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                    child: LinearProgressIndicator(
+                      value: current == null ? 1 : 1 - _seconds / 180,
+                      minHeight: 4,
+                      color: c.accentDeep,
+                      backgroundColor: c.ink.withValues(alpha: .08),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
                 Expanded(
                   child: current == null
                       ? Center(
@@ -264,7 +295,7 @@ class _JourneyReviewState extends State<JourneyReview> {
                                 const SizedBox(height: 8),
                                 Text(
                                   widget.timed
-                                      ? '剩下的下次再看，未处理项会保留。'
+                                      ? '$marked 项移入待删箱，原文件未删除。'
                                       : widget.onReviewed == null
                                       ? '回到足迹，可以继续看其他地方。'
                                       : '待删项目可在首页待删箱里查看。',

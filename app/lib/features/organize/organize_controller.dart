@@ -9,6 +9,7 @@ import '../../data/models/media_item.dart';
 import '../../data/repositories/media_repository.dart';
 import '../../data/repositories/progress_store.dart';
 import '../../data/repositories/trash_bin.dart';
+import '../../data/repositories/review_protection.dart';
 import '../../data/services/media_permission_service.dart';
 
 /// 整理会话的运行阶段
@@ -37,6 +38,7 @@ class OrganizeController extends ChangeNotifier {
   late FavoriteStore _favorites;
   final MediaRepository _repo;
   final TrashBin _trash;
+  String _roundBatch = TrashBin.newBatch();
   final ProgressStore _progress;
 
   MediaRepository get repo => _repo;
@@ -422,6 +424,7 @@ class OrganizeController extends ChangeNotifier {
       if (run != _generation) return;
       _queue.clear();
       _marked.clear();
+      _roundBatch = TrashBin.newBatch();
       _favs.clear();
       _addedFavorites
         ..clear()
@@ -505,7 +508,14 @@ class OrganizeController extends ChangeNotifier {
     _marked.add(m);
     _seen.add(m.id);
     await Future.wait([
-      _trash.add(m.id, sizeBytes: sizeOf(m), title: m.title),
+      _trash.add(
+        m.id,
+        sizeBytes: sizeOf(m),
+        title: m.title,
+        batch: _roundBatch,
+        source: '首页整理',
+        reason: '手动滑删',
+      ),
       _advance(),
     ]);
   }
@@ -555,6 +565,7 @@ class OrganizeController extends ChangeNotifier {
             title: m.title,
             sizeBytes: sizeOf(m),
             addedAt: now,
+            source: '首页批量整理',
           ),
         ),
       );
@@ -637,7 +648,15 @@ class OrganizeController extends ChangeNotifier {
   /// 物理删除
   Future<int> commitDelete(List<String> ids) async {
     final sizes = await _repo.fileSizes(ids);
-    final ok = await _repo.deleteByIds(ids);
+    // 系统确认和应用内确认共用最后一道复核。读取保护状态失败时不调用删除接口。
+    final protected = await ReviewProtection.load();
+    final allowed = ids
+        .where((id) => _trash.contains(id) && !protected.contains(id))
+        .toSet();
+    if (allowed.isEmpty) return 0;
+    final ok = (await _repo.deleteByIds(allowed.toList()))
+        .where(allowed.contains)
+        .toList();
     if (ok.isEmpty) return 0;
     await _trash.removeDeleted(ok);
     await FavoriteStore.remove(ok);

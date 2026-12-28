@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
+import '../../data/repositories/trash_bin.dart';
 import '../../data/services/thumb_cache.dart';
 import '../../widgets/media_thumb.dart';
 import '../../widgets/preview_anchor.dart';
@@ -398,12 +399,16 @@ class MediaPager extends StatefulWidget {
     required this.items,
     required this.initial,
     required this.heroPrefix,
+    this.trashSource,
+    this.trashReasons,
     this.total,
     this.onChanged,
   });
   final List<MediaItem> items;
   final int initial;
   final String heroPrefix;
+  final String? trashSource;
+  final Map<String, String>? trashReasons;
   final int? total;
   final ValueChanged<int>? onChanged;
   @override
@@ -411,6 +416,7 @@ class MediaPager extends StatefulWidget {
 }
 
 class _MediaPagerState extends State<MediaPager> {
+  final _trashBatch = TrashBin.newBatch();
   late int _index = widget.initial;
   late final _pages = PageController(initialPage: _index);
   bool _zoomed = false;
@@ -777,6 +783,16 @@ class _MediaPagerState extends State<MediaPager> {
                         child: PreviewActions(
                           item: currentItem,
                           onTrashChanged: _afterTrash,
+                          trashBatch: _trashBatch,
+                          trashSource:
+                              widget.trashSource ??
+                              switch (widget.heroPrefix) {
+                                'album' => '相簿预览',
+                                'similar' => '相似照片',
+                                'review' => '高效整理',
+                                _ => '足迹预览',
+                              },
+                          trashReason: widget.trashReasons?[currentItem.id],
                           beforeShare: () => _pauseActiveVideo?.call(),
                         ),
                       ),

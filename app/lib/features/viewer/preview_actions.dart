@@ -506,9 +506,14 @@ class PreviewActions extends StatefulWidget {
     this.onKeep,
     this.beforeShare,
     this.onTrashChanged,
+    this.trashBatch,
+    this.trashSource = '大图预览',
+    this.trashReason,
   });
   final MediaItem item;
   final VoidCallback? onDelete, onKeep, beforeShare;
+  final String? trashBatch, trashReason;
+  final String trashSource;
   final void Function(MediaItem, bool restored, PreviewLibrary)? onTrashChanged;
   @override
   State<PreviewActions> createState() => _PreviewActionsState();
@@ -594,6 +599,9 @@ class _PreviewActionsState extends State<PreviewActions> {
                     return;
                   }
                   final bin = library!.trash;
+                  final batch = widget.trashBatch;
+                  final source = widget.trashSource;
+                  final reason = widget.trashReason;
                   if (!bin.isLoaded) await bin.load();
                   if (restore) {
                     await bin.restore(item.id);
@@ -602,6 +610,9 @@ class _PreviewActionsState extends State<PreviewActions> {
                       item.id,
                       sizeBytes: item.sizeBytes ?? 0,
                       title: item.title,
+                      batch: batch,
+                      source: source,
+                      reason: reason,
                     );
                   }
                   library.changed();

@@ -1,3 +1,4 @@
+import 'package:fanpian/data/repositories/review_protection.dart';
 import 'package:fanpian/core/theme/app_colors.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/core/theme/theme_controller.dart';
@@ -23,7 +24,12 @@ class _Library extends MediaRepository {
     'b': 203,
   };
   @override
-  Future<List<String>> deleteByIds(List<String> ids) async => deleted;
+  Future<List<String>> deleteByIds(List<String> ids) async {
+    submitted.addAll(ids);
+    return deleted;
+  }
+
+  final submitted = <String>[];
   @override
   Future<void> clearCache() async {}
 }
@@ -157,5 +163,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.get(Preference.motionSound), false);
     expect(tester.takeException(), isNull);
+  });
+
+  test('真正删除前跳过新收藏、受保护相簿及非待删项，保护读取失败则停止', () async {
+    final repo = _Library()..deleted = ['c'];
+    final ctrl = OrganizeController(repo: repo);
+    addTearDown(ctrl.dispose);
+    await ctrl.trash.load();
+    for (final id in ['a', 'b', 'c']) {
+      await ctrl.trash.add(id);
+    }
+    await FavoriteStore.addAll(['a']);
+    await ReviewProtection.saveAlbums({'locked'});
+    messenger.setMockMethodCallHandler(catalogChannel, (_) async => ['b']);
+    addTearDown(() => messenger.setMockMethodCallHandler(catalogChannel, null));
+    expect(await ctrl.commitDelete(['a', 'b', 'c', 'x']), 1);
+    expect(repo.submitted, ['c']);
+    expect(ctrl.trash.ids, ['a', 'b']);
+    messenger.setMockMethodCallHandler(catalogChannel, (_) async => null);
+    await expectLater(ctrl.commitDelete(['b']), throwsStateError);
+    expect(repo.submitted, ['c']);
+    expect(ctrl.trash.ids, ['a', 'b']);
   });
 }

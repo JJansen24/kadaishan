@@ -254,6 +254,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
           id: item.id,
           title: item.title,
           addedAt: now,
+          source: '相似照片',
           sizeBytes: item.sizeBytes ?? 3 * 1024 * 1024,
         ),
       ),

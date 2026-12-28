@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
+import '../../../data/services/cleanup_plan.dart';
 import '../../../data/repositories/review_catalog.dart';
 import '../../../data/repositories/review_protection.dart';
 import '../../../data/repositories/trash_bin.dart';
@@ -23,6 +24,7 @@ class ReviewGrid extends StatefulWidget {
     required this.entries,
     required this.onCards,
     this.matches,
+    this.plan,
     this.hints,
     this.reason,
     this.resumeKey,
@@ -33,6 +35,7 @@ class ReviewGrid extends StatefulWidget {
   final String title;
   final List<CatalogEntry> entries;
   final MatchResult? matches;
+  final CleanupPlan? plan;
   final Map<String, String>? hints;
   final String? reason;
   final bool largest;
@@ -54,6 +57,9 @@ class _ReviewGridState extends State<ReviewGrid> {
   late bool _largest = widget.largest;
   bool _busy = false;
   int _bytes = 0;
+  int _goalPending = 0;
+  int _goalMarked = 0;
+  int _keptBytes = 0;
   Timer? _auto;
   int? _last;
   bool _paint = true;
@@ -98,7 +104,7 @@ class _ReviewGridState extends State<ReviewGrid> {
   }
 
   void _sort() {
-    if (_copies) return;
+    if (_copies || widget.plan != null) return;
     _rows.sort(
       (a, b) => _largest
           ? b.bytes.compareTo(a.bytes)
@@ -173,6 +179,8 @@ class _ReviewGridState extends State<ReviewGrid> {
         items: [for (final e in _rows) e.item],
         initial: index,
         heroPrefix: 'review',
+        trashSource: widget.title,
+        trashReasons: widget.plan?.reasons,
       ),
     );
     if (!mounted) return;
@@ -186,7 +194,16 @@ class _ReviewGridState extends State<ReviewGrid> {
           _set(e, false);
           _hidden.add(e.id);
         }
-        _rows.removeWhere((e) => ctrl.trash.contains(e.id));
+        _rows.removeWhere((e) {
+          if (!ctrl.trash.contains(e.id)) {
+            if (widget.plan == null || !_hidden.contains(e.id)) return false;
+            _keptBytes += e.bytes;
+            return true;
+          }
+          _goalMarked++;
+          _goalPending += e.bytes;
+          return true;
+        });
         if (_copies) {
           final left = <int>{};
           for (final e in _rows) {
@@ -241,6 +258,8 @@ class _ReviewGridState extends State<ReviewGrid> {
               addedAt: now,
               sizeBytes: e.bytes,
               title: e.item.title,
+              source: widget.title,
+              reason: widget.plan?.reasons[e.id],
             ),
           ),
         );
@@ -248,12 +267,107 @@ class _ReviewGridState extends State<ReviewGrid> {
       } else {
         await ctrl.keepOutsideRound(items.map((e) => e.id));
       }
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      if (widget.plan == null) {
+        Navigator.pop(context);
+      } else {
+        setState(() {
+          if (mark) {
+            _goalPending += _bytes;
+            _goalMarked += items.length;
+          } else {
+            _keptBytes += _bytes;
+          }
+          _rows.removeWhere((e) => _selected.contains(e.id));
+          _selected.clear();
+          _bytes = 0;
+        });
+      }
     } catch (_) {
       if (mounted) _notice('未能保存，请核对待删箱和相册权限');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Widget _goalStatus(CleanupPlan plan) {
+    final c = context.c;
+    final space = plan.goal == CleanupGoal.space;
+    final pending = _goalPending;
+    final available = plan.bytes - _keptBytes;
+    final projected = pending + _bytes;
+    final handled = plan.entries.length - _rows.length;
+    final progress = space
+        ? projected / CleanupPlan.targetBytes
+        : handled / plan.entries.length;
+    final remaining = CleanupPlan.targetBytes - projected;
+    final done = _rows.isEmpty;
+    final headline = space
+        ? '本次预计可释放 ${formatBytes(projected)}'
+        : '近 30 天新增 · 已整理 $handled / ${plan.entries.length} 项';
+    final detail = space
+        ? remaining <= 0
+              ? '已达到预选目标，确认删除后才会释放空间'
+              : available < CleanupPlan.targetBytes
+              ? '本次最多可释放 ${formatBytes(available)}，按需选择即可'
+              : '距离目标还差 ${formatBytes(remaining)} · 删除后释放'
+        : '已移入待删箱 ${formatBytes(pending)} · 按加入相册的时间筛选';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 4, 14, 2),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.accent.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  headline,
+                  style: TextStyle(
+                    color: c.ink,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              if (space &&
+                  !done &&
+                  remaining > 0 &&
+                  available >= CleanupPlan.targetBytes)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => setState(() {
+                    for (final entry in _rows) {
+                      if (_goalPending + _bytes >= CleanupPlan.targetBytes) {
+                        break;
+                      }
+                      _set(entry, true);
+                    }
+                  }),
+                  child: const Text('选到 1 GB'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          LinearProgressIndicator(
+            value: progress.clamp(0.0, 1.0),
+            minHeight: 6,
+            color: c.accentDeep,
+            backgroundColor: c.ink.withValues(alpha: .08),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          const SizedBox(height: 7),
+          Text(done ? '本轮整理完成，原文件尚未删除' : detail, style: AppText.sub(c)),
+        ],
+      ),
+    );
   }
 
   Future<void> _cards() async {
@@ -274,6 +388,54 @@ class _ReviewGridState extends State<ReviewGrid> {
     final c = context.c;
     final total = _rows.length;
     final skipped = widget.matches?.skipped ?? 0;
+    if (widget.plan != null && total == 0) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.title,
+            style: AppText.h1Small(c).copyWith(fontSize: 20),
+          ),
+        ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              _goalStatus(widget.plan!),
+              Expanded(
+                child: Center(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.done_all_rounded,
+                          color: c.positive,
+                          size: 46,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _goalMarked > 0 ? '已移入待删箱 $_goalMarked 项' : '这批整理好了',
+                          style: AppText.h1Small(c),
+                        ),
+                        const SizedBox(height: 18),
+                        if (_goalMarked > 0)
+                          FilledButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('查看待删箱'),
+                          ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('返回高效整理'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -285,7 +447,12 @@ class _ReviewGridState extends State<ReviewGrid> {
             style: AppText.h1Small(c).copyWith(fontSize: 20),
           ),
           actions: [
-            if (!_copies)
+            if (widget.plan != null)
+              TextButton(
+                onPressed: _busy ? null : () => Navigator.pop(context, true),
+                child: const Text('待删箱'),
+              )
+            else if (!_copies)
               TextButton.icon(
                 onPressed: _busy
                     ? null
@@ -305,6 +472,7 @@ class _ReviewGridState extends State<ReviewGrid> {
             ignoring: _busy,
             child: Column(
               children: [
+                if (widget.plan != null) _goalStatus(widget.plan!),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Row(
@@ -541,11 +709,12 @@ class _ReviewGridState extends State<ReviewGrid> {
                               style: AppText.sub(c),
                             ),
                           ),
-                          TextButton.icon(
-                            onPressed: total == 0 ? null : _cards,
-                            icon: const Icon(Icons.style_outlined, size: 18),
-                            label: const Text('逐张看'),
-                          ),
+                          if (widget.plan == null)
+                            TextButton.icon(
+                              onPressed: total == 0 ? null : _cards,
+                              icon: const Icon(Icons.style_outlined, size: 18),
+                              label: const Text('逐张看'),
+                            ),
                         ],
                       ),
                       Row(
