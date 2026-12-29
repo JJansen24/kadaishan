@@ -95,7 +95,8 @@ class FootprintRepository {
         if (area != null) {
           final lat = (row['lat'] as num?)?.toDouble();
           final lng = (row['lng'] as num?)?.toDouble();
-          final pt = (lat != null && lng != null && lat.isFinite && lng.isFinite)
+          final pt =
+              (lat != null && lng != null && lat.isFinite && lng.isFinite)
               ? (lat, lng)
               : null;
           add(MediaItem.fromStore(row), area, row['caption'] as String, pt);
@@ -261,6 +262,36 @@ class FootprintRepository {
     }
     regions.sort((a, b) => b.lastVisit.compareTo(a.lastVisit));
     return regions;
+  }
+
+  /// 仅按真实拍摄点筛选，不拿城市中心或地图偏移后的坐标估算距离。
+  FootprintRegion? nearby(
+    List<FootprintRegion> regions,
+    GeoPoint origin,
+    String excludeId,
+  ) {
+    const rad = math.pi / 180;
+    final items = <MediaItem>[];
+    final captions = <String, String>{};
+    final coords = <String, GeoPoint>{};
+    final limit = math.pow(math.sin(500 / (2 * 6371000)), 2);
+    final cos = math.cos(origin.$1 * rad);
+    for (final region in regions) {
+      for (final item in region.items) {
+        if (item.id == excludeId) continue;
+        final point = region.coordinates[item.id];
+        if (point == null || (point.$1 - origin.$1).abs() > .005) continue;
+        final y = math.sin((point.$1 - origin.$1) * rad / 2);
+        final x = math.sin((point.$2 - origin.$2) * rad / 2);
+        if (y * y + cos * math.cos(point.$1 * rad) * x * x <= limit) {
+          items.add(item);
+          captions[item.id] = region.captions[item.id] ?? region.name;
+          coords[item.id] = point;
+        }
+      }
+    }
+    if (items.isEmpty) return null;
+    return _regions({'附近 500 米': items}, captions, coords).single;
   }
 
   /// 将单组经纬度解析为可读中文地名（完全离线，复用足迹地区与最近城市表）。

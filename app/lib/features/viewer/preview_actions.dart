@@ -11,6 +11,8 @@ import '../../data/repositories/media_repository.dart';
 import '../../data/repositories/progress_store.dart';
 import '../../data/repositories/trash_bin.dart';
 import '../../widgets/app_ui.dart';
+import '../footprint/widgets/journey_map.dart';
+import '../../widgets/media_thumb.dart';
 
 class PreviewLibrary extends InheritedWidget {
   const PreviewLibrary({
@@ -164,6 +166,35 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
   String? _mime;
   String? _camera;
   String? _location;
+  (double, double)? _point;
+  final _cameraSettings = <(String, String)>[];
+  final _photoKey = GlobalKey();
+
+  void _readCameraSettings(Map<String, dynamic> raw) {
+    String decimal(double x) =>
+        x.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
+    double? positive(String key) {
+      final value = (raw[key] as num?)?.toDouble();
+      return value != null && value.isFinite && value > 0 ? value : null;
+    }
+
+    if (positive('FocalLength') case final mm?) {
+      _cameraSettings.add(('焦距', '${decimal(mm)} mm'));
+    }
+    if (positive('FNumber') case final f?) {
+      _cameraSettings.add(('光圈', 'ƒ/${decimal(f)}'));
+    }
+    if (positive('ExposureTime') case final sec?) {
+      _cameraSettings.add((
+        '快门',
+        sec <= .5 ? '1/${(1 / sec).round()} s' : '${decimal(sec)} s',
+      ));
+    }
+    if (positive('ISOSpeedRatings') case final iso?) {
+      _cameraSettings.add(('感光度', 'ISO ${iso.round()}'));
+    }
+  }
+
   int? _bytes, _durationMs, _width, _height;
   bool _loadingLocation = true;
 
@@ -185,11 +216,13 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
       if (raw != null) {
         final lat = (raw['lat'] as num?)?.toDouble();
         final lng = (raw['lng'] as num?)?.toDouble();
-        String? place;
-        if (lat != null && lng != null) {
-          place = await FootprintRepository.describeLocation(lat, lng);
+        if (lat != null &&
+            lng != null &&
+            lat.abs() <= 90 &&
+            lng.abs() <= 180 &&
+            (lat != 0 || lng != 0)) {
+          _point = (lat, lng);
         }
-        if (!mounted) return;
         setState(() {
           final t = raw['title'] as String?;
           if (t != null && t.isNotEmpty) _title = t;
@@ -200,9 +233,26 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
           _width = (raw['width'] as num?)?.toInt();
           _height = (raw['height'] as num?)?.toInt();
           _camera = raw['camera'] as String?;
-          _location = place;
-          _loadingLocation = false;
+          _readCameraSettings(raw);
+          _loadingLocation = _point != null;
         });
+        if (_point case final point?) {
+          String? name;
+          try {
+            name = await FootprintRepository.describeLocation(
+              point.$1,
+              point.$2,
+            );
+          } catch (_) {
+            /* 地名库不可用时仍可查看坐标。 */
+          }
+          if (mounted) {
+            setState(() {
+              _location = name ?? '拍摄地点';
+              _loadingLocation = false;
+            });
+          }
+        }
         return;
       }
     } on PlatformException {
@@ -278,6 +328,7 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
 
       ('格式', _formatType()),
       if (_camera != null && _camera!.isNotEmpty) ('设备', _camera!),
+      ..._cameraSettings,
       ('文件名', fileName),
     ];
 
@@ -355,24 +406,70 @@ class _MediaDetailsSheetState extends State<_MediaDetailsSheet> {
             ),
           ),
           const SizedBox(height: 6),
-          Row(
-            children: [
-              if (_location != null) ...[
-                Icon(Icons.location_on_outlined, size: 15, color: c.ink2),
-                const SizedBox(width: 4),
-              ],
-              Expanded(
-                child: Text(
-                  _loadingLocation ? '正在读取位置信息…' : (_location ?? '无位置信息'),
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    color: c.ink2,
-                    fontWeight: FontWeight.w500,
+          if (_point case final point?)
+            Material(
+              color: cardSurface,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () {
+                  final box =
+                      _photoKey.currentContext?.findRenderObject()
+                          as RenderBox?;
+                  if (box == null || !box.hasSize) return;
+                  openPhotoLocation(
+                    context,
+                    item,
+                    point,
+                    _location ?? '拍摄地点',
+                    _formatDateTime(item.createdAt),
+                    box.localToGlobal(Offset.zero) & box.size,
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        key: _photoKey,
+                        borderRadius: BorderRadius.circular(11),
+                        child: SizedBox.square(
+                          dimension: 84,
+                          child: MediaThumb(
+                            item: item,
+                            size: 200,
+                            showVideoBadge: false,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _location ?? '拍摄地点',
+                              style: TextStyle(
+                                color: c.ink,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text('查看地图和附近的照片', style: AppText.sub(c)),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: c.ink3),
+                    ],
                   ),
                 ),
               ),
-            ],
-          ),
+            )
+          else
+            Text(
+              _loadingLocation ? '正在读取位置信息…' : '无位置信息',
+              style: AppText.sub(c),
+            ),
           const SizedBox(height: 16),
           if (item.isVideo) ...[
             Row(

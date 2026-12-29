@@ -25,6 +25,7 @@ import '../widgets/resume_banner.dart';
 import '../widgets/round_grid.dart';
 import '../widgets/swipe_card_stack.dart';
 import '../widgets/type_panel.dart';
+import '../widgets/photo_backdrop.dart';
 
 /// 整理页 —— 卡片滑流（核心）
 class OrganizePage extends StatefulWidget {
@@ -55,6 +56,7 @@ class OrganizePageState extends State<OrganizePage>
   late final OrganizeController _c;
   OrganizeController get controller => _c;
   final _preloader = ThumbPreloader(ahead: DeviceProfile.preloadAhead);
+  final _reveal = ValueNotifier<(String?, double)>((null, 0));
   final _stackKey = GlobalKey<SwipeCardStackState>();
   late final AnimationController _menuCtrl = AnimationController(
     vsync: this,
@@ -142,6 +144,7 @@ class OrganizePageState extends State<OrganizePage>
       _menu = false;
       _menuCtrl.value = 0;
       _stackKey.currentState?.cancelMotion();
+      _reveal.value = (null, 0);
       _c.flush();
       _preloader.dispose();
     }
@@ -168,6 +171,7 @@ class OrganizePageState extends State<OrganizePage>
   void _onChanged() {
     if (!mounted) return;
     setState(() {});
+    if (_reveal.value.$1 != _c.currentItem?.id) _reveal.value = (null, 0);
     // 游标变化时预热窗口内的缩略图；尺寸必须与前台卡片一致，
     // 否则预热出来的图在缓存里是另一档，等于白做。
     if (!widget.visible || _c.stage != OrganizeStage.swiping || !_c.hasMore) {
@@ -184,6 +188,7 @@ class OrganizePageState extends State<OrganizePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _reveal.dispose();
     _menuCtrl.dispose();
     _preloader.dispose();
     _c.removeListener(_onChanged);
@@ -339,312 +344,343 @@ class OrganizePageState extends State<OrganizePage>
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _menu) close();
       },
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
-        child: Column(
-          children: [
-            Row(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (item != null)
+            PhotoBackdrop(current: item, next: _c.nextItem1, progress: _reveal),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
+            child: Column(
               children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(22),
-                      onTap: () {
-                        if (_stackKey.currentState?.busy != true) {
-                          _setMenu(!_menu);
-                        }
-                      },
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '整理',
-                              style: AppText.h1Small(c).copyWith(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            Container(
-                              padding: const EdgeInsets.fromLTRB(12, 4, 7, 5),
-                              decoration: BoxDecoration(
-                                color: c.accent,
-                                borderRadius: BorderRadius.circular(24),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    label,
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w800,
-                                      color: c.accentText,
-                                    ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(22),
+                          onTap: () {
+                            if (_stackKey.currentState?.busy != true) {
+                              _setMenu(!_menu);
+                            }
+                          },
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '整理',
+                                  style: AppText.h1Small(c).copyWith(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w900,
                                   ),
-                                  const SizedBox(width: 4),
-                                  AnimatedRotation(
-                                    turns: _menu ? 0.5 : 0,
-                                    duration: const Duration(milliseconds: 220),
-                                    curve: Curves.easeOutCubic,
-                                    child: AppChevron(
-                                      direction: AppChevronDirection.down,
-                                      color: c.accentText,
-                                      size: 16,
-                                      strokeWidth: 2.2,
-                                    ),
+                                ),
+                                const SizedBox(width: 7),
+                                Container(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    4,
+                                    7,
+                                    5,
                                   ),
-                                ],
-                              ),
+                                  decoration: BoxDecoration(
+                                    color: c.accent,
+                                    borderRadius: BorderRadius.circular(24),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        label,
+                                        style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                          color: c.accentText,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      AnimatedRotation(
+                                        turns: _menu ? 0.5 : 0,
+                                        duration: const Duration(
+                                          milliseconds: 220,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        child: AppChevron(
+                                          direction: AppChevronDirection.down,
+                                          color: c.accentText,
+                                          size: 16,
+                                          strokeWidth: 2.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                GlassIconButton(
-                  size: 39,
-                  icon: Icons.undo_rounded,
-                  tooltip: '撤销',
-                  onTap: _c.seen == 0
-                      ? null
-                      : () {
-                          if (_stackKey.currentState?.busy == false) {
-                            close();
-                            _c.undo();
-                          }
+                    const SizedBox(width: 6),
+                    GlassIconButton(
+                      size: 39,
+                      icon: Icons.undo_rounded,
+                      tooltip: '撤销',
+                      onTap: _c.seen == 0
+                          ? null
+                          : () {
+                              if (_stackKey.currentState?.busy == false) {
+                                close();
+                                _c.undo();
+                              }
+                            },
+                    ),
+                    const SizedBox(width: 7),
+                    GlassIconButton(
+                      size: 39,
+                      icon: Icons.sync_rounded,
+                      tooltip: '随机换一组',
+                      onTap: () {
+                        if (_stackKey.currentState?.busy != true) {
+                          close();
+                          _c.shuffleRound();
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 7),
+                    Badge(
+                      isLabelVisible: _c.trash.count > 0,
+                      label: Text('${_c.trash.count}'),
+                      backgroundColor: c.danger,
+                      child: GlassIconButton(
+                        size: 39,
+                        icon: Icons.delete_outline_rounded,
+                        tooltip: '待删箱',
+                        onTap: () {
+                          close();
+                          _openTrash();
                         },
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 7),
-                GlassIconButton(
-                  size: 39,
-                  icon: Icons.sync_rounded,
-                  tooltip: '随机换一组',
-                  onTap: () {
-                    if (_stackKey.currentState?.busy != true) {
-                      close();
-                      _c.shuffleRound();
-                    }
-                  },
-                ),
-                const SizedBox(width: 7),
-                Badge(
-                  isLabelVisible: _c.trash.count > 0,
-                  label: Text('${_c.trash.count}'),
-                  backgroundColor: c.danger,
-                  child: GlassIconButton(
-                    size: 39,
-                    icon: Icons.delete_outline_rounded,
-                    tooltip: '待删箱',
-                    onTap: () {
-                      close();
-                      _openTrash();
-                    },
+                const SizedBox(height: 8),
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Column(
+                        children: [
+                          Row(
+                            children: [
+                              TextButton.icon(
+                                onPressed: _efficient,
+                                icon: Badge(
+                                  backgroundColor: c.positive,
+                                  isLabelVisible: _arrivals.any(
+                                    (id) =>
+                                        !_c.reviewed(id) &&
+                                        !_c.trash.contains(id),
+                                  ),
+                                  child: const Icon(
+                                    Icons.bolt_rounded,
+                                    size: 18,
+                                  ),
+                                ),
+                                label: const Text('高效整理'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: c.positive,
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.only(right: 6),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                              if (widget.albumName == null &&
+                                  context.sw >= 360 &&
+                                  _c.selectedDay == null &&
+                                  _c.days == 0 &&
+                                  MediaQuery.textScalerOf(context).scale(14) <=
+                                      15)
+                                TextButton.icon(
+                                  icon: const Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('智能建议'),
+                                  onPressed: () => _efficient(smart: true),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: c.accentDeep,
+                                    minimumSize: const Size(0, 36),
+                                    padding: const EdgeInsets.only(right: 10),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                )
+                              else if (widget.albumName == null)
+                                IconButton(
+                                  tooltip: '智能建议',
+                                  onPressed: () => _efficient(smart: true),
+                                  icon: Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 19,
+                                    color: c.accentDeep,
+                                  ),
+                                  constraints: const BoxConstraints.tightFor(
+                                    width: 38,
+                                    height: 38,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              if (widget.albumName != null ||
+                                  _c.selectedDay != null ||
+                                  _c.days > 0)
+                                Flexible(
+                                  child: Text(
+                                    [
+                                      if (widget.albumName != null)
+                                        widget.albumName!,
+                                      if (_c.selectedDay != null)
+                                        _c.selectedDay!
+                                            .toString()
+                                            .split(' ')
+                                            .first
+                                      else if (_c.days > 0)
+                                        OrganizeController.periods[_c.days]!,
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppText.sub(c),
+                                  ),
+                                ),
+                              Expanded(
+                                flex: 2,
+                                child: LinearProgressIndicator(
+                                  value: _c.total == 0 ? 0 : _c.seen / _c.total,
+                                  color: c.accentDeep,
+                                  backgroundColor: c.accent.withValues(
+                                    alpha: .25,
+                                  ),
+                                  minHeight: 5,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton.icon(
+                                onPressed: item == null ? null : _openGrid,
+                                icon: const Icon(
+                                  Icons.grid_view_rounded,
+                                  size: 16,
+                                ),
+                                label: Text('${_c.seen} / ${_c.total} · 批量'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: c.accentDeep,
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (resume != null)
+                            ResumeBanner(
+                              progress: resume,
+                              onResume: _c.resume,
+                              onDismiss: _c.discardResume,
+                            ),
+                          const SizedBox(height: 8),
+                          if (item == null)
+                            Expanded(
+                              child: Center(
+                                child: SingleChildScrollView(
+                                  child: EmptyStateView(
+                                    onRefresh: _c.reviewAgain,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            Expanded(
+                              child: TickerMode(
+                                enabled: !_menu,
+                                child: SwipeCardStack(
+                                  key: _stackKey,
+                                  onReveal: (t) => _reveal.value = (item.id, t),
+                                  current: item,
+                                  next1: _c.nextItem1,
+                                  next2: _c.nextItem2,
+                                  index: _c.seen,
+                                  total: _c.total,
+                                  onDecision: _decide,
+                                  rightFavorite: _c.rightFavorite,
+                                  onTapCard: () => openMediaViewer(
+                                    context,
+                                    item,
+                                    heroTag: item.id,
+                                    onDelete: () => _stackKey.currentState
+                                        ?.trigger(SwipeDecision.delete),
+                                    onKeep: () => _stackKey.currentState
+                                        ?.trigger(SwipeDecision.keep),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      AnimatedBuilder(
+                        animation: _menuCtrl,
+                        builder: (context, child) {
+                          if (_menuCtrl.isDismissed && !_menu) {
+                            return const SizedBox.shrink();
+                          }
+                          return IgnorePointer(
+                            ignoring: !_menu,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                FadeTransition(
+                                  opacity: _menuFade,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: close,
+                                    child: ColoredBox(
+                                      color: c.paper.withValues(alpha: .82),
+                                    ),
+                                  ),
+                                ),
+                                Align(
+                                  alignment: Alignment.topCenter,
+                                  child: FadeTransition(
+                                    opacity: _menuFade,
+                                    child: SlideTransition(
+                                      position: _menuSlide,
+                                      child: ScaleTransition(
+                                        scale: _menuScale,
+                                        alignment: Alignment.topLeft,
+                                        child: child,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                        child: TypePanel(controller: _c, close: close),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Column(
-                    children: [
-                      Row(
-                        children: [
-                          TextButton.icon(
-                            onPressed: _efficient,
-                            icon: Badge(
-                              backgroundColor: c.positive,
-                              isLabelVisible: _arrivals.any(
-                                (id) =>
-                                    !_c.reviewed(id) && !_c.trash.contains(id),
-                              ),
-                              child: const Icon(Icons.bolt_rounded, size: 18),
-                            ),
-                            label: const Text('高效整理'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: c.positive,
-                              minimumSize: const Size(0, 36),
-                              padding: const EdgeInsets.only(right: 6),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          ),
-                          if (widget.albumName == null &&
-                              context.sw >= 360 &&
-                              _c.selectedDay == null &&
-                              _c.days == 0 &&
-                              MediaQuery.textScalerOf(context).scale(14) <= 15)
-                            TextButton.icon(
-                              icon: const Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 16,
-                              ),
-                              label: const Text('智能建议'),
-                              onPressed: () => _efficient(smart: true),
-                              style: TextButton.styleFrom(
-                                foregroundColor: c.accentDeep,
-                                minimumSize: const Size(0, 36),
-                                padding: const EdgeInsets.only(right: 10),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                            )
-                          else if (widget.albumName == null)
-                            IconButton(
-                              tooltip: '智能建议',
-                              onPressed: () => _efficient(smart: true),
-                              icon: Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 19,
-                                color: c.accentDeep,
-                              ),
-                              constraints: const BoxConstraints.tightFor(
-                                width: 38,
-                                height: 38,
-                              ),
-                              padding: EdgeInsets.zero,
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          if (widget.albumName != null ||
-                              _c.selectedDay != null ||
-                              _c.days > 0)
-                            Flexible(
-                              child: Text(
-                                [
-                                  if (widget.albumName != null)
-                                    widget.albumName!,
-                                  if (_c.selectedDay != null)
-                                    _c.selectedDay!.toString().split(' ').first
-                                  else if (_c.days > 0)
-                                    OrganizeController.periods[_c.days]!,
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppText.sub(c),
-                              ),
-                            ),
-                          Expanded(
-                            flex: 2,
-                            child: LinearProgressIndicator(
-                              value: _c.total == 0 ? 0 : _c.seen / _c.total,
-                              color: c.accentDeep,
-                              backgroundColor: c.accent.withValues(alpha: .25),
-                              minHeight: 5,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          TextButton.icon(
-                            onPressed: item == null ? null : _openGrid,
-                            icon: const Icon(Icons.grid_view_rounded, size: 16),
-                            label: Text('${_c.seen} / ${_c.total} · 批量'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: c.accentDeep,
-                              minimumSize: const Size(0, 36),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (resume != null)
-                        ResumeBanner(
-                          progress: resume,
-                          onResume: _c.resume,
-                          onDismiss: _c.discardResume,
-                        ),
-                      const SizedBox(height: 8),
-                      if (item == null)
-                        Expanded(
-                          child: Center(
-                            child: SingleChildScrollView(
-                              child: EmptyStateView(onRefresh: _c.reviewAgain),
-                            ),
-                          ),
-                        )
-                      else
-                        Expanded(
-                          child: TickerMode(
-                            enabled: !_menu,
-                            child: SwipeCardStack(
-                              key: _stackKey,
-                              current: item,
-                              next1: _c.nextItem1,
-                              next2: _c.nextItem2,
-                              index: _c.seen,
-                              total: _c.total,
-                              onDecision: _decide,
-                              rightFavorite: _c.rightFavorite,
-                              onTapCard: () => openMediaViewer(
-                                context,
-                                item,
-                                heroTag: item.id,
-                                onDelete: () => _stackKey.currentState?.trigger(
-                                  SwipeDecision.delete,
-                                ),
-                                onKeep: () => _stackKey.currentState?.trigger(
-                                  SwipeDecision.keep,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  AnimatedBuilder(
-                    animation: _menuCtrl,
-                    builder: (context, child) {
-                      if (_menuCtrl.isDismissed && !_menu) {
-                        return const SizedBox.shrink();
-                      }
-                      return IgnorePointer(
-                        ignoring: !_menu,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            FadeTransition(
-                              opacity: _menuFade,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: close,
-                                child: ColoredBox(
-                                  color: c.paper.withValues(alpha: .82),
-                                ),
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.topCenter,
-                              child: FadeTransition(
-                                opacity: _menuFade,
-                                child: SlideTransition(
-                                  position: _menuSlide,
-                                  child: ScaleTransition(
-                                    scale: _menuScale,
-                                    alignment: Alignment.topLeft,
-                                    child: child,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                    child: TypePanel(controller: _c, close: close),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

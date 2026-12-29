@@ -636,6 +636,36 @@ void main() {
     expect(find.text('添加到相簿'), findsNothing);
   });
 
+  testWidgets('照片详情按实际 EXIF 展示拍摄参数，缺失的项目不占位', (tester) async {
+    const channel = MethodChannel('cn.fanpian/round');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'details'
+          ? {
+              'FNumber': 1.8,
+              'FocalLength': 26.0,
+              'ExposureTime': 0.008,
+              'ISOSpeedRatings': 0,
+            }
+          : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(body: Center(child: MediaInfo(photo('81')))),
+      ),
+    );
+    await tester.tap(find.byType(MediaInfo));
+    await tester.pumpAndSettle();
+    for (final value in ['ƒ/1.8', '26 mm', '1/125 s']) {
+      expect(find.text(value), findsOneWidget);
+    }
+    expect(find.text('感光度'), findsNothing);
+  });
+
   testWidgets('视频角标打开详情并暂停，使用原视频的尺寸和时长', (tester) async {
     const channel = MethodChannel('cn.fanpian/round');
     final messenger =

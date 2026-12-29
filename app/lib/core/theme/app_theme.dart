@@ -101,7 +101,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         dragHandleColor: c.ink3.withValues(alpha: 0.35),
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
         ),
       ),
       appBarTheme: AppBarTheme(
@@ -131,15 +131,15 @@ class AppText {
   static const tnum = [FontFeature.tabularFigures()];
 
   static TextStyle h1(AppColors c) => TextStyle(
-    fontSize: 38,
+    fontSize: 34,
     fontWeight: FontWeight.w800,
-    letterSpacing: -1.2,
+    letterSpacing: -0.85,
     height: 1.06,
     color: c.ink,
   );
 
   static TextStyle h1Small(AppColors c) => TextStyle(
-    fontSize: 27,
+    fontSize: 26,
     fontWeight: FontWeight.w800,
     letterSpacing: -0.65,
     height: 1.06,
@@ -155,7 +155,7 @@ class AppText {
   );
 
   static TextStyle sub(AppColors c) => TextStyle(
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: FontWeight.w400,
     height: 1.5,
     letterSpacing: 0.2,

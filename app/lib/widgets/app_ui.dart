@@ -632,6 +632,12 @@ Future<T?> showAppActionSheet<T>({
 }) {
   return showModalBottomSheet<T>(
     context: context,
+    sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: Duration(milliseconds: 280),
+            reverseDuration: Duration(milliseconds: 210),
+          ),
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: context.c.scrim,
@@ -645,7 +651,7 @@ Future<T?> showAppActionSheet<T>({
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
           decoration: BoxDecoration(
             color: dark ? c.sheet : c.glass,
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(32),
             border: Border.all(color: c.rim),
             boxShadow: [
               BoxShadow(
@@ -909,11 +915,8 @@ Future<bool?> showAppConfirmDialog({
               const SizedBox(height: 10),
               Text(
                 message,
-                style: AppText.sub(c).copyWith(
-                  fontSize: 14,
-                  height: 1.55,
-                  color: c.ink2,
-                ),
+                style: AppText.sub(c)
+                    .copyWith(fontSize: 14, height: 1.55, color: c.ink2),
               ),
               const SizedBox(height: 20),
               Row(

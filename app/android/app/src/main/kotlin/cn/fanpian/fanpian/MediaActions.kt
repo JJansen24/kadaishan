@@ -17,6 +17,19 @@ internal class MediaActions(private val activity: Activity, messenger: BinaryMes
 
     init {
         MethodChannel(messenger, "cn.fanpian/actions").setMethodCallHandler { call, result ->
+            if (call.method == "map") {
+                try {
+                    val lat = requireNotNull(call.argument<Double>("lat"))
+                    val lng = requireNotNull(call.argument<Double>("lng"))
+                    require(lat in -90.0..90.0 && lng in -180.0..180.0)
+                    val point = android.net.Uri.parse("geo:$lat,$lng?q=$lat,$lng")
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, point))
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("map", e.message, null)
+                }
+                return@setMethodCallHandler
+            }
             if (call.method != "share") return@setMethodCallHandler result.notImplemented()
             try {
                 val video = call.argument<Boolean>("video") == true
@@ -36,6 +49,10 @@ internal class MediaActions(private val activity: Activity, messenger: BinaryMes
         }
         MethodChannel(messenger, "cn.fanpian/archive", io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            if (call.method == "supportsCreation") {
+                result.success(Build.VERSION.SDK_INT >= 29)
+                return@setMethodCallHandler
+            }
             if (call.method != "copy") return@setMethodCallHandler result.notImplemented()
             try {
                 result.success(copy(call.argument<String>("id")!!,call.argument<String>("album")!!))
@@ -47,7 +64,13 @@ internal class MediaActions(private val activity: Activity, messenger: BinaryMes
 
     private fun copy(id: String, album: String): Boolean {
         check(Build.VERSION.SDK_INT >= 29)
-        val destination = resolver.query(files, arrayOf("relative_path","volume_name"),
+        val destination = if (album.startsWith("new:")) {
+            val name = album.removePrefix("new:")
+            require(name.isNotBlank() && name.length <= 48 && name == name.trim() &&
+                !name.startsWith('.') && !name.endsWith('.') &&
+                name.none { it.code < 32 || it in "/\\:*?\"<>|" })
+            "Pictures/$name/" to MediaStore.VOLUME_EXTERNAL_PRIMARY
+        } else resolver.query(files, arrayOf("relative_path","volume_name"),
             "bucket_id = ? AND media_type IN (1,3)", arrayOf(album), null)?.use {
             check(it.moveToFirst())
             it.getString(0) to it.getString(1)

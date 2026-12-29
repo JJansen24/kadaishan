@@ -1,3 +1,7 @@
+import 'create_album.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../data/services/album_order.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/device_profile.dart';
@@ -32,7 +36,8 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
   List<AlbumItem> _albums = [];
   List<String> _favorites = const [];
   MediaItem? _favoriteCover;
-  bool _loading = true, _failed = false, _searching = false, _byCount = false;
+  bool _loading = true, _failed = false, _searching = false;
+  AlbumOrder? _order;
   int _generation = 0;
 
   @override
@@ -63,11 +68,14 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
   Future<void> _load() async {
     final run = ++_generation;
     try {
-      final albums = await _repo.loadAlbums();
+      final rows = await _repo.loadAlbums();
+      final order = await AlbumOrder.load();
+      final albums = await order.merge(rows);
       final favorites = (await FavoriteStore.load()).reversed.toList();
       if (!mounted || run != _generation) return;
       setState(() {
         _albums = albums;
+        _order = order;
         _favorites = favorites;
         _loading = false;
         _failed = false;
@@ -122,35 +130,267 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
     _loadCover(_generation);
   }
 
-  Future<void> _folderActions(AlbumItem album) async {
-    final organize = await showAppActionSheet<bool>(
+  Future<void> _save() async {
+    try {
+      await _order!.save();
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) {
+        showAppToast(context, '未能保存相簿设置', tone: AppToastTone.error);
+        await _load();
+      }
+    }
+  }
+
+  Future<void> _create() async {
+    final album = await createAlbum(context, _albums);
+    if (album != null && mounted) {
+      _search.clear();
+      _searching = false;
+      await _load();
+      if (mounted) showAppToast(context, '已新建「${album.name}」，下拉照片即可归档');
+    }
+  }
+
+  Future<void> _arrange() async {
+    final order = _order!;
+    final mode = await showAppActionSheet<AlbumSort>(
       context: context,
-      title: album.displayName,
-      subtitle: '${album.count} 项',
-      options: const [
+      title: '相簿顺序',
+      subtitle: '置顶相簿也会排在首页归档栏的最前面',
+      options: [
         AppMenuOption(
-          value: false,
-          label: '浏览相簿',
-          subtitle: '查看并管理此相簿中的照片与视频',
-          icon: Icons.photo_library_outlined,
+          value: AlbumSort.recent,
+          label: '最近拍摄',
+          selected: order.sort == AlbumSort.recent,
+          icon: Icons.schedule_rounded,
         ),
         AppMenuOption(
-          value: true,
-          label: '整理此相簿',
-          subtitle: '进入卡片滑流快速筛选',
-          icon: Icons.style_outlined,
+          value: AlbumSort.count,
+          label: '按数量排序',
+          selected: order.sort == AlbumSort.count,
+          icon: Icons.format_list_numbered_rounded,
+        ),
+        AppMenuOption(
+          value: AlbumSort.manual,
+          label: '自定义顺序',
+          subtitle: '拖动调整，最多置顶 4 个',
+          selected: order.sort == AlbumSort.manual,
+          icon: Icons.drag_indicator_rounded,
+          enabled: _albums.isNotEmpty,
         ),
       ],
     );
-    if (!mounted || organize == null) return;
-    if (organize) {
-      widget.onStartOrganize?.call(
-        album.id,
-        album.displayName,
-        MediaFilter.all,
+    if (!mounted || mode == null) return;
+    if (mode == AlbumSort.manual) {
+      final rows = order.ordered(_albums);
+      final pins = order.pins
+          .where(rows.map((a) => a.id).toSet().contains)
+          .toSet();
+      final saved = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: context.c.sheet,
+        shape: context.c.sheetShape(32),
+        showDragHandle: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, update) {
+            final c = ctx.c;
+            return FractionallySizedBox(
+              heightFactor: .85,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: Row(
+                        children: [
+                          GlassIconButton(
+                            tooltip: '取消排序',
+                            icon: Icons.close_rounded,
+                            onTap: () => Navigator.pop(ctx),
+                          ),
+                          Expanded(
+                            child: Text(
+                              '调整相簿',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: c.ink,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('保存'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                      child: Text(
+                        '拖动右侧手柄排序，点图钉置顶到首页归档栏。仅影响翻篇。',
+                        style: AppText.sub(c),
+                      ),
+                    ),
+                    Expanded(
+                      child: ReorderableListView.builder(
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+                        buildDefaultDragHandles: false,
+                        itemCount: rows.length,
+                        onReorderItem: (from, to) => update(() {
+                          final row = rows.removeAt(from);
+                          rows.insert(
+                            pins.contains(row.id)
+                                ? to.clamp(0, pins.length - 1)
+                                : to.clamp(pins.length, rows.length),
+                            row,
+                          );
+                        }),
+                        itemBuilder: (ctx, i) {
+                          final row = rows[i];
+                          final pinned = pins.contains(row.id);
+                          return ListTile(
+                            key: ValueKey(row.id),
+                            tileColor: c.popover,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            leading: IconButton(
+                              tooltip: pinned ? '取消置顶' : '置顶到首页',
+                              onPressed: () {
+                                if (!pinned && pins.length >= 4) {
+                                  showAppToast(ctx, '最多置顶 4 个，请先取消一个');
+                                  return;
+                                }
+                                update(() {
+                                  if (pinned) {
+                                    pins.remove(row.id);
+                                  } else {
+                                    pins.add(row.id);
+                                  }
+                                  rows.removeAt(i);
+                                  rows.insert(0, row);
+                                  final sorted = [
+                                    ...rows.where((r) => pins.contains(r.id)),
+                                    ...rows.where((r) => !pins.contains(r.id)),
+                                  ];
+                                  rows
+                                    ..clear()
+                                    ..addAll(sorted);
+                                });
+                              },
+                              icon: Icon(
+                                pinned
+                                    ? Icons.push_pin_rounded
+                                    : Icons.push_pin_outlined,
+                                color: pinned ? c.accentDeep : c.ink3,
+                                size: 20,
+                              ),
+                            ),
+                            title: Text(
+                              row.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: ReorderableDragStartListener(
+                              index: i,
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Icon(
+                                  Icons.drag_handle_rounded,
+                                  color: c.ink3,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
       );
-    } else {
-      _browse(album: album);
+      if (!mounted || saved != true) return;
+      final ids = rows.map((row) => row.id).toList();
+      order.manual = ids;
+      order.pins = ids.where(pins.contains).toList();
+    }
+    order.sort = mode;
+    await _save();
+  }
+
+  Future<void> _folderActions(AlbumItem album) async {
+    final order = _order!;
+    final pinned = order.pins.contains(album.id);
+    final pending = AlbumOrder.pending(album);
+    final action = await showAppActionSheet<String>(
+      context: context,
+      title: album.displayName,
+      subtitle: pending ? '首次归档后会出现在系统相册，原件保留在原处' : '${album.count} 项',
+      options: [
+        if (!pending)
+          const AppMenuOption(
+            value: 'browse',
+            label: '浏览相簿',
+            icon: Icons.photo_library_outlined,
+          ),
+        if (!pending && widget.onStartOrganize != null)
+          const AppMenuOption(
+            value: 'organize',
+            label: '整理此相簿',
+            icon: Icons.style_outlined,
+          ),
+        AppMenuOption(
+          value: 'pin',
+          label: pinned ? '取消置顶' : '置顶到首页',
+          subtitle: '首页下拉归档时优先显示，最多 4 个',
+          icon: pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+        ),
+        if (pending)
+          const AppMenuOption(
+            value: 'remove',
+            label: '移除空相簿',
+            subtitle: '仅移除翻篇内的空相簿记录',
+            destructive: true,
+            icon: Icons.remove_circle_outline,
+          ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'browse':
+        await _browse(album: album);
+      case 'organize':
+        widget.onStartOrganize?.call(
+          album.id,
+          album.displayName,
+          MediaFilter.all,
+        );
+      case 'pin':
+        order.pins.removeWhere((id) => !_albums.any((a) => a.id == id));
+        if (!pinned && order.pins.length >= 4) {
+          showAppToast(context, '最多置顶 4 个，请先取消一个');
+          return;
+        }
+        if (pinned) {
+          order.pins.remove(album.id);
+        } else {
+          order.pins.insert(0, album.id);
+        }
+        await _save();
+      case 'remove':
+        if (!pending) return;
+        order.removeDraft(album.name);
+        _albums.removeWhere((row) => row.id == album.id);
+        await _save();
     }
   }
 
@@ -158,21 +398,15 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final c = context.c;
     final query = _search.text.trim().toLowerCase();
-    final albums = _albums
-        .where(
-          (a) =>
-              a.displayName.toLowerCase().contains(query) ||
-              a.name.toLowerCase().contains(query),
-        )
-        .toList();
-    albums.sort((a, b) {
-      final result = _byCount
-          ? b.count.compareTo(a.count)
-          : (b.lastModified?.millisecondsSinceEpoch ?? 0).compareTo(
-              a.lastModified?.millisecondsSinceEpoch ?? 0,
-            );
-      return result == 0 ? a.displayName.compareTo(b.displayName) : result;
-    });
+    final albums =
+        _order?.ordered(
+          _albums.where(
+            (a) =>
+                a.displayName.toLowerCase().contains(query) ||
+                a.name.toLowerCase().contains(query),
+          ),
+        ) ??
+        <AlbumItem>[];
     final count = _albums.fold<int>(0, (sum, a) => sum + a.count);
     final showFavorites = query.isEmpty || '我的收藏'.contains(query);
     return Column(
@@ -216,19 +450,27 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
                       _loading
                           ? '正在读取相簿'
                           : '${_albums.length} 个文件夹  ·  $count 项',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: AppText.sub(c),
                     ),
                   ],
                 ),
               ),
               GlassIconButton(
-                icon: _byCount
-                    ? Icons.format_list_numbered_rounded
-                    : Icons.swap_vert_rounded,
-                tooltip: _byCount ? '切换到最近拍摄' : '按数量排序',
-                onTap: () => setState(() => _byCount = !_byCount),
+                size: 38,
+                icon: Icons.add_rounded,
+                tooltip: '新建相簿',
+                onTap: _order == null ? null : _create,
               ),
-              const SizedBox(width: 9),
+              const SizedBox(width: 6),
+              GlassIconButton(
+                size: 38,
+                icon: Icons.swap_vert_rounded,
+                tooltip: '相簿顺序',
+                onTap: _order == null ? null : _arrange,
+              ),
+              const SizedBox(width: 6),
               GlassIconButton(
                 icon: _searching ? Icons.close_rounded : Icons.search_rounded,
                 tooltip: _searching ? '关闭搜索' : '搜索相簿',
@@ -317,10 +559,11 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
                         return _Folder(
                           album: a,
                           index: i,
-                          onTap: () => _browse(album: a),
-                          onLongPress: widget.onStartOrganize == null
-                              ? null
-                              : () => _folderActions(a),
+                          pinned: _order!.pins.contains(a.id),
+                          onTap: () => AlbumOrder.pending(a)
+                              ? _folderActions(a)
+                              : _browse(album: a),
+                          onLongPress: () => _folderActions(a),
                         );
                       },
                     ),
@@ -339,6 +582,7 @@ class _Folder extends StatelessWidget {
     required this.album,
     required this.index,
     required this.onTap,
+    this.pinned = false,
     this.favorite = false,
     this.onLongPress,
   });
@@ -346,7 +590,7 @@ class _Folder extends StatelessWidget {
   final int index;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
-  final bool favorite;
+  final bool pinned, favorite;
   static const _palette = [
     Color(0xff138468),
     Color(0xff8662be),
@@ -362,10 +606,10 @@ class _Folder extends StatelessWidget {
       color: c.glass,
       shape: RoundedRectangleBorder(
         side: BorderSide(color: c.glassLine),
-        borderRadius: BorderRadius.circular(21),
+        borderRadius: BorderRadius.circular(AppRadius.group),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(21),
+        borderRadius: BorderRadius.circular(AppRadius.group),
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
@@ -412,6 +656,12 @@ class _Folder extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (pinned)
+                        Icon(
+                          Icons.push_pin_rounded,
+                          size: 15,
+                          color: c.accentDeep,
+                        ),
                       if (favorite)
                         const Padding(
                           padding: EdgeInsets.only(left: 4),

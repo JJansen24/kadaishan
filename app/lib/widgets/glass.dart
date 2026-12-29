@@ -30,7 +30,7 @@ class GlassCard extends StatelessWidget {
     final r = BorderRadius.circular(radius);
 
     final content = Padding(padding: padding, child: child);
-    final shape = RoundedRectangleBorder(
+    final shape = RoundedSuperellipseBorder(
       borderRadius: r,
       side: border ? BorderSide(color: c.glassLine) : BorderSide.none,
     );
@@ -65,7 +65,10 @@ class PaperBackground extends StatelessWidget {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  Color.alphaBlend(c.accent.withValues(alpha: 0.09), c.paper),
+                  Color.alphaBlend(
+                    Colors.white.withValues(alpha: .38),
+                    c.paper,
+                  ),
                   c.paper,
                   c.paper2,
                 ],
@@ -178,18 +181,54 @@ class GlassIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return IconButton(
-      onPressed: onTap,
-      tooltip: tooltip,
-      icon: child ?? Icon(icon, size: iconSize),
-      style: IconButton.styleFrom(
-        minimumSize: Size.square(size),
-        fixedSize: Size.square(size),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: c.glass,
-        foregroundColor: c.ink,
-        disabledBackgroundColor: c.glass2,
-        side: BorderSide(color: c.glassLine),
+    return _PressScale(
+      enabled: onTap != null,
+      child: IconButton(
+        onPressed: onTap,
+        tooltip: tooltip,
+        icon: child ?? Icon(icon, size: iconSize),
+        style: IconButton.styleFrom(
+          minimumSize: Size.square(size),
+          fixedSize: Size.square(size),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: c.glass,
+          foregroundColor: c.ink,
+          disabledBackgroundColor: c.glass2,
+          side: BorderSide(color: c.glassLine),
+        ),
+      ),
+    );
+  }
+}
+
+class _PressScale extends StatefulWidget {
+  const _PressScale({required this.child, required this.enabled});
+  final Widget child;
+  final bool enabled;
+
+  @override
+  State<_PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<_PressScale> {
+  bool pressed = false;
+  void change(bool active) {
+    if (pressed != active) setState(() => pressed = active);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active =
+        pressed && widget.enabled && !MediaQuery.disableAnimationsOf(context);
+    return Listener(
+      onPointerDown: (_) => change(true),
+      onPointerCancel: (_) => change(false),
+      onPointerUp: (_) => change(false),
+      child: AnimatedScale(
+        scale: active ? .92 : 1,
+        curve: Curves.easeOutCubic,
+        duration: Duration(milliseconds: active ? 80 : 180),
+        child: widget.child,
       ),
     );
   }

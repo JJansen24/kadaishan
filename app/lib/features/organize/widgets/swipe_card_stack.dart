@@ -8,6 +8,7 @@ import '../../../data/repositories/media_repository.dart';
 import '../../viewer/preview_actions.dart';
 import 'album_tray.dart';
 import '../../../core/user_preferences.dart';
+import '../../../data/services/album_order.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -52,6 +53,7 @@ class SwipeCardStack extends StatefulWidget {
   const SwipeCardStack({
     super.key,
     required this.onDecision,
+    this.onReveal,
     this.current,
     this.next1,
     this.next2,
@@ -65,6 +67,7 @@ class SwipeCardStack extends StatefulWidget {
   final MediaItem? next1;
   final MediaItem? next2;
   final VoidCallback? onTapCard;
+  final ValueChanged<double>? onReveal;
   final bool rightFavorite;
   final int index, total;
 
@@ -97,21 +100,32 @@ class SwipeCardStackState extends State<SwipeCardStack>
   bool get busy =>
       _submitting || _ctrl.isAnimating || _choosing || _copying || _tray;
 
-  Future<List<AlbumItem>> _loadAlbums() => _pending ??= MediaRepository()
-      .loadAlbums()
-      .then((items) {
-        if (mounted) {
-          setState(() => _albums = items);
-          if (_tray && _pointer != null && context.size != null) {
-            _target = _hit(_start! + _drag.value, context.size!);
+  int _albumRevision = -1;
+  Future<List<AlbumItem>> _loadAlbums() {
+    if (_albumRevision != AlbumOrder.revision) {
+      _albumRevision = AlbumOrder.revision;
+      _pending = null;
+      _albums = [];
+    }
+    return _pending ??= MediaRepository()
+        .loadAlbums()
+        .then((rows) async {
+          final order = await AlbumOrder.load();
+          final items = order.ordered(await order.merge(rows), tray: true);
+          _albumRevision = AlbumOrder.revision;
+          if (mounted) {
+            setState(() => _albums = items);
+            if (_tray && _pointer != null && !_viewport.isEmpty) {
+              _target = _hit(_start! + _drag.value, _viewport);
+            }
           }
-        }
-        return items;
-      })
-      .catchError((Object _) {
-        _pending = null;
-        return <AlbumItem>[];
-      });
+          return items;
+        })
+        .catchError((Object _) {
+          _pending = null;
+          return <AlbumItem>[];
+        });
+  }
 
   double _height(Size size) => (size.width * .22).clamp(76.0, 98.0);
   // 从按下点到相簿上沿的可用行程决定缩放速度，回拉沿原路径复原。
@@ -146,6 +160,18 @@ class SwipeCardStackState extends State<SwipeCardStack>
     return (point.dx / size.width * _slots).floor();
   }
 
+  Size _viewport = Size.zero;
+  void _reveal(Size size) {
+    final d = _drag.value;
+    widget.onReveal?.call(
+      _tray || size.isEmpty
+          ? 0.0
+          : math
+                .max(d.dx.abs() / size.width, -d.dy / size.height)
+                .clamp(0.0, 1.0),
+    );
+  }
+
   void _move(Offset point, Size size) {
     if (_start == null || _copying || _ctrl.isAnimating) return;
     final delta = point - _start!;
@@ -169,6 +195,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
       setState(() => _tray = true);
     }
     _drag.value = delta;
+    _reveal(size);
     if (!_tray) return;
     final target = _hit(point, size);
     if (target != _target) {
@@ -295,6 +322,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
         ? t * t * (3 - 2 * t) + _exitSlope * t * (1 - t) * (1 - t)
         : Curves.easeOutCubic.transform(t);
     _drag.value = Offset.lerp(_from, _to, progress)!;
+    if (mounted) _reveal(_viewport);
   }
 
   @override
@@ -382,6 +410,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
       if (mounted && current == widget.current) {
         _submitting = false;
         _drag.value = Offset.zero;
+        widget.onReveal?.call(0);
       }
     }
   }
@@ -398,6 +427,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
     return LayoutBuilder(
       builder: (context, box) {
         final size = box.biggest;
+        _viewport = size;
         Size frame(MediaItem item) {
           if (fit == BoxFit.cover) return size;
           final ratio = item.orientatedAspectRatio.clamp(.25, 4.0);

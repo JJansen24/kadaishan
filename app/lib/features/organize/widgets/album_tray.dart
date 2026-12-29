@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../widgets/glass.dart';
+import '../../albums/view/create_album.dart';
 import '../../../widgets/media_thumb.dart';
 
 class AlbumTray extends StatelessWidget {
@@ -140,6 +141,19 @@ Future<AlbumItem?> chooseAlbum(
                         Expanded(
                           child: Text('添加到相簿', style: AppText.h1Small(c)),
                         ),
+                        GlassIconButton(
+                          icon: Icons.add_rounded,
+                          tooltip: '新建相簿',
+                          onTap: () async {
+                            final rows = await albums;
+                            if (!context.mounted) return;
+                            final created = await createAlbum(context, rows);
+                            if (created != null && context.mounted) {
+                              Navigator.pop(context, created);
+                            }
+                          },
+                        ),
+                        const SizedBox(width: 8),
                         GlassIconButton(
                           icon: Icons.close_rounded,
                           onTap: () => Navigator.pop(context),

@@ -424,7 +424,8 @@ class MainActivity : FlutterActivity() {
         val covers = mutableMapOf<String, Map<String, Any?>>()
         val dates = mutableMapOf<String, Long>()
         val cursor = contentResolver.query(MediaStore.Files.getContentUri("external"),
-            columns + arrayOf("bucket_id", "bucket_display_name"),
+            columns + arrayOf("bucket_id", "bucket_display_name") +
+                (if (Build.VERSION.SDK_INT >= 29) arrayOf("relative_path", "volume_name") else emptyArray<String>()),
             "media_type IN (1,3) AND _size > 0 AND bucket_id IS NOT NULL", null, "_id DESC")
             ?: error("MediaStore unavailable")
         cursor.use {
@@ -435,6 +436,8 @@ class MainActivity : FlutterActivity() {
                 if (date <= (dates[bucket] ?: -1L)) continue
                 dates[bucket] = date
                 covers[bucket] = mapOf("id" to bucket, "name" to (it.getString(12) ?: "未命名"),
+                    "path" to if (Build.VERSION.SDK_INT >= 29 && it.getString(14) == "external_primary")
+                        it.getString(13) else null,
                     "cover" to row(it))
             }
         }
@@ -567,8 +570,8 @@ class MainActivity : FlutterActivity() {
             val descriptor = try {
                 contentResolver.openFileDescriptor(original, "r")
             } catch (e: Exception) {
-                // 未授权原始位置时，仍可从普通视频流读取时长和画面尺寸。
-                if (!video || original == uri) throw e
+                // 未授权位置时仍从脱敏文件读取拍摄参数、时长和尺寸。
+                if (original == uri) throw e
                 contentResolver.openFileDescriptor(uri, "r")
             }
             descriptor?.use { fd ->
@@ -611,6 +614,9 @@ class MainActivity : FlutterActivity() {
                         else -> "$make $model"
                     }
                     if (camera.isNotEmpty()) out["camera"] = camera
+                    for (tag in listOf("FNumber", "ExposureTime", "FocalLength", "ISOSpeedRatings")) {
+                        exif.getAttributeDouble(tag, 0.0).takeIf { it.isFinite() && it > 0 }?.let { out[tag] = it }
+                    }
                 }
             }
         } catch (_: Exception) {

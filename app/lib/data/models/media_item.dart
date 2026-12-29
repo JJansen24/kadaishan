@@ -154,7 +154,9 @@ class MediaItem {
 
 /// 一个相簿
 class AlbumItem {
+  final String? path;
   const AlbumItem({
+    this.path,
     required this.id,
     required this.name,
     required this.count,
@@ -170,6 +172,7 @@ class AlbumItem {
 
   /// 把系统相簿名本地化（photo_manager 在部分 ROM 上返回英文）
   String get displayName {
+    if (id.startsWith('new:')) return name;
     const map = <String, String>{
       'Recent': '最近项目',
       'All': '所有照片',

@@ -39,6 +39,66 @@ MediaItem _item(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('附近回忆使用文件坐标，排除当前文件和 500 米外的项目', () {
+    final moment = DateTime(2026, 3);
+    final region = FootprintRegion(
+      name: '北京',
+      items: [for (var i = 0; i < 4; i++) _item('$i', i + 1, video: i == 1)],
+      captions: const {},
+      coordinates: const {
+        '0': (39.9, 116.4),
+        '1': (39.904, 116.4),
+        '2': (39.905, 116.4),
+      },
+      photos: 3,
+      videos: 1,
+      coverItems: const [],
+      firstVisit: moment,
+      lastVisit: moment,
+    );
+    final result = FootprintRepository().nearby([region], (39.9, 116.4), '0');
+    expect(result!.items.single.id, '1');
+    expect(result.videos, 1);
+    expect(FootprintRepository().nearby([region], (30, 120), '0'), isNull);
+  });
+
+  testWidgets('拍摄地点从缩略图展开为地图，可以返回信息面板', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final item = _item('91', 1);
+    thumbCache.put(item.id, 512, makePhoto());
+    addTearDown(thumbCache.clear);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => openPhotoLocation(
+                ctx,
+                item,
+                (39.9, 116.4),
+                '北京',
+                '2026年3月1日',
+                const Rect.fromLTWH(40, 400, 52, 52),
+              ),
+              child: const Text('地点'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('地点'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('查看附近照片'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭拍摄地图'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('地点'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('足迹写入每批结果，重开跳过无位置项，读取异常留待重试', () async {
     const channel = MethodChannel('test/journey');
     final messenger =
@@ -366,11 +426,7 @@ void main() {
             PreviewLibrary(trash: bin, changed: () {}, child: child!),
         theme: AppTheme.build(AppColors.light),
         home: Scaffold(
-          body: JourneyMap(
-            regions: [yn],
-            topInset: 80,
-            onRefresh: () async {},
-          ),
+          body: JourneyMap(regions: [yn], topInset: 80, onRefresh: () async {}),
         ),
       ),
     );
@@ -390,6 +446,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('在大理的 2 个瞬间'), findsOneWidget);
+    final drawer = find.byType(DraggableScrollableSheet);
+    final height = tester.getSize(drawer).height;
+    await tester.drag(find.text('在大理的 2 个瞬间'), const Offset(0, -210));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getSize(drawer).height, greaterThan(height));
+    await tester.drag(find.text('在大理的 2 个瞬间'), const Offset(0, 445));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getSize(drawer).height, lessThan(height));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
@@ -505,11 +571,7 @@ void main() {
             PreviewLibrary(trash: bin, changed: () {}, child: child!),
         theme: AppTheme.build(AppColors.dark),
         home: Scaffold(
-          body: JourneyMap(
-            regions: [gd],
-            topInset: 80,
-            onRefresh: () async {},
-          ),
+          body: JourneyMap(regions: [gd], topInset: 80, onRefresh: () async {}),
         ),
       ),
     );

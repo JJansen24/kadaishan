@@ -41,6 +41,7 @@ class MediaRepository {
             return AlbumItem(
               id: r['id'] as String,
               name: r['name'] as String,
+              path: r['path'] as String?,
               count: r['count'] as int,
               cover: cover,
               lastModified: cover.createdAt,

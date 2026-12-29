@@ -48,24 +48,26 @@ class AppColors {
   Color get rim => _dark ? const Color(0x38ffffff) : glassLine;
   Color get scrim => _dark ? const Color(0xa6000000) : Colors.black38;
   RoundedRectangleBorder sheetShape(double radius) => RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+    borderRadius: BorderRadius.vertical(
+      top: Radius.circular(radius.clamp(32.0, 36.0)),
+    ),
     side: _dark ? BorderSide(color: rim, width: .8) : BorderSide.none,
   );
 
   static const light = AppColors(
-    paper: Color(0xFFF7F8F4),
-    paper2: Color(0xFFEFF2EC),
-    ink: Color(0xFF172E29),
-    ink2: Color(0xBF_172E29),
-    ink3: Color(0x99_172E29),
+    paper: Color(0xFFF2F2F7),
+    paper2: Color(0xFFE9E9EF),
+    ink: Color(0xFF191A1F),
+    ink2: Color(0xBF_191A1F),
+    ink3: Color(0x99_191A1F),
     glass: Color(0xFF_FFFFFF),
     glass2: Color(0xE6_FFFFFF),
-    glassLine: Color(0x13_172E29),
+    glassLine: Color(0x13_191A1F),
     accent: Color(0xFF6CE0B4),
-    accentDeep: Color(0xFF12A46F),
+    accentDeep: Color(0xFF087B56),
     accentText: Color(0xFF03241A),
     danger: Color(0xFFD34D55),
-    shadow: Color(0x4D_1E3228),
+    shadow: Color(0x35_13141A),
   );
 
   static const dark = AppColors(
