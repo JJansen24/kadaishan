@@ -1,8 +1,11 @@
 import 'dart:async';
+
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/theme/app_motion.dart';
 
 import '../../widgets/gif_photo.dart';
 import '../../core/theme/app_theme.dart';
@@ -227,8 +230,8 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                 tween: Tween(begin: 0, end: 1),
                 duration: MediaQuery.disableAnimationsOf(context)
                     ? Duration.zero
-                    : const Duration(milliseconds: 135),
-                curve: Curves.easeOut,
+                    : const Duration(milliseconds: 190),
+                curve: AppMotion.blend,
                 onEnd: () {
                   if (mounted && _bytes == data) {
                     setState(() => _underlay = null);
@@ -494,7 +497,12 @@ class MediaPager extends StatefulWidget {
 class _MediaPagerState extends State<MediaPager> {
   final _trashBatch = TrashBin.newBatch();
   late int _index = widget.initial;
-  late final _pages = PageController(initialPage: _index);
+  // 给相邻画面留一道黑边，分页间距由视口承担，不缩放视频纹理或挪动角标。
+  static const _stride = 1.036;
+  late final _pages = PageController(
+    initialPage: _index,
+    viewportFraction: _stride,
+  );
   bool _zoomed = false;
   bool _scrubbing = false;
   bool _paging = false;
@@ -657,8 +665,8 @@ class _MediaPagerState extends State<MediaPager> {
     } else {
       _pages.animateToPage(
         index,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 325),
+        curve: AppMotion.travel,
       );
     }
   }
@@ -695,6 +703,75 @@ class _MediaPagerState extends State<MediaPager> {
     super.dispose();
   }
 
+  Widget _buildSlide(int i, int total) {
+    final item = widget.items[i];
+    final active = i == _index;
+    final position = '${i + 1} / $total';
+    if (item.isVideo) {
+      // 邻页采用与 VideoViewerPage 同构的轻量封面（零位移、零播放器实例）；
+      // 底部操作栏由外层 MediaPager 固定不动，只有中间内容在滑动。
+      return active
+          ? VideoViewerPage(
+              key: ValueKey('v-${item.id}'),
+              heroTag: '${widget.heroPrefix}-${item.id}',
+              item: item,
+              position: position,
+              readyToPlay: !_paging,
+              showBottomBar: false,
+              onChromeVisible: (v) {
+                if (mounted && _index == i && _chromeVisible != v) {
+                  setState(() => _chromeVisible = v);
+                }
+              },
+              onHasTransport: (v) {
+                if (mounted && _index == i && _videoHasTransport != v) {
+                  setState(() => _videoHasTransport = v);
+                }
+              },
+              onScrubbing: (v) {
+                if (mounted && _index == i && _scrubbing != v) {
+                  setState(() => _scrubbing = v);
+                }
+              },
+              onScrubPreviewing: (v) {
+                if (mounted && _index == i && _scrubPreviewing != v) {
+                  setState(() => _scrubPreviewing = v);
+                }
+              },
+              onBindPause: (fn) {
+                if (_index == i) _pauseActiveVideo = fn;
+              },
+            )
+          : VideoSlidePreview(
+              key: ValueKey('vs-${item.id}'),
+              item: item,
+              position: position,
+              showBottomBar: false,
+            );
+    }
+    return TickerMode(
+      key: ValueKey('p-${item.id}'),
+      enabled: active,
+      child: MediaViewerPage(
+        item: item,
+        paging: _paging,
+        position: position,
+        showBottomBar: false,
+        heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
+        onChromeVisible: (v) {
+          if (mounted && _index == i && _chromeVisible != v) {
+            setState(() => _chromeVisible = v);
+          }
+        },
+        onZoom: (v) {
+          if (mounted && _index == i && _zoomed != v) {
+            setState(() => _zoomed = v);
+          }
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final safeBottom = MediaQuery.paddingOf(context).bottom;
@@ -727,78 +804,10 @@ class _MediaPagerState extends State<MediaPager> {
                 // 越过中线只更新候选页，等滚动落稳再转交播放器和操作栏。
                 _pendingIndex = i;
               },
-              itemBuilder: (context, i) {
-                final item = widget.items[i];
-                final active = i == _index;
-                final position = '${i + 1} / $total';
-                if (item.isVideo) {
-                  // 邻页采用与 VideoViewerPage 同构的轻量封面（零位移、零播放器实例）；
-                  // 底部操作栏由外层 MediaPager 固定不动，只有中间内容在滑动。
-                  return active
-                      ? VideoViewerPage(
-                          key: ValueKey('v-${item.id}'),
-                          heroTag: '${widget.heroPrefix}-${item.id}',
-                          item: item,
-                          position: position,
-                          readyToPlay: !_paging,
-                          showBottomBar: false,
-                          onChromeVisible: (v) {
-                            if (mounted && _index == i && _chromeVisible != v) {
-                              setState(() => _chromeVisible = v);
-                            }
-                          },
-                          onHasTransport: (v) {
-                            if (mounted &&
-                                _index == i &&
-                                _videoHasTransport != v) {
-                              setState(() => _videoHasTransport = v);
-                            }
-                          },
-                          onScrubbing: (v) {
-                            if (mounted && _index == i && _scrubbing != v) {
-                              setState(() => _scrubbing = v);
-                            }
-                          },
-                          onScrubPreviewing: (v) {
-                            if (mounted &&
-                                _index == i &&
-                                _scrubPreviewing != v) {
-                              setState(() => _scrubPreviewing = v);
-                            }
-                          },
-                          onBindPause: (fn) {
-                            if (_index == i) _pauseActiveVideo = fn;
-                          },
-                        )
-                      : VideoSlidePreview(
-                          key: ValueKey('vs-${item.id}'),
-                          item: item,
-                          position: position,
-                          showBottomBar: false,
-                        );
-                }
-                return TickerMode(
-                  key: ValueKey('p-${item.id}'),
-                  enabled: active,
-                  child: MediaViewerPage(
-                    item: item,
-                    paging: _paging,
-                    position: position,
-                    showBottomBar: false,
-                    heroTag: active ? '${widget.heroPrefix}-${item.id}' : null,
-                    onChromeVisible: (v) {
-                      if (mounted && _index == i && _chromeVisible != v) {
-                        setState(() => _chromeVisible = v);
-                      }
-                    },
-                    onZoom: (v) {
-                      if (mounted && _index == i && _zoomed != v) {
-                        setState(() => _zoomed = v);
-                      }
-                    },
-                  ),
-                );
-              },
+              itemBuilder: (context, i) => FractionallySizedBox(
+                widthFactor: 1 / _stride,
+                child: _buildSlide(i, total),
+              ),
             ),
           ),
           if (_undoId != null && _chromeVisible)

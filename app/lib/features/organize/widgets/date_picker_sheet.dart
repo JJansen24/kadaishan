@@ -1,6 +1,6 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -72,7 +72,7 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
 
   void _selectDate(DateTime date, {bool jumpPage = true}) {
     final target = _clampDate(date);
-    HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     final idx = _monthIndex(target.year, target.month);
     setState(() {
       _selected = target;
@@ -99,7 +99,7 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
     if (year == _today.year && m > _today.month) m = _today.month;
     final idx = _monthIndex(year, m).clamp(0, _maxMonthIndex);
     final (y, clampedMonth) = _fromMonthIndex(idx);
-    HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     setState(() {
       _viewYear = y;
       _viewMonth = clampedMonth;
@@ -313,7 +313,7 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(12),
                           onTap: () {
-                            HapticFeedback.selectionClick();
+                            AppHaptics.select(context);
                             setState(() => _pickingMonth = !_pickingMonth);
                           },
                           child: Padding(
@@ -511,7 +511,7 @@ class _OrganizeDateSheetState extends State<_OrganizeDateSheet> {
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () {
-                      HapticFeedback.selectionClick();
+                      AppHaptics.select(context);
                       setState(() {
                         _viewYear = y;
                         if (_viewYear == _today.year &&

@@ -8,10 +8,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/user_preferences.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/footprint_repository.dart';
 import '../../../data/services/region_lookup.dart';
@@ -733,7 +733,7 @@ class _JourneyMapState extends State<JourneyMap>
   // ---------------- 省份胶囊飞跃 / 缩放 / 气泡交互 ----------------
 
   void _focusProvince(String? province) {
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     setState(() => _selectedProvince = province);
     if (province == null) {
       _fitOnlineOverview();
@@ -874,7 +874,7 @@ class _JourneyMapState extends State<JourneyMap>
   }
 
   void _onTapCluster(_MapCluster cluster) {
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     final provinces = cluster.distinctProvinces;
     final distinctPlaces = {
       for (final p in cluster.pins) '${p.region.name}/${p.placeName ?? ''}',

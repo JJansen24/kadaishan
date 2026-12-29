@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../core/device_profile.dart';
 import '../../viewer/media_viewer_page.dart';
 import '../../../core/theme/app_colors.dart';
@@ -505,17 +506,21 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
               showAppToast(context, '这张照片已受保护', tone: AppToastTone.warning);
               return;
             }
+            final selected = g.selectedIds.contains(id);
+            if (!selected && g.selectedIds.length == g.count - 1) {
+              showAppToast(
+                context,
+                '每组至少留一张，请先取消另一张的勾选',
+                tone: AppToastTone.warning,
+              );
+              return;
+            }
+            AppHaptics.select(context);
             setState(() {
-              if (!g.selectedIds.remove(id)) {
-                if (g.selectedIds.length == g.count - 1) {
-                  showAppToast(
-                    context,
-                    '每组至少留一张，请先取消另一张的勾选',
-                    tone: AppToastTone.warning,
-                  );
-                } else {
-                  g.selectedIds.add(id);
-                }
+              if (selected) {
+                g.selectedIds.remove(id);
+              } else {
+                g.selectedIds.add(id);
               }
             });
           },

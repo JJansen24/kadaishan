@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
@@ -645,9 +646,14 @@ class _ReviewGridState extends State<ReviewGrid> {
                                               behavior: HitTestBehavior.opaque,
                                               onTap: locked
                                                   ? null
-                                                  : () => setState(
-                                                      () => _set(e, !on),
-                                                    ),
+                                                  : () {
+                                                      AppHaptics.select(
+                                                        context,
+                                                      );
+                                                      setState(
+                                                        () => _set(e, !on),
+                                                      );
+                                                    },
                                               child: SizedBox.square(
                                                 dimension: 44,
                                                 child: Center(

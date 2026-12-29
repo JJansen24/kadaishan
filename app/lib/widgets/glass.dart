@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import 'press_feedback.dart';
 
 /// 统一的轻量表面，无需为列表中每一项重复采样背景。
 class GlassCard extends StatelessWidget {
@@ -40,11 +41,14 @@ class GlassCard extends StatelessWidget {
         child: content,
       );
     }
-    return Material(
-      color: tint ?? c.glass,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: content),
+    return PressFeedback(
+      scale: .982,
+      child: Material(
+        color: tint ?? c.glass,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onTap, child: content),
+      ),
     );
   }
 }
@@ -181,7 +185,7 @@ class GlassIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return _PressScale(
+    return PressFeedback(
       enabled: onTap != null,
       child: IconButton(
         onPressed: onTap,
@@ -196,39 +200,6 @@ class GlassIconButton extends StatelessWidget {
           disabledBackgroundColor: c.glass2,
           side: BorderSide(color: c.glassLine),
         ),
-      ),
-    );
-  }
-}
-
-class _PressScale extends StatefulWidget {
-  const _PressScale({required this.child, required this.enabled});
-  final Widget child;
-  final bool enabled;
-
-  @override
-  State<_PressScale> createState() => _PressScaleState();
-}
-
-class _PressScaleState extends State<_PressScale> {
-  bool pressed = false;
-  void change(bool active) {
-    if (pressed != active) setState(() => pressed = active);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final active =
-        pressed && widget.enabled && !MediaQuery.disableAnimationsOf(context);
-    return Listener(
-      onPointerDown: (_) => change(true),
-      onPointerCancel: (_) => change(false),
-      onPointerUp: (_) => change(false),
-      child: AnimatedScale(
-        scale: active ? .92 : 1,
-        curve: Curves.easeOutCubic,
-        duration: Duration(milliseconds: active ? 80 : 180),
-        child: widget.child,
       ),
     );
   }

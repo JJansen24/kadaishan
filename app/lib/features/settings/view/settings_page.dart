@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_controller.dart';
@@ -288,16 +289,18 @@ class _SettingsPageState extends State<SettingsPage>
   }) => _row(
     name,
     hint: hint,
-    onTap: () => onChanged(!active),
+    onTap: () {
+      AppHaptics.select(context);
+      onChanged(!active);
+    },
     trailing: AppSwitch(value: active, onChanged: onChanged),
   );
 
-  Widget _option(Preference key, String label, {String? hint}) => _toggle(
-    label,
-    key.enabled(context),
-    (v) => _prefs.set(key, v),
-    hint: hint,
-  );
+  Widget _option(Preference key, String label, {String? hint}) =>
+      _toggle(label, key.enabled(context), (v) {
+        _prefs.set(key, v);
+        if (v && key == Preference.haptics) AppHaptics.select(context);
+      }, hint: hint);
 
   @override
   Widget build(BuildContext context) {
@@ -409,7 +412,11 @@ class _SettingsPageState extends State<SettingsPage>
                             '卡片显示全图',
                             hint: '按原始比例完整显示照片',
                           ),
-                          _option(Preference.haptics, '整理时震动'),
+                          _option(
+                            Preference.haptics,
+                            '触感反馈',
+                            hint: '切换、选择和整理时轻振',
+                          ),
                         ]),
                         _group('实况与视频', [
                           _option(

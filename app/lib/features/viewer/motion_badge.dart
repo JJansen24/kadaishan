@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_haptics.dart';
 import '../../core/user_preferences.dart';
 import '../../data/models/media_item.dart';
 import '../../widgets/app_toast.dart';
@@ -236,8 +237,8 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       _stop();
       return;
     }
-    if (held && Preference.haptics.read(context)) {
-      HapticFeedback.selectionClick();
+    if (held) {
+      AppHaptics.select(context);
     }
     _active?._stop();
     _active = this;

@@ -6,7 +6,7 @@ class TabSwitcher extends StatefulWidget {
     super.key,
     required this.index,
     required this.children,
-    this.duration = const Duration(milliseconds: 250),
+    this.duration = const Duration(milliseconds: 315),
   }) : assert(index >= 0 && index < children.length);
 
   final int index;
@@ -26,17 +26,17 @@ class _TabSwitcherState extends State<TabSwitcher>
   bool _reduceMotion = false;
 
   double get _incoming => const Interval(
-    .20,
-    1,
-    curve: Curves.easeOutCubic,
+    .08,
+    .92,
+    curve: Cubic(.28, .07, .32, 1),
   ).transform(_clock.value);
   double get _leaving =>
       _startOpacity *
       (1 -
           const Interval(
             0,
-            .40,
-            curve: Curves.easeInQuad,
+            .54,
+            curve: Curves.easeInOut,
           ).transform(_clock.value));
   double get _scale => 1 - .024 * (1 - _incoming);
 
@@ -94,7 +94,9 @@ class _TabSwitcherState extends State<TabSwitcher>
         child: ExcludeFocus(
           excluding: !active,
           child: AnimatedBuilder(
-            animation: _clock,
+            animation: active || i == _outgoing
+                ? _clock
+                : kAlwaysDismissedAnimation,
             child: RepaintBoundary(child: widget.children[i]),
             builder: (context, child) {
               final opacity = active

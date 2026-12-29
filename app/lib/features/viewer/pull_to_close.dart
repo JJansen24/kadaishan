@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme/app_motion.dart';
+
 import '../../widgets/preview_anchor.dart';
 
 /// 下拉和退场共用同一棵渲染树，视频纹理直到退场结束才释放。
@@ -11,8 +13,8 @@ class PreviewRoute extends PageRouteBuilder<void> {
     : super(
         opaque: false,
         allowSnapshotting: false,
-        transitionDuration: const Duration(milliseconds: 260),
-        reverseTransitionDuration: const Duration(milliseconds: 280),
+        transitionDuration: const Duration(milliseconds: 325),
+        reverseTransitionDuration: AppMotion.panelOut,
         pageBuilder: (context, _, _) => builder(context),
       );
 
@@ -91,7 +93,7 @@ class PreviewRoute extends PageRouteBuilder<void> {
         final dy = _pull.value;
         final pulling = dy > 0;
         final t = _closing ? 1 - animation.value : 0.0;
-        final end = Curves.easeOutCubic.transform(t);
+        final end = AppMotion.arrive.transform(t);
         final center = screen.center(Offset.zero);
         final distance = (dy / screen.height).clamp(0.0, .68);
         final dragScale = 1 - distance * .78;
@@ -124,7 +126,7 @@ class PreviewRoute extends PageRouteBuilder<void> {
             center;
         final opacity = _closing && target != null && !reduced
             ? 1 - const Interval(.78, 1, curve: Curves.easeInOut).transform(t)
-            : Curves.easeOut.transform(animation.value);
+            : AppMotion.blend.transform(animation.value);
         final shade = (1 - distance * 1.6).clamp(0.0, 1.0) * (1 - end);
         return ColoredBox(
           color: Colors.black.withValues(alpha: shade * opacity),
@@ -221,8 +223,10 @@ class _PullToCloseState extends State<PullToClose> {
     if (pull != null && pull.value > 0) {
       pull.animateTo(
         0,
-        duration: const Duration(milliseconds: 235),
-        curve: Curves.easeOutCubic,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : AppMotion.settle,
+        curve: AppMotion.arrive,
       );
     }
   }

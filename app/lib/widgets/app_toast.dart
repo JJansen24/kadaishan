@@ -1,7 +1,10 @@
 import 'dart:async';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+
+import '../core/theme/app_motion.dart';
 
 import '../core/theme/app_theme.dart';
 
@@ -183,6 +186,7 @@ class _AppToastOverlayState extends State<_AppToastOverlay>
   late AppToastTone _tone = widget.initialTone;
   late IconData? _icon = widget.initialIcon;
   late final AnimationController _enter;
+  late final _progress = _enter.drive(CurveTween(curve: AppMotion.travel));
   late final AnimationController _pulse;
   Timer? _timer;
   double _dragDy = 0;
@@ -193,8 +197,8 @@ class _AppToastOverlayState extends State<_AppToastOverlay>
     super.initState();
     _enter = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 210),
-      reverseDuration: const Duration(milliseconds: 160),
+      duration: AppMotion.menu,
+      reverseDuration: const Duration(milliseconds: 240),
     );
     _pulse = AnimationController(
       vsync: this,
@@ -273,12 +277,8 @@ class _AppToastOverlayState extends State<_AppToastOverlay>
     final topInset = MediaQuery.paddingOf(context).top;
     final maxWidth = math.min(context.sw - 36, 360.0);
 
-    final bg = dark
-        ? const Color(0xF2252A28)
-        : c.ink.withValues(alpha: 0.92);
-    final border = dark
-        ? c.rim
-        : Colors.white.withValues(alpha: 0.14);
+    final bg = dark ? const Color(0xF2252A28) : c.ink.withValues(alpha: 0.92);
+    final border = dark ? c.rim : Colors.white.withValues(alpha: 0.14);
     final fg = dark ? c.ink : Colors.white;
 
     final Widget leading = switch (_tone) {
@@ -310,11 +310,9 @@ class _AppToastOverlayState extends State<_AppToastOverlay>
               ),
     };
 
-    final curved = CurvedAnimation(
-      parent: _enter,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
+    final curved = MediaQuery.disableAnimationsOf(context)
+        ? kAlwaysCompleteAnimation
+        : _progress;
 
     return Positioned(
       top: topInset + 10,

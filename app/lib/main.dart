@@ -1,21 +1,22 @@
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/theme/app_motion.dart';
 import 'core/theme/theme_controller.dart';
 import 'core/user_preferences.dart';
-import 'data/repositories/trash_bin.dart';
 import 'data/models/media_item.dart';
+import 'data/repositories/trash_bin.dart';
+import 'features/albums/view/albums_page.dart';
+import 'features/footprint/view/footprint_page.dart';
+import 'features/organize/view/organize_page.dart';
+import 'features/settings/view/settings_page.dart';
+import 'features/similar/view/similar_page.dart';
+import 'features/viewer/preview_actions.dart';
 import 'widgets/drag_dismiss.dart';
 import 'widgets/glass.dart';
 import 'widgets/glass_tab_bar.dart';
 import 'widgets/launch_transition.dart';
 import 'widgets/tab_switcher.dart';
-import 'features/organize/view/organize_page.dart';
-import 'features/similar/view/similar_page.dart';
-import 'features/footprint/view/footprint_page.dart';
-import 'features/albums/view/albums_page.dart';
-import 'features/settings/view/settings_page.dart';
-import 'features/viewer/preview_actions.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -189,7 +190,8 @@ class _RootShellState extends State<RootShell> {
     await Navigator.of(context).push(
       PageRouteBuilder<void>(
         opaque: false,
-        transitionDuration: const Duration(milliseconds: 260),
+        transitionDuration: AppMotion.panelIn,
+        reverseTransitionDuration: AppMotion.panelOut,
         pageBuilder: (_, _, _) => DragDismiss(
           child: SettingsPage(
             theme: widget.theme,
@@ -197,22 +199,7 @@ class _RootShellState extends State<RootShell> {
             onChanged: (value) => options = value,
           ),
         ),
-        transitionsBuilder: (_, anim, _, child) {
-          final curved = CurvedAnimation(
-            parent: anim,
-            curve: Curves.easeOutCubic,
-          );
-          return FadeTransition(
-            opacity: curved,
-            child: SlideTransition(
-              position: Tween(
-                begin: const Offset(0, 0.04),
-                end: Offset.zero,
-              ).animate(curved),
-              child: child,
-            ),
-          );
-        },
+        transitionsBuilder: AppMotion.presentPanel,
       ),
     );
     // 合并多次拖动和选择，关闭页面时最多重建一次队列。

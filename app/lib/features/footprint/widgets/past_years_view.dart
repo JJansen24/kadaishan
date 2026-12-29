@@ -1,11 +1,10 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../widgets/drag_dismiss.dart';
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/user_preferences.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/memories_repository.dart';
 import '../../../widgets/app_ui.dart';
@@ -796,9 +795,7 @@ class _MonthDaySheetState extends State<_MonthDaySheet> {
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () {
-                          if (Preference.haptics.read(context)) {
-                            HapticFeedback.selectionClick();
-                          }
+                          AppHaptics.select(context);
                           setState(() {
                             _month = m;
                             if (_day > _daysInMonth) _day = _daysInMonth;
@@ -849,9 +846,7 @@ class _MonthDaySheetState extends State<_MonthDaySheet> {
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: () {
-                        if (Preference.haptics.read(context)) {
-                          HapticFeedback.selectionClick();
-                        }
+                        AppHaptics.select(context);
                         setState(() => _day = d);
                       },
                       child: Center(

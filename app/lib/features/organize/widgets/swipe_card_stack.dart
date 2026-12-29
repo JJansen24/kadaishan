@@ -1,9 +1,11 @@
 import 'dart:async';
+
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show VelocityTracker, kTouchSlop;
 import 'package:flutter/services.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../data/repositories/media_repository.dart';
 import '../../viewer/preview_actions.dart';
 import 'album_tray.dart';
@@ -11,6 +13,8 @@ import '../../../core/user_preferences.dart';
 import '../../../data/services/album_order.dart';
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../../core/theme/app_motion.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -80,7 +84,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
   late final _undo = AnimationController(
     vsync: this,
     value: 1,
-    duration: const Duration(milliseconds: 210),
+    duration: AppMotion.menu,
   );
   final _drag = ValueNotifier(Offset.zero);
   late final AnimationController _ctrl = AnimationController(vsync: this)
@@ -200,8 +204,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
     final target = _hit(point, size);
     if (target != _target) {
       _target = target;
-      if (target != null && Preference.haptics.read(context)) {
-        HapticFeedback.selectionClick();
+      if (target != null) {
+        AppHaptics.select(context);
       }
     }
   }
@@ -260,7 +264,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
         size.height - _height(size) * .42,
       );
     }
-    _ctrl.duration = Duration(milliseconds: target == null ? 210 : 260);
+    _ctrl.duration = target == null ? AppMotion.settle : AppMotion.menu;
     try {
       await _ctrl.forward(from: 0).orCancel;
     } on TickerCanceled {
@@ -320,7 +324,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
     // 飞出时沿用松手速度，末端速度归零。斜率限制在单调区间内，不越界回摆。
     final progress = _to != Offset.zero && _exitSlope > 0
         ? t * t * (3 - 2 * t) + _exitSlope * t * (1 - t) * (1 - t)
-        : Curves.easeOutCubic.transform(t);
+        : AppMotion.arrive.transform(t);
     _drag.value = Offset.lerp(_from, _to, progress)!;
     if (mounted) _reveal(_viewport);
   }
@@ -366,7 +370,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
     _exitSlope = 0;
     if (decision == null) {
       _to = Offset.zero;
-      _ctrl.duration = AppDuration.overlay;
+      _ctrl.duration = AppMotion.settle;
     } else {
       final horizontal =
           decision == SwipeDecision.delete ||
@@ -524,7 +528,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
                 final side = _tray || dx == 0
                     ? 0.0
                     : ((dx - offset.dy.abs()) / (dx * .45)).clamp(0.0, 1.0);
-                final entering = Curves.easeOutCubic.transform(_undo.value);
+                final entering = AppMotion.arrive.transform(_undo.value);
                 final travel = _tray
                     ? 0.0
                     : math

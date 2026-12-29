@@ -1,13 +1,15 @@
 import 'dart:async';
+
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../../core/app_haptics.dart';
+import '../../../core/theme/app_motion.dart';
 
 import '../../../widgets/drag_dismiss.dart';
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/user_preferences.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/footprint_repository.dart';
 import '../../../widgets/app_ui.dart';

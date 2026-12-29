@@ -1,10 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../widgets/drag_dismiss.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/services/album_order.dart';
 import '../../../widgets/app_toast.dart';
+import '../../../widgets/drag_dismiss.dart';
 
 Future<AlbumItem?> createAlbum(
   BuildContext context,
@@ -21,6 +22,7 @@ Future<AlbumItem?> createAlbum(
     var input = '';
     final name = await showDialog<String>(
       context: context,
+      animationStyle: AppMotion.dialog(context),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) {
           final error = AlbumOrder.validate(input, albums);

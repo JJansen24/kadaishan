@@ -1,6 +1,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/theme/app_motion.dart';
+
 /// 让内容区与标题共享同一条下拉轨迹，列表仍优先消费正常滚动。
 Future<T?> showAppSheet<T>({
   required BuildContext context,
@@ -12,7 +14,6 @@ Future<T?> showAppSheet<T>({
   bool isScrollControlled = false,
   bool useSafeArea = false,
   bool showDragHandle = false,
-  AnimationStyle? sheetAnimationStyle,
 }) => showModalBottomSheet<T>(
   context: context,
   backgroundColor: backgroundColor,
@@ -25,7 +26,7 @@ Future<T?> showAppSheet<T>({
   showDragHandle: false,
   sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
       ? AnimationStyle.noAnimation
-      : sheetAnimationStyle,
+      : AppMotion.sheet,
   builder: (ctx) => DragDismiss(
     sheet: true,
     child: showDragHandle
@@ -75,6 +76,10 @@ class _DragDismissState extends State<DragDismiss>
   double _height = 0;
   bool _scrolling = false;
   bool _closing = false;
+  bool _tracking = false;
+  bool _settling = false;
+  double _startOffset = 0;
+  double _settleFrom = 0;
   BottomSheet? get sheet => widget.sheet
       ? context.findAncestorWidgetOfExactType<BottomSheet>()
       : null;
@@ -83,14 +88,29 @@ class _DragDismissState extends State<DragDismiss>
     if (_closing || dy == 0 || (_distance == 0 && dy < 0)) return;
     final surface = sheet;
     final ctrl = surface?.animationController;
-    if (_distance == 0) {
+    if (!_tracking) {
       if (ModalRoute.isCurrentOf(context) == false ||
-          ctrl?.isAnimating == true) {
+          ctrl?.status == AnimationStatus.reverse) {
         return;
       }
       final box = context.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize || box.size.height == 0) return;
       _height = box.size.height;
+      _tracking = true;
+      _distance = 0;
+      if (ctrl != null && ctrl.isAnimating) {
+        // 中途接手时将曲线进度换回实际位置，切到线性跟手不会跳帧。
+        final curve = _settling
+            ? Split(_settleFrom, endCurve: AppMotion.arrive)
+            : AppMotion.arrive;
+        _distance = _height * (1 - curve.transform(ctrl.value));
+        ctrl.stop();
+      } else if (_settling && ctrl == null) {
+        _slide.stop();
+        _distance = _slide.value;
+      }
+      _startOffset = _settling ? 0 : _distance;
+      _settling = false;
       surface?.onDragStart?.call(DragStartDetails());
     }
     _distance = (_distance + dy).clamp(0.0, _height * .98);
@@ -103,13 +123,18 @@ class _DragDismissState extends State<DragDismiss>
 
   void _finish([double velocity = 0, bool cancel = false]) {
     _scrolling = false;
-    if (_closing || _distance == 0) return;
+    if (_closing || !_tracking) return;
+    _tracking = false;
     final threshold = (_height * .14).clamp(36.0, 86.0);
+    final travel = _distance - _startOffset;
     final close =
         !cancel &&
         velocity > -400 &&
-        (_distance >= threshold || (_distance >= 12 && velocity > 550));
+        (travel >= threshold || (travel >= 12 && velocity > 550));
     final surface = sheet;
+    final ctrl = surface?.animationController;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final pulled = _distance;
     _distance = 0;
     surface?.onDragEnd?.call(
       DragEndDetails(
@@ -123,21 +148,45 @@ class _DragDismissState extends State<DragDismiss>
       if (widget.onDismiss != null) {
         widget.onDismiss!();
         _closing = false;
-        _slide.animateTo(0, duration: const Duration(milliseconds: 170));
+        _settle(null, reduced);
       } else {
         Navigator.pop(context);
+        if (!reduced &&
+            ctrl != null &&
+            ctrl.status == AnimationStatus.reverse) {
+          // 松手后原生 Split 在下行区间是线性的。沿用路由控制器与遮罩，
+          // 从手指最后的速度出发，接近屏幕边缘时逐渐减速。
+          final remaining = _height * ctrl.value;
+          final speed = velocity.clamp(0.0, 6 * _height);
+          final ms =
+              (AppMotion.panelOut.inMilliseconds *
+                      ctrl.value /
+                      (1 + .12 * speed / _height))
+                  .clamp(125.0, 310.0);
+          final slope = (speed * ms / (1000 * remaining)).clamp(.18, 2.8);
+          ctrl.animateBack(
+            0,
+            duration: Duration(milliseconds: ms.round()),
+            curve: Cubic(.26, .26 * slope, .56, 1),
+          );
+        }
       }
       return;
     }
-    if (surface != null) {
-      surface.animationController?.forward();
-    } else {
-      _slide.animateTo(
-        0,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
-      );
-    }
+    if (pulled > 0) _settle(ctrl, reduced);
+  }
+
+  void _settle(AnimationController? ctrl, bool reduced) {
+    // 显式指定回弹时间，否则短拉 5% 仅得到约 20 ms 的动画。
+    // 原生 BottomSheet.onDragEnd 已将余下的进度映射到入场曲线。
+    _settling = true;
+    _settleFrom = ctrl?.value ?? 0;
+    final ticker = (ctrl ?? _slide).animateTo(
+      ctrl == null ? 0 : 1,
+      duration: reduced ? Duration.zero : AppMotion.settle,
+      curve: ctrl == null ? AppMotion.arrive : Curves.linear,
+    );
+    ticker.then((_) => _settling = false);
   }
 
   // 先把弹层推回原位，余下的位移再交给列表。

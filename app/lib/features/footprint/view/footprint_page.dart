@@ -5,9 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/app_haptics.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/user_preferences.dart';
 import '../../../data/repositories/footprint_repository.dart';
 import '../../../data/repositories/memories_repository.dart';
 import '../../../data/services/media_permission_service.dart';
@@ -90,7 +90,7 @@ class _FootprintPageState extends State<FootprintPage>
 
   void _switchMode(bool toMap) {
     if (_pendingMapMode == toMap) return;
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     setState(() {
       _pendingMapMode = toMap;
       _mapMounted |= toMap;
@@ -200,7 +200,7 @@ class _FootprintPageState extends State<FootprintPage>
   int get _totalVideos => _regions.fold(0, (s, r) => s + r.videos);
 
   void _stepPastDay(int delta) {
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     setState(() {
       final next = _pastAnchor.add(Duration(days: delta));
       _pastAnchor = DateTime(2024, next.month, next.day);
@@ -332,10 +332,8 @@ class _FootprintPageState extends State<FootprintPage>
           children: [
             Text(
               '',
-              style: AppText.h1Small(c).copyWith(
-                fontSize: 32,
-                fontWeight: FontWeight.w900,
-              ),
+              style: AppText.h1Small(c)
+                  .copyWith(fontSize: 32, fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 3),
             Text('', style: AppText.sub(c)),

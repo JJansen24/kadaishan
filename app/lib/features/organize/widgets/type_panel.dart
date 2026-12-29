@@ -1,4 +1,5 @@
 import 'cleanup_suggestions.dart';
+import '../../../core/app_haptics.dart';
 import '../../../data/repositories/review_protection.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -36,6 +37,7 @@ class _TypePanelState extends State<TypePanel> {
   late DateTime? _day = ctrl.selectedDay;
   late SortMode _sort = ctrl.sort;
   void _apply([MediaFilter? filter]) {
+    AppHaptics.select(context);
     widget.close();
     ctrl.configure(
       _limit,

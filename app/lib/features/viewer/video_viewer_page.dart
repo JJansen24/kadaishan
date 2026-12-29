@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../core/app_haptics.dart';
 import '../../core/user_preferences.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
@@ -804,7 +804,7 @@ class _TransportState extends State<_Transport> {
 
   void _handleScrubStart(double targetMs) {
     final p = widget.player;
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     _wasPlaying = p.value.isPlaying;
     if (_wasPlaying) p.pause();
     setState(() => _scrubMs = targetMs);
@@ -836,7 +836,7 @@ class _TransportState extends State<_Transport> {
   }
 
   Future<void> _handleQuickTapSeek(double targetMs) async {
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     setState(() => _scrubMs = targetMs);
     _syncPagingLock();
     await _performSeek(targetMs);
@@ -1008,9 +1008,7 @@ class _TransportState extends State<_Transport> {
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
                               onTap: () {
-                                if (Preference.haptics.read(context)) {
-                                  HapticFeedback.selectionClick();
-                                }
+                                AppHaptics.select(context);
                                 p.setPlaybackSpeed(switch (v.playbackSpeed) {
                                   1.0 => 1.5,
                                   1.5 => 2.0,
@@ -1045,9 +1043,7 @@ class _TransportState extends State<_Transport> {
                             ),
                             padding: EdgeInsets.zero,
                             onPressed: () {
-                              if (Preference.haptics.read(context)) {
-                                HapticFeedback.selectionClick();
-                              }
+                              AppHaptics.select(context);
                               p.setVolume(v.volume == 0 ? 1 : 0);
                             },
                             icon: Icon(

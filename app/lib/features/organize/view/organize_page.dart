@@ -1,32 +1,32 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../widgets/drag_dismiss.dart';
-import '../../../data/repositories/progress_store.dart';
-import '../../../data/services/review_rules.dart';
-import '../../../data/services/media_permission_service.dart';
-
+import '../../../core/app_haptics.dart';
 import '../../../core/device_profile.dart';
-import '../../../core/user_preferences.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
-import '../../../data/repositories/trash_bin.dart';
+import '../../../data/repositories/progress_store.dart';
 import '../../../data/repositories/review_protection.dart';
+import '../../../data/repositories/trash_bin.dart';
+import '../../../data/services/media_permission_service.dart';
+import '../../../data/services/review_rules.dart';
+import '../../../data/services/thumb_cache.dart';
 import '../../../widgets/app_ui.dart';
+import '../../../widgets/drag_dismiss.dart';
 import '../../../widgets/glass.dart';
+import '../../../widgets/press_feedback.dart';
 import '../../trash/view/trash_bin_page.dart';
 import '../../viewer/media_viewer_page.dart';
-import '../../../data/services/thumb_cache.dart';
 import '../organize_controller.dart';
-import 'efficient_page.dart';
 import '../widgets/empty_states.dart';
+import '../widgets/photo_backdrop.dart';
 import '../widgets/report_sheet.dart';
 import '../widgets/resume_banner.dart';
 import '../widgets/round_grid.dart';
 import '../widgets/swipe_card_stack.dart';
 import '../widgets/type_panel.dart';
-import '../widgets/photo_backdrop.dart';
+import 'efficient_page.dart';
 
 /// 整理页 —— 卡片滑流（核心）
 class OrganizePage extends StatefulWidget {
@@ -61,30 +61,19 @@ class OrganizePageState extends State<OrganizePage>
   final _stackKey = GlobalKey<SwipeCardStackState>();
   late final AnimationController _menuCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 240),
-    reverseDuration: const Duration(milliseconds: 180),
+    duration: const Duration(milliseconds: 330),
+    reverseDuration: AppMotion.menu,
   );
-  late final Animation<double> _menuFade = CurvedAnimation(
-    parent: _menuCtrl,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeInCubic,
-  );
-  late final Animation<double> _menuScale = Tween<double>(begin: 0.94, end: 1.0)
-      .animate(
-        CurvedAnimation(
-          parent: _menuCtrl,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        ),
-      );
-  late final Animation<Offset> _menuSlide =
-      Tween<Offset>(begin: const Offset(0, -0.05), end: Offset.zero).animate(
-        CurvedAnimation(
-          parent: _menuCtrl,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        ),
-      );
+  late final _menuFade = _menuCtrl.drive(CurveTween(curve: AppMotion.blend));
+  late final _menuMotion = _menuCtrl.drive(CurveTween(curve: AppMotion.travel));
+  late final _menuScale = Tween<double>(
+    begin: .935,
+    end: 1,
+  ).animate(_menuMotion);
+  late final _menuSlide = Tween(
+    begin: const Offset(0, -.045),
+    end: Offset.zero,
+  ).animate(_menuMotion);
 
   /// 缓存的屏幕宽度。
   /// ⚠️ 不能在 _onChanged 里调 MediaQuery.sizeOf：
@@ -198,7 +187,7 @@ class OrganizePageState extends State<OrganizePage>
   }
 
   Future<void> _decide(SwipeDecision d) async {
-    if (Preference.haptics.read(context)) HapticFeedback.lightImpact();
+    AppHaptics.confirm(context);
     switch (d) {
       case SwipeDecision.delete:
         await _c.markDelete();
@@ -330,7 +319,7 @@ class OrganizePageState extends State<OrganizePage>
       }
       if (ids.isEmpty) return;
     }
-    if (Preference.haptics.read(context)) HapticFeedback.lightImpact();
+    AppHaptics.confirm(context);
     await _c.decideBatch(ids, mark: result.mark);
   }
 
@@ -359,66 +348,70 @@ class OrganizePageState extends State<OrganizePage>
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(22),
-                          onTap: () {
-                            if (_stackKey.currentState?.busy != true) {
-                              _setMenu(!_menu);
-                            }
-                          },
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '整理',
-                                  style: AppText.h1Small(c).copyWith(
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.w900,
+                        child: PressFeedback(
+                          scale: .96,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(22),
+                            onTap: () {
+                              if (_stackKey.currentState?.busy != true) {
+                                AppHaptics.select(context);
+                                _setMenu(!_menu);
+                              }
+                            },
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '整理',
+                                    style: AppText.h1Small(c).copyWith(
+                                      fontSize: 24,
+                                      fontWeight: FontWeight.w900,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 7),
-                                Container(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    4,
-                                    7,
-                                    5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: c.accent,
-                                    borderRadius: BorderRadius.circular(24),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        label,
-                                        style: TextStyle(
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.w800,
-                                          color: c.accentText,
+                                  const SizedBox(width: 7),
+                                  Container(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      12,
+                                      4,
+                                      7,
+                                      5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: c.accent,
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          label,
+                                          style: TextStyle(
+                                            fontSize: 20,
+                                            fontWeight: FontWeight.w800,
+                                            color: c.accentText,
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      AnimatedRotation(
-                                        turns: _menu ? 0.5 : 0,
-                                        duration: const Duration(
-                                          milliseconds: 220,
+                                        const SizedBox(width: 4),
+                                        AnimatedRotation(
+                                          turns: _menu ? 0.5 : 0,
+                                          duration: const Duration(
+                                            milliseconds: 220,
+                                          ),
+                                          curve: Curves.easeOutCubic,
+                                          child: AppChevron(
+                                            direction: AppChevronDirection.down,
+                                            color: c.accentText,
+                                            size: 16,
+                                            strokeWidth: 2.2,
+                                          ),
                                         ),
-                                        curve: Curves.easeOutCubic,
-                                        child: AppChevron(
-                                          direction: AppChevronDirection.down,
-                                          color: c.accentText,
-                                          size: 16,
-                                          strokeWidth: 2.2,
-                                        ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -433,6 +426,7 @@ class OrganizePageState extends State<OrganizePage>
                           ? null
                           : () {
                               if (_stackKey.currentState?.busy == false) {
+                                AppHaptics.select(context);
                                 close();
                                 _c.undo();
                               }
@@ -445,6 +439,7 @@ class OrganizePageState extends State<OrganizePage>
                       tooltip: '随机换一组',
                       onTap: () {
                         if (_stackKey.currentState?.busy != true) {
+                          AppHaptics.select(context);
                           close();
                           _c.shuffleRound();
                         }

@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/services/media_permission_service.dart';
 import '../../../widgets/app_ui.dart';
 import '../../../widgets/glass.dart';
+import '../../../widgets/press_feedback.dart';
 
 /// 首次启动与无权限时的透明权限清单页：
 /// 先向用户逐项说明需要哪些权限及各自用途，再由用户主动触发系统授权，绝不突兀抢弹。
@@ -111,11 +112,8 @@ class _PermissionStateViewState extends State<PermissionStateView>
                 denied
                     ? '未获得相册读取权限，翻篇无法读取你的照片和视频。你可以前往系统设置开启。'
                     : '以下权限仅用于在你的手机本地整理照片和生成足迹，照片原件绝不会离开这台设备。',
-                style: AppText.sub(c).copyWith(
-                  fontSize: 14,
-                  height: 1.55,
-                  color: c.ink2,
-                ),
+                style: AppText.sub(c)
+                    .copyWith(fontSize: 14, height: 1.55, color: c.ink2),
               ),
               const SizedBox(height: 24),
               Container(
@@ -303,11 +301,7 @@ class _PermissionRow extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   subtitle,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.4,
-                    color: c.ink2,
-                  ),
+                  style: TextStyle(fontSize: 12.5, height: 1.4, color: c.ink2),
                 ),
               ],
             ),
@@ -570,21 +564,24 @@ class _PrimaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final dark = context.isDark;
-    return Material(
-      color: dark ? c.accent : c.ink,
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: 52,
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
-                color: dark ? c.accentText : c.paper,
+    return PressFeedback(
+      scale: .975,
+      child: Material(
+        color: dark ? c.accent : c.ink,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 52,
+            child: Center(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: dark ? c.accentText : c.paper,
+                ),
               ),
             ),
           ),

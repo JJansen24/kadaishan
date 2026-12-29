@@ -1,7 +1,8 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_colors.dart';
+import 'app_motion.dart';
 
 /// 主题构建 —— 浅/深两套完整定义，不允许漏 token
 class AppTheme {
@@ -14,7 +15,7 @@ class AppTheme {
       pageTransitionsTheme: PageTransitionsTheme(
         builders: {
           ...base.pageTransitionsTheme.builders,
-          TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.android: const AppPageTransitions(),
         },
       ),
       scaffoldBackgroundColor: c.paper,

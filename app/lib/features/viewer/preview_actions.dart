@@ -3,7 +3,7 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../widgets/drag_dismiss.dart';
+import '../../core/app_haptics.dart';
 import '../../core/device_profile.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
@@ -12,8 +12,10 @@ import '../../data/repositories/media_repository.dart';
 import '../../data/repositories/progress_store.dart';
 import '../../data/repositories/trash_bin.dart';
 import '../../widgets/app_ui.dart';
-import '../footprint/widgets/journey_map.dart';
+import '../../widgets/drag_dismiss.dart';
 import '../../widgets/media_thumb.dart';
+import '../../widgets/press_feedback.dart';
+import '../footprint/widgets/journey_map.dart';
 
 class PreviewLibrary extends InheritedWidget {
   const PreviewLibrary({
@@ -106,38 +108,41 @@ class _MediaInfoState extends State<MediaInfo> {
       fontWeight: FontWeight.w600,
       fontFeatures: AppText.tnum,
     );
-    return Material(
-      color: Colors.black45,
-      shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openDetails(context),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 7, 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(age(d), style: labelStyle),
-              const SizedBox(width: 6),
-              // 文件大小晚于首帧返回时，只更新数字，不移动日期和箭头。
-              SizedBox(
-                width: MediaQuery.textScalerOf(context).scale(12.5) * 4.8,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    bytes > 0 ? formatBytes(bytes) : '—',
-                    style: labelStyle,
+    return PressFeedback(
+      scale: .96,
+      child: Material(
+        color: Colors.black45,
+        shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _openDetails(context),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 7, 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(age(d), style: labelStyle),
+                const SizedBox(width: 6),
+                // 文件大小晚于首帧返回时，只更新数字，不移动日期和箭头。
+                SizedBox(
+                  width: MediaQuery.textScalerOf(context).scale(12.5) * 4.8,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      bytes > 0 ? formatBytes(bytes) : '—',
+                      style: labelStyle,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 3),
-              const AppChevron(
-                direction: AppChevronDirection.right,
-                color: Colors.white70,
-                size: 13,
-                strokeWidth: 2.0,
-              ),
-            ],
+                const SizedBox(width: 3),
+                const AppChevron(
+                  direction: AppChevronDirection.right,
+                  color: Colors.white70,
+                  size: 13,
+                  strokeWidth: 2.0,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -671,10 +676,13 @@ class _PreviewActionsState extends State<PreviewActions> {
       IconData icon,
       VoidCallback tap, {
       Color color = Colors.white,
-    }) => IconButton(
-      tooltip: label,
-      onPressed: tap,
-      icon: Icon(icon, color: color, size: 25),
+    }) => PressFeedback(
+      scale: .9,
+      child: IconButton(
+        tooltip: label,
+        onPressed: tap,
+        icon: Icon(icon, color: color, size: 25),
+      ),
     );
     return Material(
       color: const Color(0xe62b2b2e),
@@ -716,6 +724,7 @@ class _PreviewActionsState extends State<PreviewActions> {
                   library.changed();
                   if (context.mounted &&
                       ModalRoute.isCurrentOf(context) == true) {
+                    AppHaptics.confirm(context);
                     final changed = widget.onTrashChanged;
                     if (changed == null) {
                       Navigator.pop(context);
@@ -739,7 +748,8 @@ class _PreviewActionsState extends State<PreviewActions> {
                   await FavoriteStore.addAll([id]);
                   _favIds?.add(id);
                 }
-                if (mounted && widget.item.id == id) {
+                if (context.mounted && widget.item.id == id) {
+                  AppHaptics.confirm(context);
                   setState(() => _favorite = !_favorite);
                 }
               }),

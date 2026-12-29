@@ -2,6 +2,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'press_feedback.dart';
+
+import '../core/app_haptics.dart';
 import '../core/theme/app_theme.dart';
 
 class GlassTabBar extends StatelessWidget {
@@ -60,13 +63,15 @@ class GlassTabBar extends StatelessWidget {
               width: height,
               child: surface(
                 CircleBorder(side: edge),
-                IconButton(
-                  onPressed: onProfile,
-                  tooltip: '我的',
-                  icon: Icon(
-                    Icons.account_circle_rounded,
-                    size: 34,
-                    color: c.ink,
+                PressFeedback(
+                  child: IconButton(
+                    onPressed: onProfile,
+                    tooltip: '我的',
+                    icon: Icon(
+                      Icons.account_circle_rounded,
+                      size: 34,
+                      color: c.ink,
+                    ),
                   ),
                 ),
               ),
@@ -134,7 +139,9 @@ class GlassTabBar extends StatelessWidget {
                       button: true,
                       child: InkWell(
                         onTap: () {
-                          if (index != i) onChanged(i);
+                          if (index == i) return;
+                          AppHaptics.select(context);
+                          onChanged(i);
                         },
                         borderRadius: BorderRadius.circular(100),
                         highlightColor: c.accent.withValues(alpha: .09),

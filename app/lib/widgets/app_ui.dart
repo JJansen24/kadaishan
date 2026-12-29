@@ -1,12 +1,15 @@
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'press_feedback.dart';
+
+import '../core/app_haptics.dart';
+import '../core/theme/app_motion.dart';
 
 import 'drag_dismiss.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
-import '../core/user_preferences.dart';
 
 export 'app_toast.dart';
 
@@ -147,14 +150,12 @@ Future<T?> showAppPopoverMenu<T>({
     barrierColor: context.isDark
         ? Colors.black45
         : Colors.black.withValues(alpha: 0.08),
-    transitionDuration: const Duration(milliseconds: 210),
-    pageBuilder: (dialogCtx, _, _) => const SizedBox.shrink(),
-    transitionBuilder: (dialogCtx, animation, _, _) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      );
+    transitionDuration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : AppMotion.menu,
+    transitionBuilder: (_, _, _, child) => child,
+    pageBuilder: (dialogCtx, animation, _) {
+      final curved = animation.drive(CurveTween(curve: AppMotion.travel));
       final menuWidth = math
           .min(maxWidth, screen.width - 28)
           .clamp(minWidth, maxWidth);
@@ -186,7 +187,7 @@ Future<T?> showAppPopoverMenu<T>({
             left: left,
             top: top,
             child: FadeTransition(
-              opacity: curved,
+              opacity: animation.drive(CurveTween(curve: AppMotion.blend)),
               child: ScaleTransition(
                 scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
                 alignment: Alignment(alignX, alignY),
@@ -377,7 +378,7 @@ class _AppDropdownState<T> extends State<AppDropdown<T>> {
 
   Future<void> _toggle() async {
     if (_open) return;
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     setState(() => _open = true);
     final result = await showAppPopoverMenu<T>(
       context: context,
@@ -390,7 +391,7 @@ class _AppDropdownState<T> extends State<AppDropdown<T>> {
     if (!mounted) return;
     setState(() => _open = false);
     if (result != null) {
-      if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+      AppHaptics.select(context);
       widget.onSelected(result);
     }
   }
@@ -401,7 +402,7 @@ class _AppDropdownState<T> extends State<AppDropdown<T>> {
       key: _anchorKey,
       behavior: HitTestBehavior.opaque,
       onTap: _toggle,
-      child: widget.builder(context, _open),
+      child: PressFeedback(scale: .955, child: widget.builder(context, _open)),
     );
     if (widget.tooltip != null) {
       child = Tooltip(message: widget.tooltip!, child: child);
@@ -635,12 +636,6 @@ Future<T?> showAppActionSheet<T>({
 }) {
   return showAppSheet<T>(
     context: context,
-    sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
-        ? AnimationStyle.noAnimation
-        : const AnimationStyle(
-            duration: Duration(milliseconds: 280),
-            reverseDuration: Duration(milliseconds: 210),
-          ),
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: context.c.scrim,
@@ -720,9 +715,7 @@ Future<T?> showAppActionSheet<T>({
                         option: options[i],
                         dark: dark,
                         onTap: () {
-                          if (Preference.haptics.read(sheetCtx)) {
-                            HapticFeedback.selectionClick();
-                          }
+                          AppHaptics.select(sheetCtx);
                           Navigator.pop(sheetCtx, options[i].value);
                         },
                       ),
@@ -860,6 +853,7 @@ Future<bool?> showAppConfirmDialog({
 }) {
   return showDialog<bool>(
     context: context,
+    animationStyle: AppMotion.dialog(context),
     barrierColor: context.isDark ? context.c.scrim : Colors.black45,
     builder: (ctx) {
       final c = ctx.c;
@@ -926,21 +920,24 @@ Future<bool?> showAppConfirmDialog({
                 Row(
                   children: [
                     Expanded(
-                      child: Material(
-                        color: c.raised,
-                        borderRadius: BorderRadius.circular(14),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => Navigator.of(ctx).pop(false),
-                          child: SizedBox(
-                            height: 44,
-                            child: Center(
-                              child: Text(
-                                cancelLabel,
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.ink2,
+                      child: PressFeedback(
+                        scale: .965,
+                        child: Material(
+                          color: c.raised,
+                          borderRadius: BorderRadius.circular(14),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => Navigator.of(ctx).pop(false),
+                            child: SizedBox(
+                              height: 44,
+                              child: Center(
+                                child: Text(
+                                  cancelLabel,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.ink2,
+                                  ),
                                 ),
                               ),
                             ),
@@ -950,24 +947,27 @@ Future<bool?> showAppConfirmDialog({
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Material(
-                        color: confirmBg,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: confirmBorder,
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => Navigator.of(ctx).pop(true),
-                          child: SizedBox(
-                            height: 44,
-                            child: Center(
-                              child: Text(
-                                confirmLabel,
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: confirmFg,
+                      child: PressFeedback(
+                        scale: .965,
+                        child: Material(
+                          color: confirmBg,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: confirmBorder,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => Navigator.of(ctx).pop(true),
+                            child: SizedBox(
+                              height: 44,
+                              child: Center(
+                                child: Text(
+                                  confirmLabel,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: confirmFg,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1002,7 +1002,7 @@ class AppSwitch extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+          AppHaptics.select(context);
           onChanged(!value);
         },
         child: Padding(
@@ -1068,24 +1068,32 @@ class AppPillChip extends StatelessWidget {
     return Semantics(
       selected: selected,
       button: true,
-      child: Material(
-        color: selected ? (dark ? c.accent : c.ink) : c.glass,
-        shape: StadiumBorder(
-          side: BorderSide(color: selected ? Colors.transparent : c.glassLine),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
-            child: Center(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  color: selected ? (dark ? c.accentText : c.paper) : c.ink2,
-                  fontFeatures: AppText.tnum,
+      child: PressFeedback(
+        scale: .96,
+        child: Material(
+          color: selected ? (dark ? c.accent : c.ink) : c.glass,
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: selected ? Colors.transparent : c.glassLine,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              if (!selected) AppHaptics.select(context);
+              onTap();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
+              child: Center(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: selected ? (dark ? c.accentText : c.paper) : c.ink2,
+                    fontFeatures: AppText.tnum,
+                  ),
                 ),
               ),
             ),

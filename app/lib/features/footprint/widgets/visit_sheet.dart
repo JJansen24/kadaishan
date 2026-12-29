@@ -164,7 +164,7 @@ class _VisitSheetState extends State<_VisitSheet> {
 
   void _change(String? place, MediaFilter filter) {
     if (place == _place && filter == _filter) return;
-    if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
+    AppHaptics.select(context);
     setState(() {
       _place = place;
       _filter = filter;
@@ -206,17 +206,9 @@ class _VisitSheetState extends State<_VisitSheet> {
       await Navigator.of(context).push<void>(
         PageRouteBuilder<void>(
           fullscreenDialog: true,
-          transitionDuration: const Duration(milliseconds: 350),
-          reverseTransitionDuration: const Duration(milliseconds: 250),
-          transitionsBuilder: (context, animation, secondary, child) {
-            if (MediaQuery.disableAnimationsOf(context)) return child;
-            return SlideTransition(
-              position: Tween(begin: const Offset(0, 1), end: Offset.zero)
-                  .chain(CurveTween(curve: Curves.easeOutCubic))
-                  .animate(animation),
-              child: child,
-            );
-          },
+          transitionDuration: AppMotion.panelIn,
+          reverseTransitionDuration: AppMotion.panelOut,
+          transitionsBuilder: AppMotion.presentPanel,
           pageBuilder: (_, _, _) => JourneyReview(
             title: title,
             items: items,
