@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -111,7 +112,7 @@ class _PastYearsViewState extends State<PastYearsView> {
 
   Future<void> _openYearSheet(YearMemories group) async {
     final deleted = <String>{};
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -691,7 +692,7 @@ Future<(int, int)?> showMonthDaySheet(
   required int initialMonth,
   required int initialDay,
 }) {
-  return showModalBottomSheet<(int, int)>(
+  return showAppSheet<(int, int)>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/device_profile.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -659,7 +660,7 @@ Future<bool?> _showPermanentDeleteSheet(
       ? '将释放约 ${formatBytes(bytes)} · 删除后无法找回'
       : '将从本机相册移除 · 删除后无法找回';
 
-  return showModalBottomSheet<bool>(
+  return showAppSheet<bool>(
     context: context,
     backgroundColor: Colors.transparent,
     barrierColor: context.isDark ? context.c.scrim : Colors.black45,

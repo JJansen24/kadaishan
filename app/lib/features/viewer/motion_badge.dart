@@ -180,7 +180,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     _started = false;
     _available = false;
     _warmed = false;
-    if (m.isVideo) return;
+    if (m.isVideo || m.isGif) return;
     if (_cache.containsKey(key)) {
       _available = _cache[key]!;
       if (_available && widget.fullscreen && _visible && _foreground) {
@@ -357,6 +357,29 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
   @override
   Widget build(BuildContext context) {
     final m = widget.item;
+    if (m.isGif) {
+      return widget.builder(
+        widget.child,
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black45,
+            borderRadius: BorderRadius.all(Radius.circular(20)),
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            child: Text(
+              'GIF',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                letterSpacing: .6,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final frame = _frame;
     final playing = frame != null && _texture != null;
     final photo = RawGestureDetector(

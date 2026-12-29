@@ -9,13 +9,28 @@ class TripRouteMap extends StatefulWidget {
 }
 
 class _TripRouteMapState extends State<TripRouteMap> {
-  final _still = ValueNotifier(false);
+  final _still = ValueNotifier(true);
+  Animation<double>? _route;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route?.removeStatusListener(_syncRoute);
+    _route = ModalRoute.of(context)?.animation;
+    _route?.addStatusListener(_syncRoute);
+    _syncRoute(_route?.status ?? AnimationStatus.completed);
+  }
+
+  void _syncRoute(AnimationStatus status) {
+    _still.value = status != AnimationStatus.completed;
+  }
+
   late final points = widget.stops.map((stop) {
     final coord = wgs84ToGcj02(stop.$2.$1, stop.$2.$2);
     return LatLng(coord.$1, coord.$2);
   }).toList();
   @override
   void dispose() {
+    _route?.removeStatusListener(_syncRoute);
     _still.dispose();
     super.dispose();
   }

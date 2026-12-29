@@ -8,6 +8,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/user_preferences.dart';
@@ -872,7 +873,7 @@ class _JourneyMapState extends State<JourneyMap>
     return result;
   }
 
-  Future<void> _onTapCluster(_MapCluster cluster) async {
+  void _onTapCluster(_MapCluster cluster) {
     if (Preference.haptics.read(context)) HapticFeedback.selectionClick();
     final provinces = cluster.distinctProvinces;
     final distinctPlaces = {
@@ -922,36 +923,16 @@ class _JourneyMapState extends State<JourneyMap>
     final isSubset =
         clusterItems.isNotEmpty && clusterItems.length < scopeTotal;
 
-    final previous = _mapCtrl.camera;
-    void focus(double extent, {bool animate = false}) {
-      if (!mounted || !_mapReady) return;
-      final cam = _mapCtrl.camera;
-      final size = cam.nonRotatedSize;
-      // 气泡尖端位于锚点，给顶部筛选栏和气泡本身预留空间。
-      final top = widget.topInset + 95;
-      final targetY = math.max(top, (top + size.height * (1 - extent)) * .5);
-      final delta = Offset(0, size.height * .5 - targetY);
-      final projected = cam.latLngToScreenOffset(cluster.anchorLatLng);
-      _flyOnlineTo(
-        cam.screenOffsetToLatLng(projected + delta),
-        cam.zoom,
-        animate: animate,
-      );
-    }
-
-    focus(.55, animate: true);
-    await openFootprintVisit(
+    openFootprintVisit(
       context,
       region,
       lead.regionIndex,
       widget.onCommit,
       widget.onRefresh,
-      onExtent: (t) => focus(t),
       initialPlace: initialPlace,
       focusItems: isSubset ? clusterItems : null,
       focusLabel: isSubset ? (initialPlace ?? region.name) : null,
     );
-    if (mounted && _mapReady) _flyOnlineTo(previous.center, previous.zoom);
   }
 
   /// 缓存并轻度抽稀选中省份的边界多边形：过滤微小离岸礁石环、限制长环顶点数，避免每帧重算。

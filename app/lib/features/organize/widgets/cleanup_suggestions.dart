@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/services/blur_scan.dart';
@@ -59,7 +60,7 @@ Future<void> openSuggestions(
 ) async {
   final library = context.getInheritedWidgetOfExactType<PreviewLibrary>();
   if (library == null) return;
-  final result = await showModalBottomSheet<(String, List<MediaItem>)>(
+  final result = await showAppSheet<(String, List<MediaItem>)>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,

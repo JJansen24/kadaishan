@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'drag_dismiss.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import '../core/user_preferences.dart';
@@ -194,10 +195,12 @@ Future<T?> showAppPopoverMenu<T>({
                     begin: Offset(0, openUpward ? 0.06 : -0.06),
                     end: Offset.zero,
                   ).animate(curved),
-                  child: _AppPopoverMenuSurface<T>(
-                    width: menuWidth,
-                    options: options,
-                    onPick: (value) => Navigator.of(dialogCtx).pop(value),
+                  child: DragDismiss(
+                    child: _AppPopoverMenuSurface<T>(
+                      width: menuWidth,
+                      options: options,
+                      onPick: (value) => Navigator.of(dialogCtx).pop(value),
+                    ),
                   ),
                 ),
               ),
@@ -630,7 +633,7 @@ Future<T?> showAppActionSheet<T>({
   required List<AppMenuOption<T>> options,
   String cancelLabel = '取消',
 }) {
-  return showModalBottomSheet<T>(
+  return showAppSheet<T>(
     context: context,
     sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
@@ -872,108 +875,110 @@ Future<bool?> showAppConfirmDialog({
           ? BorderSide(color: c.danger.withValues(alpha: 0.35))
           : BorderSide.none;
 
-      return Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-          decoration: BoxDecoration(
-            color: c.popover,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: c.rim),
-            boxShadow: [
-              BoxShadow(
-                color: c.shadow.withValues(alpha: dark ? 0.55 : 0.22),
-                blurRadius: 30,
-                offset: const Offset(0, 12),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon, size: 20, color: accentTone),
-                    const SizedBox(width: 9),
+      return DragDismiss(
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+            decoration: BoxDecoration(
+              color: c.popover,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: c.rim),
+              boxShadow: [
+                BoxShadow(
+                  color: c.shadow.withValues(alpha: dark ? 0.55 : 0.22),
+                  blurRadius: 30,
+                  offset: const Offset(0, 12),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, size: 20, color: accentTone),
+                      const SizedBox(width: 9),
+                    ],
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: AppText.h1Small(c).copyWith(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
                   ],
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: AppText.h1Small(c).copyWith(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                message,
-                style: AppText.sub(c)
-                    .copyWith(fontSize: 14, height: 1.55, color: c.ink2),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: Material(
-                      color: c.raised,
-                      borderRadius: BorderRadius.circular(14),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => Navigator.of(ctx).pop(false),
-                        child: SizedBox(
-                          height: 44,
-                          child: Center(
-                            child: Text(
-                              cancelLabel,
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                                color: c.ink2,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Material(
-                      color: confirmBg,
-                      shape: RoundedRectangleBorder(
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  message,
+                  style: AppText.sub(c)
+                      .copyWith(fontSize: 14, height: 1.55, color: c.ink2),
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Material(
+                        color: c.raised,
                         borderRadius: BorderRadius.circular(14),
-                        side: confirmBorder,
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => Navigator.of(ctx).pop(true),
-                        child: SizedBox(
-                          height: 44,
-                          child: Center(
-                            child: Text(
-                              confirmLabel,
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                                color: confirmFg,
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => Navigator.of(ctx).pop(false),
+                          child: SizedBox(
+                            height: 44,
+                            child: Center(
+                              child: Text(
+                                cancelLabel,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.ink2,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Material(
+                        color: confirmBg,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: confirmBorder,
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => Navigator.of(ctx).pop(true),
+                          child: SizedBox(
+                            height: 44,
+                            child: Center(
+                              child: Text(
+                                confirmLabel,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: confirmFg,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       );

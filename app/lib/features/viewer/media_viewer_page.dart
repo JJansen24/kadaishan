@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../widgets/gif_photo.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../data/repositories/trash_bin.dart';
@@ -289,6 +290,16 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                     size: 40,
                   ),
           );
+
+    if (widget.item.isGif) {
+      image = GifPhoto(
+        key: ValueKey(widget.item.id),
+        item: widget.item,
+        fit: BoxFit.contain,
+        paging: widget.paging || _dragging,
+        poster: image,
+      );
+    }
 
     // 只切换 Hero 的参与状态，避免落页时重新挂载图片。下拉由路由独立接管。
     image = HeroMode(

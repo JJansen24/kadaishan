@@ -551,23 +551,22 @@ class _SettingsPageState extends State<SettingsPage>
                             ),
                             onTap: _clearingCache ? null : _clearCache,
                           ),
-                          _row(
-                            '加密云备份',
-                            hint: '默认关闭 · 按相簿手动加密备份与恢复原件',
-                            trailing: _value('进入'),
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute<void>(
-                                builder: (_) => const CloudBackupPage(),
+                          if (const bool.fromEnvironment(
+                            'FANPIAN_ENABLE_CLOUD',
+                          ))
+                            _row(
+                              '加密云备份',
+                              hint: '默认关闭 · 按相簿手动加密备份与恢复原件',
+                              trailing: _value('进入'),
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const CloudBackupPage(),
+                                ),
                               ),
                             ),
-                          ),
                           _row('待删箱保留 7 天', hint: '到期仅移出清单，原文件仍保留'),
-                          _row(
-                            '默认仅在本机处理',
-                            hint:
-                                '整理、相似与足迹均在本机分析；加密云备份仅在你输入恢复码并手动点击后才会加密传输。',
-                          ),
+                          _row('仅在本机处理', hint: '整理、相似与足迹均在本机分析。清理日历仅记录每日数量。'),
                         ]),
                         Padding(
                           padding: const EdgeInsets.only(top: 24),

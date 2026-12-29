@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../data/repositories/progress_store.dart';
 import '../../../data/services/review_rules.dart';
 import '../../../data/services/media_permission_service.dart';
@@ -672,7 +673,10 @@ class OrganizePageState extends State<OrganizePage>
                             ),
                           );
                         },
-                        child: TypePanel(controller: _c, close: close),
+                        child: DragDismiss(
+                          onDismiss: close,
+                          child: TypePanel(controller: _c, close: close),
+                        ),
                       ),
                     ],
                   ),

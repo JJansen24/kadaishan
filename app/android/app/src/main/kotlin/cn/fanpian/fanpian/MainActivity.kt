@@ -14,6 +14,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
+private const val ENABLE_CLOUD = false
+
 class MainActivity : FlutterActivity() {
     private val motionReader by lazy { MotionPhoto(applicationContext) }
     private val motionCache = android.util.LruCache<String, Boolean>(30000)
@@ -32,7 +34,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MediaActions(this, messenger)
-        backup = CloudBackup(applicationContext, messenger)
+        // Experimental channel stays unregistered in public builds.
+        if (ENABLE_CLOUD) backup = CloudBackup(applicationContext, messenger)
         val motion = motionReader
         playback = MotionPlayback(flutterEngine, motion)
         MethodChannel(messenger, "cn.fanpian/motion",
@@ -224,12 +227,12 @@ class MainActivity : FlutterActivity() {
 
     private fun special(c: Cursor): String? {
         val name = c.getString(9).orEmpty().lowercase()
-        val folder = c.getString(11).orEmpty().lowercase()
+        val folder = c.getString(columns.size).orEmpty().lowercase()
         val tag = "$folder/$name"
         if (c.getInt(1) == 3) return if ("screenrec" in tag || "screen_rec" in tag ||
             "screen rec" in tag || "录屏" in tag || "屏幕录制" in tag) "recording" else null
         return when {
-            name.endsWith(".gif") -> "gif"
+            name.endsWith(".gif") || c.getString(11).equals("image/gif", ignoreCase = true) -> "gif"
             "screenshot" in tag || "screen_shot" in tag || "截屏" in tag || "截图" in tag -> "screenshot"
             "selfie" in tag || "自拍" in tag || "_front" in name -> "selfie"
             else -> null
@@ -378,7 +381,7 @@ class MainActivity : FlutterActivity() {
         return rows
     }
     private val columns = arrayOf("_id", "media_type", "width", "height", "duration",
-            "datetaken", "date_added", "date_modified", "_size", "_display_name", "orientation")
+            "datetaken", "date_added", "date_modified", "_size", "_display_name", "orientation", "mime_type")
 
     private fun row(c: Cursor): Map<String, Any?> {
         val taken = c.getLong(5)
@@ -388,7 +391,7 @@ class MainActivity : FlutterActivity() {
             "duration" to c.getLong(4),
             "created" to if (taken > 0) taken else c.getLong(6) * 1000,
             "modified" to c.getLong(7), "bytes" to c.getLong(8),
-            "title" to c.getString(9), "orientation" to c.getInt(10)
+            "title" to c.getString(9), "orientation" to c.getInt(10), "mime" to c.getString(11)
         )
     }
 
@@ -434,14 +437,14 @@ class MainActivity : FlutterActivity() {
             ?: error("MediaStore unavailable")
         cursor.use {
             while (it.moveToNext()) {
-                val bucket = it.getString(11) ?: continue
+                val bucket = it.getString(columns.size) ?: continue
                 counts[bucket] = (counts[bucket] ?: 0) + 1
                 val date = it.getLong(5).takeIf { taken -> taken > 0 } ?: it.getLong(6) * 1000
                 if (date <= (dates[bucket] ?: -1L)) continue
                 dates[bucket] = date
-                covers[bucket] = mapOf("id" to bucket, "name" to (it.getString(12) ?: "未命名"),
-                    "path" to if (Build.VERSION.SDK_INT >= 29 && it.getString(14) == "external_primary")
-                        it.getString(13) else null,
+                covers[bucket] = mapOf("id" to bucket, "name" to (it.getString(columns.size + 1) ?: "未命名"),
+                    "path" to if (Build.VERSION.SDK_INT >= 29 && it.getString(columns.size + 3) == "external_primary")
+                        it.getString(columns.size + 2) else null,
                     "cover" to row(it))
             }
         }
@@ -493,8 +496,8 @@ class MainActivity : FlutterActivity() {
             while (rows.size < 480 && it.moveToNext()) {
                 val item = row(it)
                 rows.add(if (!catalog) item else item + mapOf(
-                    "kind" to special(it), "album" to it.getString(12),
-                    "folder" to it.getString(11), "added" to it.getLong(6)
+                    "kind" to special(it), "album" to it.getString(columns.size + 1),
+                    "folder" to it.getString(columns.size), "added" to it.getLong(6)
                 ))
             }
         }

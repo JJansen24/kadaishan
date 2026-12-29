@@ -908,6 +908,7 @@ class _Photo extends StatelessWidget {
         fit: fit,
         showVideoBadge: false,
         heroTag: item.id,
+        animateGif: true,
       ),
       builder: (photo, badge) => Stack(
         fit: StackFit.expand,

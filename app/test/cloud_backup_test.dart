@@ -103,11 +103,7 @@ void main() {
             ],
           };
         case 'plan':
-          return {
-            'count': 5,
-            'bytes': 25 * 1024 * 1024,
-            'location': false,
-          };
+          return {'count': 5, 'bytes': 25 * 1024 * 1024, 'location': false};
         case 'upload':
           return uploadGate.future;
         case 'restore':
@@ -249,7 +245,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('传输中停止触发 cancel，深色窄屏无异常且设置页可进入', (tester) async {
+  testWidgets('传输中停止触发 cancel，深色窄屏无异常且公开版隐藏入口', (tester) async {
     tester.view.physicalSize = const Size(350, 770);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -334,7 +330,7 @@ void main() {
     expect(locked, isTrue);
     expect(tester.takeException(), isNull);
 
-    // 验证「我的」设置页包含加密云备份入口
+    // 验证「我的」设置页不显示实验入口
     await tester.pumpWidget(
       PreferenceScope(
         notifier: prefs,
@@ -350,12 +346,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('加密云备份'),
+      find.text('仅在本机处理'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    expect(find.text('加密云备份'), findsOneWidget);
+    expect(find.text('加密云备份'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

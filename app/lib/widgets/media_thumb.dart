@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'preview_anchor.dart';
+import 'gif_photo.dart';
 import '../data/models/media_item.dart';
 import '../data/services/thumb_cache.dart';
 
@@ -25,6 +26,7 @@ class MediaThumb extends StatefulWidget {
     this.showVideoBadge = true,
     this.darkPlaceholder = false,
     this.heroTag,
+    this.animateGif = false,
     this.priority,
   });
 
@@ -40,6 +42,7 @@ class MediaThumb extends StatefulWidget {
   final bool darkPlaceholder;
 
   /// 传入后自动包一层 Hero，供点击放大时做共享元素转场
+  final bool animateGif;
   final Object? heroTag;
   final int Function()? priority;
 
@@ -118,6 +121,14 @@ class _MediaThumbState extends State<MediaThumb> {
       child = _placeholder(context);
     }
 
+    if (widget.animateGif && widget.item.isGif) {
+      child = GifPhoto(
+        key: ValueKey(widget.item.id),
+        item: widget.item,
+        fit: widget.fit,
+        poster: child,
+      );
+    }
     if (widget.heroTag != null) {
       child = PreviewAnchor(
         tag: widget.heroTag!,

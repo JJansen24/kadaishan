@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../widgets/drag_dismiss.dart';
 import '../../core/device_profile.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/media_item.dart';
@@ -82,7 +83,7 @@ class _MediaInfoState extends State<MediaInfo> {
 
   void _openDetails(BuildContext context) {
     widget.beforeOpen?.call();
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,

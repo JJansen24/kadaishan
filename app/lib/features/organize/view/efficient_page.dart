@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/services/media_permission_service.dart';
@@ -163,7 +164,7 @@ class _EfficientPageState extends State<EfficientPage> {
     final data = _data!;
     MatchResult? copies;
     if (goal == CleanupGoal.space && data.candidates.isNotEmpty) {
-      final check = await showModalBottomSheet<bool>(
+      final check = await showAppSheet<bool>(
         context: context,
         shape: context.c.sheetShape(26),
         builder: (ctx) => SafeArea(
@@ -194,7 +195,7 @@ class _EfficientPageState extends State<EfficientPage> {
       );
       if (!mounted || check == null) return;
       if (check) {
-        copies = await showModalBottomSheet<MatchResult>(
+        copies = await showAppSheet<MatchResult>(
           context: context,
           shape: context.c.sheetShape(26),
           builder: (_) => _ScanSheet(data: data, duplicate: true),
@@ -321,7 +322,7 @@ class _EfficientPageState extends State<EfficientPage> {
 
   Future<void> _scan(bool duplicate) async {
     final data = _data!;
-    final result = await showModalBottomSheet<MatchResult>(
+    final result = await showAppSheet<MatchResult>(
       context: context,
       shape: context.c.sheetShape(26),
       builder: (_) => _ScanSheet(data: data, duplicate: duplicate),

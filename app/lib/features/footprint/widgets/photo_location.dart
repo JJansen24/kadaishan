@@ -42,9 +42,33 @@ class _PhotoLocation extends StatefulWidget {
 class _PhotoLocationState extends State<_PhotoLocation> {
   final _repo = FootprintRepository();
   final _flying = ValueNotifier(false);
-  final _sheet = DraggableScrollableController();
   final _map = MapController();
   bool _scanning = false;
+  bool _ready = false, _attached = false;
+  late final _flight = widget.animation.drive(
+    CurveTween(curve: Curves.easeInOutCubic),
+  );
+  late final _panelMotion = Tween(begin: const Offset(0, 1), end: Offset.zero)
+      .chain(
+        CurveTween(curve: const Interval(.08, 1, curve: Curves.easeOutCubic)),
+      )
+      .animate(widget.animation);
+
+  @override
+  void initState() {
+    super.initState();
+    _ready = widget.animation.isCompleted;
+    widget.animation.addStatusListener(_status);
+  }
+
+  void _status(AnimationStatus status) {
+    if (status == AnimationStatus.completed && !_ready) {
+      // 等位置转场落定才挂载 FlutterMap，避免加载与解码瓦片抢占滑动画面。
+      setState(() => _ready = true);
+    }
+    if (status == AnimationStatus.reverse) _flying.value = true;
+  }
+
   int _run = 0;
   late final LatLng _center = () {
     final p = wgs84ToGcj02(widget.point.$1, widget.point.$2);
@@ -53,10 +77,10 @@ class _PhotoLocationState extends State<_PhotoLocation> {
 
   @override
   void dispose() {
+    widget.animation.removeStatusListener(_status);
     _repo.cancel();
     _flying.dispose();
     _map.dispose();
-    _sheet.dispose();
     super.dispose();
   }
 
@@ -119,7 +143,7 @@ class _PhotoLocationState extends State<_PhotoLocation> {
     );
   }
 
-  Widget _panel(BuildContext context, ScrollController scroll) {
+  Widget _panel(BuildContext context) {
     final c = context.c;
     return Material(
       color: c.sheet,
@@ -127,7 +151,6 @@ class _PhotoLocationState extends State<_PhotoLocation> {
       clipBehavior: Clip.antiAlias,
       elevation: 8,
       child: ListView(
-        controller: scroll,
         physics: const ClampingScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           22,
@@ -210,132 +233,146 @@ class _PhotoLocationState extends State<_PhotoLocation> {
       child: LayoutBuilder(
         builder: (context, box) {
           final size = box.biggest;
-          final min = (134 / size.height).clamp(.18, .38);
-          final initial = (343 / size.height).clamp(.43, .59);
-          final max = math.max(initial, 1 - (top + 64) / size.height);
-          return AnimatedBuilder(
-            animation: widget.animation,
-            builder: (_, child) {
-              final t = Curves.easeOutCubic.transform(widget.animation.value);
-              final visible =
-                  size.height *
-                  (1 - (_sheet.isAttached ? _sheet.size : initial));
-              final center = Offset(size.width / 2, top + (visible - top) / 2);
-              // 返回时用平移、缩放后的真实标记位置。标记已在屏外就只淡出地图。
-              final closing =
-                  widget.animation.status == AnimationStatus.reverse;
-              final position = closing
-                  ? _map.camera.latLngToScreenOffset(_center) + Offset(0, top)
-                  : center;
-              final target = Rect.fromCenter(
-                center: position,
-                width: 66,
-                height: 66,
-              );
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  Opacity(opacity: t, child: child),
-                  if (t < 1 &&
-                      (!closing ||
-                          (Offset.zero & Size(size.width, visible)).contains(
-                            position,
-                          )))
-                    Positioned.fromRect(
-                      rect: Rect.lerp(widget.source, target, t)!,
-                      child: IgnorePointer(child: _pin()),
-                    ),
-                ],
-              );
-            },
-            child: ColoredBox(
-              color: c.paper,
-              child: Stack(
-                children: [
-                  AnimatedBuilder(
-                    animation: _sheet,
-                    builder: (_, child) {
-                      final extent = _sheet.isAttached ? _sheet.size : initial;
-                      final visible = size.height * (1 - extent);
-                      return Positioned(
-                        top: top,
-                        left: 0,
-                        right: 0,
-                        height: math.max(1, visible - top),
-                        child: child!,
-                      );
-                    },
-                    child: FlutterMap(
-                      mapController: _map,
-                      options: MapOptions(
-                        initialCenter: _center,
-                        initialZoom: 15,
-                        minZoom: 3,
-                        maxZoom: _maxMapZoom.toDouble(),
-                        backgroundColor: c.paper2,
-                        interactionOptions: const InteractionOptions(
-                          flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+          final height = (343 + MediaQuery.paddingOf(context).bottom).clamp(
+            size.height * .40,
+            size.height * .62,
+          );
+          final visible = size.height - height;
+          final center = Offset(size.width / 2, top + (visible - top) / 2);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              FadeTransition(
+                opacity: widget.animation.drive(
+                  CurveTween(
+                    curve: const Interval(0, .8, curve: Curves.easeOut),
+                  ),
+                ),
+                child: ColoredBox(
+                  color: c.paper,
+                  child: Stack(
+                    children: [
+                      if (_ready)
+                        Positioned(
+                          top: top,
+                          left: 0,
+                          right: 0,
+                          height: math.max(1, visible - top),
+                          child: RepaintBoundary(
+                            child: FlutterMap(
+                              mapController: _map,
+                              options: MapOptions(
+                                onMapReady: () => _attached = true,
+                                initialCenter: _center,
+                                initialZoom: 15,
+                                minZoom: 3,
+                                maxZoom: _maxMapZoom.toDouble(),
+                                backgroundColor: c.paper2,
+                                interactionOptions: const InteractionOptions(
+                                  flags:
+                                      InteractiveFlag.all &
+                                      ~InteractiveFlag.rotate,
+                                ),
+                              ),
+                              children: [
+                                _StreetTiles(flying: _flying),
+                                MarkerLayer(
+                                  markers: [
+                                    Marker(
+                                      point: _center,
+                                      width: 66,
+                                      height: 66,
+                                      child: AnimatedBuilder(
+                                        animation: widget.animation,
+                                        builder: (_, child) => Visibility(
+                                          visible: widget.animation.isCompleted,
+                                          child: child!,
+                                        ),
+                                        child: _pin(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        top: top + 10,
+                        right: 14,
+                        child: GlassIconButton(
+                          icon: Icons.close_rounded,
+                          tooltip: '关闭拍摄地图',
+                          onTap: () => Navigator.pop(context),
                         ),
                       ),
-                      children: [
-                        _StreetTiles(flying: _flying),
-                        MarkerLayer(
-                          markers: [
-                            Marker(
-                              point: _center,
-                              width: 66,
-                              height: 66,
-                              child: AnimatedBuilder(
-                                animation: widget.animation,
-                                builder: (_, child) => Visibility(
-                                  visible: widget.animation.isCompleted,
-                                  child: child!,
-                                ),
-                                child: _pin(),
-                              ),
-                            ),
-                          ],
+                      Positioned(
+                        top: top + 10,
+                        left: 14,
+                        child: GlassIconButton(
+                          icon: Icons.my_location_rounded,
+                          tooltip: '回到拍摄地点',
+                          onTap: _ready
+                              ? () {
+                                  if (_attached) _map.move(_center, 15);
+                                }
+                              : null,
                         ),
-                      ],
-                    ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: height,
+                        child: SlideTransition(
+                          position: _panelMotion,
+                          child: DragDismiss(
+                            child: RepaintBoundary(child: _panel(context)),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  Positioned(
-                    top: top + 10,
-                    right: 14,
-                    child: GlassIconButton(
-                      icon: Icons.close_rounded,
-                      tooltip: '关闭拍摄地图',
-                      onTap: () => Navigator.pop(context),
-                    ),
-                  ),
-                  Positioned(
-                    top: top + 10,
-                    left: 14,
-                    child: GlassIconButton(
-                      icon: Icons.my_location_rounded,
-                      tooltip: '回到拍摄地点',
-                      onTap: () => _map.move(_center, 15),
-                    ),
-                  ),
-                  SlideTransition(
-                    position:
-                        Tween(begin: const Offset(0, .38), end: Offset.zero)
-                            .chain(CurveTween(curve: Curves.easeOutCubic))
-                            .animate(widget.animation),
-                    child: DraggableScrollableSheet(
-                      controller: _sheet,
-                      minChildSize: min,
-                      initialChildSize: initial,
-                      maxChildSize: max,
-                      snap: true,
-                      snapSizes: [initial],
-                      shouldCloseOnMinExtent: false,
-                      builder: _panel,
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+              // 只变换同一棵缩略图子树，不在每一帧重新布局图片或地图。
+              IgnorePointer(
+                child: Center(
+                  child: AnimatedBuilder(
+                    animation: _flight,
+                    child: RepaintBoundary(
+                      child: SizedBox.square(dimension: 66, child: _pin()),
+                    ),
+                    builder: (_, child) {
+                      if (widget.animation.isCompleted) {
+                        return const SizedBox.shrink();
+                      }
+                      final t = _flight.value;
+                      final position =
+                          widget.animation.status == AnimationStatus.reverse &&
+                              _attached
+                          ? _map.camera.latLngToScreenOffset(_center) +
+                                Offset(0, top)
+                          : center;
+                      if (!(Offset.zero & Size(size.width, visible)).contains(
+                        position,
+                      )) {
+                        return const SizedBox.shrink();
+                      }
+                      return Transform.translate(
+                        offset:
+                            Offset.lerp(widget.source.center, position, t)! -
+                            size.center(Offset.zero),
+                        child: Transform.scale(
+                          scale: ui.lerpDouble(widget.source.width / 66, 1, t)!,
+                          child: child,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),

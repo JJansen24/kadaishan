@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../widgets/glass.dart';
@@ -113,7 +114,7 @@ Future<AlbumItem?> chooseAlbum(
   Future<List<AlbumItem>> albums,
 ) {
   var search = '';
-  return showModalBottomSheet<AlbumItem>(
+  return showAppSheet<AlbumItem>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,

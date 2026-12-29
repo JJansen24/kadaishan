@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../widgets/app_ui.dart';
@@ -16,7 +17,7 @@ Future<DatePickResult?> showOrganizeDateSheet(
   BuildContext context, {
   DateTime? initialDate,
 }) {
-  return showModalBottomSheet<DatePickResult>(
+  return showAppSheet<DatePickResult>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,

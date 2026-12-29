@@ -5,6 +5,7 @@ import 'core/theme/theme_controller.dart';
 import 'core/user_preferences.dart';
 import 'data/repositories/trash_bin.dart';
 import 'data/models/media_item.dart';
+import 'widgets/drag_dismiss.dart';
 import 'widgets/glass.dart';
 import 'widgets/glass_tab_bar.dart';
 import 'widgets/launch_transition.dart';
@@ -187,11 +188,14 @@ class _RootShellState extends State<RootShell> {
     var options = initial;
     await Navigator.of(context).push(
       PageRouteBuilder<void>(
+        opaque: false,
         transitionDuration: const Duration(milliseconds: 260),
-        pageBuilder: (_, _, _) => SettingsPage(
-          theme: widget.theme,
-          initial: initial,
-          onChanged: (value) => options = value,
+        pageBuilder: (_, _, _) => DragDismiss(
+          child: SettingsPage(
+            theme: widget.theme,
+            initial: initial,
+            onChanged: (value) => options = value,
+          ),
         ),
         transitionsBuilder: (_, anim, _, child) {
           final curved = CurvedAnimation(

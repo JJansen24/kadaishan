@@ -9,45 +9,26 @@ Future<void> openFootprintVisit(
   String? initialPlace,
   List<MediaItem>? focusItems,
   String? focusLabel,
-  ValueChanged<double>? onExtent,
 }) async {
   final deleted = <String>{};
-  Widget content([ScrollController? scroll]) => _VisitSheet(
-    region: region,
-    ink: _inks[index % _inks.length],
-    onCommit: onCommit,
-    deleted: deleted,
-    initialPlace: initialPlace,
-    focusItems: focusItems,
-    focusLabel: focusLabel,
-    scroll: scroll,
-  );
-  await showModalBottomSheet<void>(
+  await showAppSheet<void>(
     context: context,
     useSafeArea: true,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    enableDrag: onExtent == null,
-    barrierColor: onExtent == null ? context.c.scrim : Colors.black12,
-    builder: (_) => onExtent == null
-        ? FractionallySizedBox(heightFactor: .96, child: content())
-        : NotificationListener<DraggableScrollableNotification>(
-            onNotification: (n) {
-              if (n.depth == 0) onExtent(n.extent);
-              return false;
-            },
-            child: DraggableScrollableSheet(
-              expand: false,
-              minChildSize: .18,
-              initialChildSize: .55,
-              maxChildSize: .94,
-              snap: true,
-              snapSizes: const [.55],
-              shouldCloseOnMinExtent: false,
-              snapAnimationDuration: const Duration(milliseconds: 240),
-              builder: (_, scroll) => content(scroll),
-            ),
-          ),
+    barrierColor: context.c.scrim,
+    builder: (_) => FractionallySizedBox(
+      heightFactor: .96,
+      child: _VisitSheet(
+        region: region,
+        ink: _inks[index % _inks.length],
+        onCommit: onCommit,
+        deleted: deleted,
+        initialPlace: initialPlace,
+        focusItems: focusItems,
+        focusLabel: focusLabel,
+      ),
+    ),
   );
   if (deleted.isNotEmpty && context.mounted) await refresh();
 }
@@ -61,7 +42,6 @@ class _VisitSheet extends StatefulWidget {
     this.initialPlace,
     this.focusItems,
     this.focusLabel,
-    this.scroll,
   });
   final FootprintRegion region;
   final Color ink;
@@ -70,7 +50,6 @@ class _VisitSheet extends StatefulWidget {
   final String? initialPlace;
   final List<MediaItem>? focusItems;
   final String? focusLabel;
-  final ScrollController? scroll;
 
   @override
   State<_VisitSheet> createState() => _VisitSheetState();
@@ -270,50 +249,44 @@ class _VisitSheetState extends State<_VisitSheet> {
         shape: c.sheetShape(32),
         elevation: context.isDark ? 14 : 0,
         shadowColor: c.shadow,
-        child: LayoutBuilder(
-          builder: (context, box) => Stack(
-            children: [
-              if (widget.scroll != null)
-                _grid(bottom, hasPlaces: hasPlaces)
-              else
-                Column(
-                  children: [
-                    _header(context, compact),
-                    if (hasPlaces || (enabled && !compact))
-                      _placeStrip(context, hasPlaces),
-                    Expanded(child: enabled ? _grid(bottom) : _empty(context)),
-                  ],
-                ),
-              if (widget.scroll == null || box.maxHeight > 275)
-                Positioned(
-                  right: 14,
-                  bottom: bottom + (compact ? 12 : 48),
-                  child: Column(
-                    children: [
-                      _VisitButton(
-                        label: '整理当前回忆',
-                        icon: Icons.photo_library_rounded,
-                        onTap:
-                            enabled &&
-                                context
-                                        .getInheritedWidgetOfExactType<
-                                          PreviewLibrary
-                                        >() !=
-                                    null
-                            ? _review
-                            : null,
-                      ),
-                      const SizedBox(height: 10),
-                      _VisitButton(
-                        label: '关闭足迹详情',
-                        icon: Icons.close_rounded,
-                        onTap: () => Navigator.pop(context),
-                      ),
-                    ],
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                _header(context, compact),
+                if (hasPlaces || (enabled && !compact))
+                  _placeStrip(context, hasPlaces),
+                Expanded(child: enabled ? _grid(bottom) : _empty(context)),
+              ],
+            ),
+            Positioned(
+              right: 14,
+              bottom: bottom + (compact ? 12 : 48),
+              child: Column(
+                children: [
+                  _VisitButton(
+                    label: '整理当前回忆',
+                    icon: Icons.photo_library_rounded,
+                    onTap:
+                        enabled &&
+                            context
+                                    .getInheritedWidgetOfExactType<
+                                      PreviewLibrary
+                                    >() !=
+                                null
+                        ? _review
+                        : null,
                   ),
-                ),
-            ],
-          ),
+                  const SizedBox(height: 10),
+                  _VisitButton(
+                    label: '关闭足迹详情',
+                    icon: Icons.close_rounded,
+                    onTap: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -624,7 +597,7 @@ class _VisitSheetState extends State<_VisitSheet> {
     );
   }
 
-  Widget _grid(double bottom, {bool hasPlaces = false}) {
+  Widget _grid(double bottom) {
     final c = context.c;
     final items = _shown;
     final layout = _layout;
@@ -635,70 +608,53 @@ class _VisitSheetState extends State<_VisitSheet> {
         return CustomScrollView(
           key: PageStorageKey((_place, _filter)),
           primary: false,
-          controller: widget.scroll,
-          physics: widget.scroll == null
-              ? null
-              : const AlwaysScrollableScrollPhysics(
-                  parent: ClampingScrollPhysics(),
-                ),
           scrollCacheExtent: ScrollCacheExtent.viewport(
             DeviceProfile.lowEnd ? .75 : 1.25,
           ),
           slivers: [
-            if (widget.scroll != null) ...[
-              SliverToBoxAdapter(child: _header(context, box.maxHeight < 240)),
-              if (hasPlaces || items.isNotEmpty)
-                SliverToBoxAdapter(child: _placeStrip(context, hasPlaces)),
-              if (items.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _empty(context),
-                ),
-            ],
-            if (items.isNotEmpty)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(margin, 0, margin, bottom + 110),
-                sliver: SliverGrid.builder(
-                  gridDelegate: AlbumGridDelegate(layout, items),
-                  itemCount: items.length,
-                  addAutomaticKeepAlives: false,
-                  itemBuilder: (context, index) {
-                    if (!_gridReady) {
-                      return DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: c.ink.withValues(alpha: 0.055),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      );
-                    }
-                    final item = items[index];
-                    return Semantics(
-                      label: '${item.isVideo ? "视频" : "照片"} ${index + 1}',
-                      button: true,
-                      child: GestureDetector(
-                        onTap: () => Navigator.of(context).push<void>(
-                          PreviewRoute(
-                            builder: (_) => MediaPager(
-                              items: items,
-                              initial: index,
-                              heroPrefix: 'journey',
-                            ),
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(16),
-                          child: MediaThumb(
-                            item: item,
-                            size: DeviceProfile.px(width, cap: 600),
-                            heroTag: 'journey-${item.id}',
-                            priority: () => layout.priority(index),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(margin, 0, margin, bottom + 110),
+              sliver: SliverGrid.builder(
+                gridDelegate: AlbumGridDelegate(layout, items),
+                itemCount: items.length,
+                addAutomaticKeepAlives: false,
+                itemBuilder: (context, index) {
+                  if (!_gridReady) {
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: c.ink.withValues(alpha: 0.055),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    );
+                  }
+                  final item = items[index];
+                  return Semantics(
+                    label: '${item.isVideo ? "视频" : "照片"} ${index + 1}',
+                    button: true,
+                    child: GestureDetector(
+                      onTap: () => Navigator.of(context).push<void>(
+                        PreviewRoute(
+                          builder: (_) => MediaPager(
+                            items: items,
+                            initial: index,
+                            heroPrefix: 'journey',
                           ),
                         ),
                       ),
-                    );
-                  },
-                ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: MediaThumb(
+                          item: item,
+                          size: DeviceProfile.px(width, cap: 600),
+                          heroTag: 'journey-${item.id}',
+                          priority: () => layout.priority(index),
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
+            ),
           ],
         );
       },

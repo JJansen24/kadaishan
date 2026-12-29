@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/review_catalog.dart';
@@ -56,7 +57,7 @@ class _RuleEditorState extends State<RuleEditor> {
 
   Future<void> _chooseAlbum() async {
     FocusScope.of(context).unfocus();
-    final chosen = await showModalBottomSheet<String>(
+    final chosen = await showAppSheet<String>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,

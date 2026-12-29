@@ -1,4 +1,5 @@
 import 'create_album.dart';
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/services/album_order.dart';
 
@@ -109,7 +110,7 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
     MediaFilter filter = MediaFilter.all,
   }) async {
     FocusScope.of(context).unfocus();
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
@@ -187,7 +188,7 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
       final pins = order.pins
           .where(rows.map((a) => a.id).toSet().contains)
           .toSet();
-      final saved = await showModalBottomSheet<bool>(
+      final saved = await showAppSheet<bool>(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,

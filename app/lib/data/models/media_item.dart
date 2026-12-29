@@ -78,6 +78,11 @@ class MediaItem {
   final String? title;
   final int? sizeBytes;
 
+  bool get isGif =>
+      !isVideo &&
+      (asset.mimeType?.toLowerCase() == 'image/gif' ||
+          (title ?? asset.title ?? '').toLowerCase().endsWith('.gif'));
+
   double get aspectRatio => height == 0 ? 1 : width / height;
 
   /// 按 EXIF / 视频旋转角纠偏后的真实展示宽高比。
@@ -125,6 +130,7 @@ class MediaItem {
       createDateSecond: created ~/ 1000,
       modifiedDateSecond: row['modified'] as int,
       title: row['title'] as String?,
+      mimeType: row['mime'] as String?,
     );
     return MediaItem(
       id: asset.id,

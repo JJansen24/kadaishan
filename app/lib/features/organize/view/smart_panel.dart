@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/repositories/review_catalog.dart';
@@ -159,7 +160,7 @@ class _SmartPanelState extends State<SmartPanel> with WidgetsBindingObserver {
     _pause();
     final prefs = _prefs!;
     final quiet = prefs.quiet(kind, DateTime.now());
-    final option = await showModalBottomSheet<bool>(
+    final option = await showAppSheet<bool>(
       context: context,
       shape: context.c.sheetShape(24),
       isScrollControlled: true,
@@ -211,7 +212,7 @@ class _SmartPanelState extends State<SmartPanel> with WidgetsBindingObserver {
   Future<void> _settings() async {
     _pause();
     final prefs = _prefs!;
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       shape: context.c.sheetShape(24),
       isScrollControlled: true,
