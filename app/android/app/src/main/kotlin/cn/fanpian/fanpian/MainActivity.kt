@@ -89,7 +89,21 @@ class MainActivity : FlutterActivity() {
             messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "page" -> result.success(mediaPage(call.argument<String>("before"), true))
+                    "page" -> result.success(mediaPage(call.argument<String>("before"), true,
+                        call.argument<Number>("since")?.toLong()))
+                    "catalogStamp" -> result.success(catalogStamp())
+                    "catalogIds" -> result.success(catalogIds())
+                    "arrivals" -> {
+                        val since = call.argument<Number>("since")!!.toLong()
+                        val folders = call.argument<List<String>>("albums").orEmpty().toSet()
+                        val ids = mutableListOf<String>()
+                        contentResolver.query(MediaStore.Files.getContentUri("external"), arrayOf("_id", "bucket_id"),
+                            "media_type IN (1,3) AND _size > 0 AND date_added >= ? AND date_added <= ?",
+                            arrayOf(since.toString(), (System.currentTimeMillis()/1000).toString()), null)?.use { c ->
+                            while (c.moveToNext()) if (c.getString(1) !in folders) ids.add(c.getString(0))
+                        } ?: error("MediaStore unavailable")
+                        result.success(ids)
+                    }
                     "digest" -> result.success(copies.read(call.argument<String>("run")!!,
                         call.argument<String>("id")!!, call.argument<Number>("bytes")!!.toLong()))
                     "protected" -> {
@@ -427,11 +441,33 @@ class MainActivity : FlutterActivity() {
         return counts.map { (id, count) -> covers.getValue(id) + ("count" to count) }
     }
 
+    // generation 仅在同一卷、同一个媒体库版本内有效。部分授权和多卷均使用原分页。
+    private fun catalogStamp(): Map<String, Any>? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val read = if (Build.VERSION.SDK_INT >= 33)
+            listOf("android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO")
+        else listOf("android.permission.READ_EXTERNAL_STORAGE")
+        if (read.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) return null
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        if (MediaStore.getExternalVolumeNames(this) != setOf(volume)) return null
+        return mapOf("version" to MediaStore.getVersion(this, volume),
+            "generation" to MediaStore.getGeneration(this, volume))
+    }
+
+    // 变更流不包含删除记录，只读取一列 ID 核对当前仍然可见的项目。
+    private fun catalogIds(): LongArray {
+        val cursor = contentResolver.query(MediaStore.Files.getContentUri("external"), arrayOf("_id"),
+            "media_type IN (1,3) AND _size > 0", null, "_id DESC") ?: error("MediaStore unavailable")
+        return cursor.use { c -> LongArray(c.count) { check(c.moveToNext()); c.getLong(0) } }
+    }
+
     // 以 ID 为游标，不使用越来越大的 OFFSET，也不反复对全库拍摄时间排序。
-    private fun mediaPage(before: String?, catalog: Boolean): List<Map<String, Any?>> {
+    private fun mediaPage(before: String?, catalog: Boolean, since: Long? = null): List<Map<String, Any?>> {
         val fields = if (catalog) columns + arrayOf("bucket_display_name", "bucket_id") else columns
-        val selection = "media_type IN (1,3) AND _size > 0" + if (before == null) "" else " AND _id < ?"
-        val args = before?.let { arrayOf(it) }
+        val selection = "media_type IN (1,3) AND _size > 0" +
+            (if (before == null) "" else " AND _id < ?") +
+            (if (since == null) "" else " AND generation_modified > ?")
+        val args = listOfNotNull(before, since?.toString()).takeIf { it.isNotEmpty() }?.toTypedArray()
         val uri = MediaStore.Files.getContentUri("external")
         fun legacy() = contentResolver.query(uri, fields, selection, args, "_id DESC")
         val cursor = if (Build.VERSION.SDK_INT >= 30) try {

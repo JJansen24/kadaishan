@@ -85,11 +85,7 @@ class _SettingsPageState extends State<SettingsPage>
       await _media.requestManageMedia();
     } catch (_) {
       if (mounted) {
-        showAppToast(
-          context,
-          '当前系统未提供媒体管理设置入口',
-          tone: AppToastTone.warning,
-        );
+        showAppToast(context, '当前系统未提供媒体管理设置入口', tone: AppToastTone.warning);
       }
     }
   }
@@ -121,7 +117,7 @@ class _SettingsPageState extends State<SettingsPage>
       context: context,
       title: '清理应用缓存？',
       message:
-          '将清除地图瓦片与临时缩略图缓存（约 ${formatBytes(before)}）。\n不会删除你的照片原件、收藏、足迹索引或清理日历。',
+          '将清除地图瓦片、临时缩略图和可重建的整理索引（约 ${formatBytes(before)}）。\n不会删除你的照片原件、收藏、足迹索引或清理日历。',
       icon: Icons.cleaning_services_outlined,
       cancelLabel: '取消',
       confirmLabel: '清理缓存',
@@ -139,8 +135,7 @@ class _SettingsPageState extends State<SettingsPage>
       setState(() {
         _cacheBytes = after;
         _mapCacheBytes = (afterRaw?['mapCacheBytes'] as num?)?.toInt() ?? 0;
-        _indexBytes =
-            (afterRaw?['indexBytes'] as num?)?.toInt() ?? _indexBytes;
+        _indexBytes = (afterRaw?['indexBytes'] as num?)?.toInt() ?? _indexBytes;
       });
       final freed = (before - after).clamp(0, before);
       showAppToast(
@@ -542,7 +537,7 @@ class _SettingsPageState extends State<SettingsPage>
                           _row(
                             '清理缓存',
                             hint: _cacheBytes == null
-                                ? '地图瓦片与临时缩略图缓存（不影响照片原件）'
+                                ? '地图、缩略图及整理索引缓存（不影响照片原件）'
                                 : '地图 ${formatBytes(_mapCacheBytes ?? 0)} · 本机索引 ${formatBytes(_indexBytes ?? 0)}',
                             trailing: _value(
                               _clearingCache

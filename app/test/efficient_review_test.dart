@@ -1,3 +1,4 @@
+import 'package:fanpian/data/services/review_rules.dart';
 import 'package:fanpian/data/services/cleanup_plan.dart';
 
 import 'dart:async';
@@ -408,5 +409,79 @@ void main() {
     expect(find.text('将 2 项移入待删箱？'), findsOneWidget);
     await tap(t, '取消');
     expect(ctrl.trash.count, 0);
+  });
+
+  testWidgets('新增只看入库时间，退出和只处理一部分都保留进度，全部完成才推进', (t) async {
+    final prefs = await SharedPreferences.getInstance();
+    final start = Arrivals.since(
+      prefs,
+      DateTime.now().subtract(const Duration(days: 12)),
+    );
+    messenger.setMockMethodCallHandler(catalogChannel, (call) async {
+      if (call.arguments['before'] != null) return [];
+      return [
+        {...row(3, video: true), 'added': start + 100},
+        {...row(2), 'added': start + 120},
+        {...row(1), 'added': start - 1},
+      ];
+    });
+    final ctrl = await launch(t);
+    expect(find.text('新增 2 项待整理'), findsOneWidget);
+    expect(find.textContaining('含 1 张截图'), findsOneWidget);
+    await tap(t, '现在整理');
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(Arrivals.since(prefs, DateTime.now()), start);
+    await tap(t, '现在整理');
+    await t.tap(find.bySemanticsLabel('选择第 1 项').first);
+    await t.pumpAndSettle();
+    await tap(t, '保留所选');
+    await tap(t, '保留所选');
+    expect(find.text('新增 1 项待整理'), findsOneWidget);
+    expect(Arrivals.since(prefs, DateTime.now()), start);
+    await tap(t, '现在整理');
+    await tap(t, '全选');
+    await tap(t, '移入待删箱');
+    await tap(t, '移入待删箱');
+    expect(find.text('现在整理'), findsNothing);
+    expect(Arrivals.since(prefs, DateTime.now()), greaterThan(start));
+    expect(ctrl.trash.count, 1);
+    expect(find.textContaining('还有 1 项待整理'), findsOneWidget);
+  });
+  testWidgets('小屏新建规则，保存后直接打开、编辑及移除不影响原件', (t) async {
+    final ctrl = await launch(t);
+    await tap(t, '新建规则');
+    await t.enterText(find.byType(TextField).first, '老截图');
+    await tap(t, '截图');
+    await tap(t, '90 天前');
+    expect(find.textContaining('符合条件 3 项'), findsOneWidget);
+    await tap(t, '保存规则');
+    await tap(t, '老截图');
+    expect(find.byType(MediaThumb), findsNWidgets(3));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('编辑规则'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('删除规则'));
+    await t.pumpAndSettle();
+    await tap(t, '删除规则');
+    expect(find.text('老截图'), findsNothing);
+    expect(ctrl.trash.count, 0);
+    expect(ctrl.seenIds, isEmpty);
+  });
+
+  testWidgets('从模板开始，搜索并选择相簿，仅查看不保存', (t) async {
+    await launch(t);
+    await tap(t, '新建规则');
+    await tap(t, '大视频');
+    expect(find.textContaining('暂时没有匹配项'), findsOneWidget);
+    await tap(t, '半年前截图和录屏');
+    await tap(t, '全部相簿');
+    await t.enterText(find.byType(TextField).last, 'wechat');
+    await t.pumpAndSettle();
+    await tap(t, '微信');
+    await tap(t, '仅本次查看');
+    expect(find.byType(MediaThumb), findsNWidgets(3));
+    expect(ReviewRule.load(await SharedPreferences.getInstance()), isEmpty);
   });
 }

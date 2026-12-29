@@ -1,5 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../data/repositories/progress_store.dart';
+import '../../../data/services/review_rules.dart';
+import '../../../data/services/media_permission_service.dart';
 
 import '../../../core/device_profile.dart';
 import '../../../core/user_preferences.dart';
@@ -96,7 +101,38 @@ class OrganizePageState extends State<OrganizePage>
       trash: widget.trash,
     );
     _c.addListener(_onChanged);
-    _c.init();
+    _c.init().then((_) => _refreshArrivals());
+  }
+
+  int _arrivalRun = 0;
+  Set<String> _arrivals = {};
+  Future<void> _refreshArrivals() async {
+    if (!mounted || widget.albumName != null || !_c.access.canRead) return;
+    final run = ++_arrivalRun;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final since = Arrivals.since(prefs, DateTime.now());
+      final albums = await ReviewProtection.albums();
+      final ids = await catalogChannel.invokeListMethod<String>('arrivals', {
+        'since': since,
+        'albums': albums.toList(),
+      });
+      final favorites = (await FavoriteStore.load()).toSet();
+      if (!mounted || run != _arrivalRun) return;
+      setState(
+        () => _arrivals = (ids ?? const <String>[])
+            .where(
+              (id) =>
+                  !favorites.contains(id) &&
+                  !_c.reviewed(id) &&
+                  !_c.trash.contains(id),
+            )
+            .toSet(),
+      );
+    } catch (_) {
+      // 首页提示不阻塞原本的整理流程。
+      if (mounted && run == _arrivalRun) setState(() => _arrivals = {});
+    }
   }
 
   @override
@@ -123,7 +159,9 @@ class OrganizePageState extends State<OrganizePage>
     if (state != AppLifecycleState.resumed) {
       _c.flush();
     } else if (_c.stage == OrganizeStage.needPermission) {
-      _c.refreshPermission();
+      _c.refreshPermission().then((_) => _refreshArrivals());
+    } else {
+      _refreshArrivals();
     }
   }
 
@@ -258,6 +296,7 @@ class OrganizePageState extends State<OrganizePage>
     if (mounted) {
       _c.reconcileTrash();
       _onChanged();
+      _refreshArrivals();
     }
   }
 
@@ -274,11 +313,7 @@ class OrganizePageState extends State<OrganizePage>
         ids.removeAll(await ReviewProtection.load());
       } catch (_) {
         if (mounted) {
-          showAppToast(
-            context,
-            '无法核对保护状态，未移入待删箱',
-            tone: AppToastTone.error,
-          );
+          showAppToast(context, '无法核对保护状态，未移入待删箱', tone: AppToastTone.error);
         }
         return;
       }
@@ -425,7 +460,14 @@ class OrganizePageState extends State<OrganizePage>
                         children: [
                           TextButton.icon(
                             onPressed: _efficient,
-                            icon: const Icon(Icons.bolt_rounded, size: 18),
+                            icon: Badge(
+                              backgroundColor: c.positive,
+                              isLabelVisible: _arrivals.any(
+                                (id) =>
+                                    !_c.reviewed(id) && !_c.trash.contains(id),
+                              ),
+                              child: const Icon(Icons.bolt_rounded, size: 18),
+                            ),
                             label: const Text('高效整理'),
                             style: TextButton.styleFrom(
                               foregroundColor: c.positive,

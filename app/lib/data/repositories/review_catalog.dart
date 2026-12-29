@@ -21,12 +21,12 @@ class CatalogEntry {
     lastModified: item.createdAt,
   ).displayName;
 
-  static Stream<List<CatalogEntry>> pages() async* {
+  static Stream<List<CatalogEntry>> pages({int? since}) async* {
     String? before;
     while (true) {
       final rows = await catalogChannel.invokeListMethod<Map<Object?, Object?>>(
         'page',
-        {'before': before},
+        {'before': before, 'since': ?since},
       );
       if (rows == null) throw StateError('无法读取媒体库');
       if (rows.isEmpty) return;

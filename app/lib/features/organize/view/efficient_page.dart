@@ -19,6 +19,9 @@ import '../../../data/services/smart_review.dart';
 import '../../../data/services/cleanup_plan.dart';
 import 'smart_panel.dart';
 import 'review_grid.dart';
+import 'rule_editor.dart';
+import '../../../data/repositories/review_index.dart';
+import '../../../data/services/review_rules.dart';
 
 class EfficientPage extends StatefulWidget {
   const EfficientPage({
@@ -39,6 +42,11 @@ class _EfficientPageState extends State<EfficientPage> {
   Set<String> _folders = {};
   int _run = 0, _read = 0;
   int _released = 0;
+  late Arrivals _new;
+  int _snapshot = 0;
+  List<ReviewRule> _rules = [];
+  final _matches = <String, ReviewBucket>{};
+  bool _savingRule = false;
   bool _error = false;
   late bool _smart = widget.startSmart;
   String? _last;
@@ -59,7 +67,7 @@ class _EfficientPageState extends State<EfficientPage> {
     _load();
   }
 
-  // 仅进入高效整理时拉取元数据；不索要额外权限，不加载原图。
+  // 只读取元数据；完整访问且媒体库支持增量时复用本地索引。
   Future<void> _load({bool refresh = true}) async {
     final run = ++_run;
     if (refresh) {
@@ -72,13 +80,18 @@ class _EfficientPageState extends State<EfficientPage> {
     }
     try {
       if (refresh) {
-        await for (final batch in CatalogEntry.pages()) {
-          if (!mounted || run != _run) return;
-          _entries.addAll(batch);
-          if (_entries.length % 2400 == 0) {
-            setState(() => _read = _entries.length);
-          }
-        }
+        final snapshot = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final entries = await ReviewIndex().read(
+          fullAccess: ctrl.access == MediaAccess.granted,
+          onProgress: (count) {
+            if (!mounted || run != _run) return false;
+            if (count > 0 && count % 2400 == 0) setState(() => _read = count);
+            return true;
+          },
+        );
+        if (!mounted || run != _run) return;
+        _entries = entries;
+        _snapshot = snapshot;
       }
       final prefs = await SharedPreferences.getInstance();
       final favorites = (await FavoriteStore.load()).toSet();
@@ -95,6 +108,14 @@ class _EfficientPageState extends State<EfficientPage> {
         pending: ctrl.trash.contains,
         now: DateTime.now(),
       );
+      final now = DateTime.now();
+      _new = Arrivals(
+        next,
+        Arrivals.since(prefs, now),
+        now.millisecondsSinceEpoch ~/ 1000,
+      );
+      _rules = ReviewRule.load(prefs);
+      _matches.clear();
       setState(() {
         _data = next;
         _error = false;
@@ -264,7 +285,8 @@ class _EfficientPageState extends State<EfficientPage> {
   }) async {
     if (bucket.entries.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
-    if (matches == null && hints == null) {
+    final temporary = bucket.key == 'temporary';
+    if (matches == null && hints == null && !temporary) {
       await prefs.setString(_lastKey, bucket.key);
     }
     if (!mounted) return;
@@ -276,7 +298,7 @@ class _EfficientPageState extends State<EfficientPage> {
           title: bucket.title,
           entries: bucket.entries,
           largest: bucket.key == 'videos' || bucket.key == 'smart.large',
-          resumeKey: matches == null ? bucket.key : null,
+          resumeKey: matches == null && !temporary ? bucket.key : null,
           preferences: prefs,
           matches: matches,
           hints: hints,
@@ -285,7 +307,16 @@ class _EfficientPageState extends State<EfficientPage> {
         ),
       ),
     );
-    if (mounted && hints == null) await _load(refresh: false);
+    if (mounted && hints == null) {
+      await _load(refresh: false);
+      if (mounted &&
+          !_error &&
+          bucket.key == 'arrivals' &&
+          _new.bucket.total == 0) {
+        await Arrivals.completed(prefs, _snapshot);
+        if (mounted) showAppToast(context, '这批新增内容整理好了');
+      }
+    }
   }
 
   Future<void> _scan(bool duplicate) async {
@@ -536,10 +567,152 @@ class _EfficientPageState extends State<EfficientPage> {
     );
   }
 
+  Future<void> _editRule([ReviewRule? old]) async {
+    if (_savingRule) return;
+    final result = await Navigator.push<RuleResult>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RuleEditor(data: _data!, initial: old),
+      ),
+    );
+    if (!mounted || result == null) return;
+    final rule = result.rule;
+    if (result.action == RuleAction.view) {
+      await _open(rule.match(_data!, DateTime.now(), temporary: true));
+      return;
+    }
+    _savingRule = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final next = List.of(_rules);
+      if (result.action == RuleAction.remove) {
+        next.removeWhere((r) => r.id == rule.id);
+      } else if (old == null) {
+        next.insert(0, rule);
+      } else {
+        next[next.indexWhere((r) => r.id == rule.id)] = rule;
+      }
+      if (!await ReviewRule.save(prefs, next)) throw StateError('未保存');
+      if (!mounted) return;
+      setState(() {
+        _rules = next;
+        _matches.remove(rule.id);
+      });
+      showAppToast(
+        context,
+        result.action == RuleAction.remove ? '已删除规则' : '已保存，下次点规则就能整理',
+      );
+    } catch (_) {
+      if (mounted) {
+        showAppToast(context, '规则未能保存，请重试', tone: AppToastTone.warning);
+      }
+    } finally {
+      _savingRule = false;
+    }
+  }
+
+  ReviewBucket _matchRule(ReviewRule rule, ReviewCatalog data) =>
+      _matches.putIfAbsent(rule.id, () => rule.match(data, DateTime.now()));
+
+  Widget _ruleRow(ReviewRule rule, ReviewCatalog data) {
+    final c = context.c;
+    final bucket = _matchRule(rule, data);
+    final detail = rule.describe(data);
+    final count = bucket.total == 0
+        ? '暂无匹配'
+        : '${bucket.total} 项 · ${formatBytes(bucket.bytes)}';
+    return ListTile(
+      onTap: bucket.total > 0 ? () => _open(bucket) : () => _editRule(rule),
+      leading: Icon(Icons.tune_rounded, color: c.positive),
+      title: Text(bucket.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        rule.name.isEmpty ? count : '$detail · $count',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: AppText.sub(c),
+      ),
+      trailing: IconButton(
+        tooltip: '编辑规则',
+        onPressed: () => _editRule(rule),
+        icon: const Icon(Icons.more_horiz_rounded),
+      ),
+    );
+  }
+
+  Widget _arrivals() {
+    final c = context.c;
+    final bucket = _new.bucket;
+    final date = DateTime.fromMillisecondsSinceEpoch(_new.sinceSeconds * 1000);
+    final now = DateTime.now();
+    final from = DateUtils.isSameDay(now, date)
+        ? '今天新增'
+        : '${date.month} 月 ${date.day} 日以来';
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Material(
+        color: c.popover,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          onTap: () => _open(bucket, reason: '按加入相册的时间统计，未处理的内容下次还能接着看。'),
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.auto_awesome_motion_outlined,
+                      size: 18,
+                      color: c.positive,
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        '新增 ${bucket.total} 项待整理',
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: c.ink,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '现在整理',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: c.positive,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: c.positive,
+                      size: 18,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(_new.summary, style: AppText.sub(c)),
+                const SizedBox(height: 3),
+                Text(
+                  '$from · 共 ${formatBytes(bucket.bytes)}',
+                  style: AppText.sub(c),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _overview(ReviewCatalog data) {
     final c = context.c;
     final all = data.all;
     final resume = data.buckets
+        .followedBy(_rules.map((rule) => _matchRule(rule, data)))
         .where((b) => b.key == _last && b.entries.isNotEmpty)
         .firstOrNull;
     final years = data.years.keys.toList()..sort((a, b) => b.compareTo(a));
@@ -622,6 +795,7 @@ class _EfficientPageState extends State<EfficientPage> {
               '累计释放 ${formatBytes(_released)}  ·  待删箱约 ${formatBytes(pending)}',
               style: AppText.sub(c),
             ),
+            if (_new.bucket.total > 0) _arrivals(),
             const SizedBox(height: 16),
             Text(
               '按目标整理',
@@ -696,6 +870,34 @@ class _EfficientPageState extends State<EfficientPage> {
           ],
         ),
       ),
+      Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  '我的规则',
+                  style: AppText.h1Small(c).copyWith(fontSize: 19),
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => _editRule(),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('新建规则'),
+            ),
+          ],
+        ),
+      ),
+      if (_rules.isNotEmpty)
+        _panel([for (final rule in _rules) _ruleRow(rule, data)])
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text('把常用的相簿、时间、类型和大小组合保存下来。', style: AppText.sub(c)),
+        ),
       _title('优先整理'),
       _panel([
         _row(data.recent, Icons.new_releases_outlined),
