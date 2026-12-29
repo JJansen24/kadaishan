@@ -64,6 +64,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   Animation<Matrix4>? _zoomAnim;
 
   Uint8List? _bytes;
+  Uint8List? _underlay, _pendingDetail;
   bool _loading = true;
   bool _zoomed = false;
   bool _chromeVisible = true;
@@ -128,6 +129,9 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   void didUpdateWidget(MediaViewerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.id != widget.item.id) {
+      _zoomCtrl.stop();
+      _zoomAnim = null;
+      _underlay = _pendingDetail = null;
       _tc.value = Matrix4.identity();
       _zoomed = false;
       final cached = thumbCache.getLargestBelow(widget.item.id, 1 << 30);
@@ -135,6 +139,8 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       _loading = cached == null;
       final size = _target;
       if (size != null) _load(size);
+    } else if (!widget.paging && oldWidget.paging) {
+      _showPendingDetail();
     }
   }
 
@@ -148,25 +154,13 @@ class _MediaViewerPageState extends State<MediaViewerPage>
 
   Future<void> _load(int target) async {
     final gen = ++_loadGen;
+    _pendingDetail = null;
     final item = widget.item;
     // 若内存里已有足够清晰档则直接复用，不再重复解码。
-    final exact = thumbCache.getAtLeast(item.id, target);
-    if (exact != null) {
-      if (mounted && _bytes != exact) {
-        setState(() {
-          _bytes = exact;
-          _loading = false;
-        });
-      }
+    if (thumbCache.getAtLeast(item.id, target) != null) {
+      final best = thumbCache.getLargestBelow(item.id, 1 << 30)!;
+      if (_bytes != best) _present(best);
       return;
-    }
-
-    final cached = thumbCache.getLargestBelow(item.id, 1 << 30);
-    if (cached != null && _bytes == null && mounted) {
-      setState(() {
-        _bytes = cached;
-        _loading = false;
-      });
     }
 
     final data = await thumbCache.load(
@@ -176,13 +170,80 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     );
     if (!mounted || gen != _loadGen || target != _target) return;
     if (data != null) {
-      setState(() {
-        _bytes = data;
-        _loading = false;
-      });
+      setState(() => _present(data));
     } else if (_bytes == null) {
       setState(() => _loading = false);
     }
+  }
+
+  void _present(Uint8List data) {
+    _loading = false;
+    if (_bytes == data) return;
+    // 首屏没有底图时优先显示；已有图时避免在滑动中途切换解码帧。
+    if (_bytes != null && (widget.paging || _dragging)) {
+      _pendingDetail = data;
+      return;
+    }
+    _underlay = _bytes;
+    _bytes = data;
+    _pendingDetail = null;
+  }
+
+  void _showPendingDetail() {
+    final data = _pendingDetail;
+    if (data != null && !_dragging && !widget.paging) _present(data);
+  }
+
+  Widget _picture(Uint8List data) {
+    final previous = _underlay;
+    final base = previous == null
+        ? null
+        : Image.memory(
+            previous,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.medium,
+          );
+    return Image.memory(
+      data,
+      key: ValueKey(widget.item.id),
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      errorBuilder: (_, _, _) =>
+          base ??
+          const Center(
+            child: Icon(
+              Icons.broken_image_outlined,
+              color: Colors.white38,
+              size: 40,
+            ),
+          ),
+      frameBuilder: base == null
+          ? null
+          : (context, image, frame, _) {
+              if (frame == null) return base;
+              return TweenAnimationBuilder<double>(
+                key: ObjectKey(data),
+                tween: Tween(begin: 0, end: 1),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 135),
+                curve: Curves.easeOut,
+                onEnd: () {
+                  if (mounted && _bytes == data) {
+                    setState(() => _underlay = null);
+                  }
+                },
+                child: image,
+                builder: (_, alpha, child) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    base,
+                    Opacity(opacity: alpha, child: child),
+                  ],
+                ),
+              );
+            },
+    );
   }
 
   void _toggleZoom(TapDownDetails d) {
@@ -196,22 +257,22 @@ class _MediaViewerPageState extends State<MediaViewerPage>
         ..translateByDouble(-pos.dx * 1.5, -pos.dy * 1.5, 0, 1)
         ..scaleByDouble(2.5, 2.5, 2.5, 1);
     }
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _zoomCtrl.stop();
+      _tc.value = target;
+      return;
+    }
     _zoomAnim = Matrix4Tween(
       begin: _tc.value,
       end: target,
-    ).animate(CurvedAnimation(parent: _zoomCtrl, curve: Curves.easeOutCubic));
+    ).chain(CurveTween(curve: Curves.easeOutCubic)).animate(_zoomCtrl);
     _zoomCtrl.forward(from: 0);
   }
 
   @override
   Widget build(BuildContext context) {
     Widget image = _bytes != null
-        ? Image.memory(
-            _bytes!,
-            fit: BoxFit.contain,
-            gaplessPlayback: true,
-            filterQuality: FilterQuality.medium,
-          )
+        ? _picture(_bytes!)
         : Center(
             child: _loading
                 ? const SizedBox(
@@ -267,6 +328,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                 onDoubleTap: () {},
                 child: InteractiveViewer(
                   transformationController: _tc,
+                  onInteractionStart: (_) => _zoomCtrl.stop(),
                   panEnabled: _zoomed,
                   minScale: 1,
                   maxScale: 4,
@@ -275,7 +337,10 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                     ratio: ratio,
                     enabled: !_zoomed,
                     onDragging: (value) {
-                      setState(() => _dragging = value);
+                      setState(() {
+                        _dragging = value;
+                        if (!value) _showPendingDetail();
+                      });
                       _syncChromeVisible();
                     },
                     child: photo,
@@ -431,6 +496,9 @@ class _MediaPagerState extends State<MediaPager> {
   bool _scrubPreviewing = false;
   VoidCallback? _pauseActiveVideo;
   int? _prefetchSize;
+  int _direction = 1;
+  Timer? _decodeTimer;
+  int _generation = 0;
 
   @override
   void didChangeDependencies() {
@@ -451,29 +519,53 @@ class _MediaPagerState extends State<MediaPager> {
     }
   }
 
-  /// 静默预热相邻 1 页的高清大图/视频封面到内存缓存，
-  /// 保证手指滑出邻页第 1 帧就同步出清图，零白闪、零模糊跳清。
+  // 两侧共用字节缓存，只在停稳后为预计下一张预解码，绝不启动邻页播放器。
   void _prefetchNeighbors(int size) {
-    final activeIndex = _index;
-    for (final offset in const [-1, 1]) {
-      final j = activeIndex + offset;
+    _decodeTimer?.cancel();
+    final generation = ++_generation;
+    final first = _index + _direction;
+    final ahead = first >= 0 && first < widget.items.length
+        ? first
+        : _index - _direction;
+    for (final j in [ahead, 2 * _index - ahead]) {
       if (j < 0 || j >= widget.items.length) continue;
       final item = widget.items[j];
-      if (thumbCache.getAtLeast(item.id, size) != null) continue;
-      unawaited(
-        thumbCache.load(
-          item,
-          size,
-          needed: () => mounted && (_index - j).abs() <= 1,
-        ),
+      final bytes = thumbCache.load(
+        item,
+        size,
+        needed: () =>
+            mounted &&
+            (_index - j).abs() <= 1 &&
+            j < widget.items.length &&
+            widget.items[j].id == item.id,
       );
+      if (j != ahead) continue;
+      _decodeTimer = Timer(const Duration(milliseconds: 110), () async {
+        final data = await bytes;
+        if (!mounted ||
+            generation != _generation ||
+            _paging ||
+            _zoomed ||
+            _scrubbing ||
+            data == null ||
+            ModalRoute.isCurrentOf(context) == false ||
+            j >= widget.items.length ||
+            widget.items[j].id != item.id) {
+          return;
+        }
+        await precacheImage(MemoryImage(data), context, onError: (_, _) {});
+      });
     }
   }
 
   bool _handleScroll(ScrollNotification notification) {
     if (notification.depth != 0) return false;
     if (notification is ScrollStartNotification) {
-      if (!_paging && mounted) setState(() => _paging = true);
+      if (!_paging && mounted) {
+        _decodeTimer?.cancel();
+        _generation++;
+        setState(() => _paging = true);
+      }
     } else if (notification is ScrollEndNotification) {
       if (!_paging || !mounted) return false;
       final next = _pendingIndex ?? _index;
@@ -482,14 +574,15 @@ class _MediaPagerState extends State<MediaPager> {
         _paging = false;
         _pendingIndex = null;
         if (!changed) return;
+        _direction = next > _index ? 1 : -1;
         _index = next;
         _zoomed = _scrubbing = _videoHasTransport = _scrubPreviewing = false;
         _chromeVisible = true;
         _pauseActiveVideo = null;
       });
+      final size = _prefetchSize;
+      if (size != null) _prefetchNeighbors(size);
       if (changed) {
-        final size = _prefetchSize;
-        if (size != null) _prefetchNeighbors(size);
         widget.onChanged?.call(next);
         // 翻到别的照片时，只在需要时滚动来源列表，让当前缩略图留在可见范围内。
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -586,6 +679,7 @@ class _MediaPagerState extends State<MediaPager> {
   @override
   void dispose() {
     _undoTimer?.cancel();
+    _decodeTimer?.cancel();
     _pages.dispose();
     super.dispose();
   }

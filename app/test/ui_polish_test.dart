@@ -140,6 +140,44 @@ void main() {
     }
   });
 
+  testWidgets('高清图在翻页停稳后渐入，解码前保留底图，完成后释放底图', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final item = _item('detail');
+    final low = _sampleJpg(), high = _sampleJpg();
+    thumbCache.put(item.id, 720, low);
+    Future<void> show(bool paging, double dpr) => t.pumpWidget(
+      _wrap(
+        MediaQuery(
+          data: MediaQueryData(
+            size: const Size(360, 720),
+            devicePixelRatio: dpr,
+          ),
+          child: MediaViewerPage(item: item, paging: paging),
+        ),
+      ),
+    );
+    Finder picture(Uint8List bytes) => find.byWidgetPredicate(
+      (w) => w is Image && w.image == MemoryImage(bytes),
+    );
+    await show(true, 2);
+    expect(picture(low), findsOneWidget);
+    await t.runAsync(() async {
+      await precacheImage(MemoryImage(high), t.element(picture(low)));
+    });
+    thumbCache.put(item.id, 1080, high);
+    await show(true, 3);
+    expect(picture(low), findsOneWidget);
+    expect(picture(high), findsNothing);
+    await show(false, 3);
+    await t.pump(const Duration(milliseconds: 60));
+    expect(picture(low), findsOneWidget);
+    expect(picture(high), findsOneWidget);
+    await t.pumpAndSettle();
+    expect(picture(low), findsNothing);
+    expect(picture(high), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('预览的实况标识和文件大小陆续到达时，右上角日期与胶囊保持原位', (tester) async {
     const motion = MethodChannel('cn.fanpian/motion');
     final result = Completer<bool>();

@@ -847,6 +847,26 @@ class _TransportState extends State<_Transport> {
 
   @override
   Widget build(BuildContext context) {
+    // 仅在控制条首次就绪时渐入。播放进度刷新不重启动画，触控位置始终固定。
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+      child: _controls(context),
+      builder: (_, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, (1 - t) * 5),
+          transformHitTests: false,
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _controls(BuildContext context) {
     final p = widget.player;
     final v = p.value;
     final maxMs = math.max(0.0, v.duration.inMilliseconds.toDouble());
