@@ -51,6 +51,11 @@ internal class MotionPlayback(engine: FlutterEngine, private val photo: MotionPh
                         session.prepare()
                     }
                 }
+                "volume" -> {
+                    val token = call.argument<Number>("token")!!.toLong()
+                    current?.updateSound(token, call.argument<Boolean>("sound")!!)
+                    result.success(null)
+                }
                 "freeze", "resume" -> {
                     val token = (call.arguments as Number).toLong()
                     current?.setPaging(token, call.method == "freeze")
@@ -209,6 +214,16 @@ internal class MotionPlayback(engine: FlutterEngine, private val photo: MotionPh
                 if (prepared) {
                     startInternal(p, newToken)
                 }
+            }
+        }
+
+        // 同一会话直接调音量，切换静音时不重新 seek 或重建纹理。
+        fun updateSound(activeToken: Long, enabled: Boolean) {
+            if (released || token != activeToken || !wantPlay) return
+            sound = enabled
+            worker.post {
+                if (released || token != activeToken || !wantPlay || !prepared) return@post
+                player?.let { applyVolume(it) }
             }
         }
 

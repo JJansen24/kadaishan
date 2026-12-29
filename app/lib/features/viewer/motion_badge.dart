@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -393,47 +394,128 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
         ],
       ),
     );
-    final badge = !_available
-        ? const SizedBox.shrink()
-        : Semantics(
+    return widget.builder(
+      photo,
+      _available ? _badge(context, playing) : const SizedBox.shrink(),
+    );
+  }
+
+  Future<void> _toggleSound(UserPreferences prefs) async {
+    final enabled = !prefs.get(Preference.motionSound);
+    final saved = prefs.set(Preference.motionSound, enabled);
+    final token = _token;
+    if (token != null) {
+      try {
+        await _live.invokeMethod<void>('volume', {
+          'token': token,
+          'sound': enabled,
+        });
+      } on PlatformException {
+        // 旧会话可能已结束。下次起播仍使用新的设置。
+      } on MissingPluginException {
+        // 非 Android 平台没有原生播放器。
+      }
+    }
+    await saved;
+  }
+
+  Widget _badge(BuildContext context, bool playing) {
+    final prefs = context
+        .dependOnInheritedWidgetOfExactType<PreferenceScope>()
+        ?.notifier;
+    final sound = prefs?.get(Preference.motionSound) ?? true;
+    return Material(
+      color: Colors.black45,
+      shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
             button: true,
             label: _token == null ? '播放实况照片' : '停止播放实况',
             child: RawGestureDetector(
               behavior: HitTestBehavior.opaque,
               gestures: _longPressGestures(includeTap: true),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(22),
-                ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 9, 6),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      playing
-                          ? Icons.motion_photos_on_rounded
-                          : Icons.motion_photos_on_outlined,
-                      size: 18,
-                      color: const Color(0xffffd76c),
+                    CustomPaint(
+                      size: const Size.square(16),
+                      painter: _LiveMark(playing),
                     ),
                     const SizedBox(width: 5),
-                    Text(
+                    const Text(
                       '实况',
                       style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: playing ? const Color(0xffffd76c) : Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-          );
-    return widget.builder(photo, badge);
+          ),
+          if (prefs != null) ...[
+            const SizedBox(
+              width: 1,
+              height: 14,
+              child: ColoredBox(color: Colors.white30),
+            ),
+            Semantics(
+              button: true,
+              label: sound ? '关闭实况声音' : '开启实况声音',
+              child: InkWell(
+                onTap: () => _toggleSound(prefs),
+                child: SizedBox(
+                  width: 35,
+                  height: 30,
+                  child: Icon(
+                    sound ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                    size: 17,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
+}
+
+/// 外圈点阵固定在本地坐标，播放时只改变圆心，避免标记跟着纹理反复重绘。
+class _LiveMark extends CustomPainter {
+  const _LiveMark(this.playing);
+  final bool playing;
+  static final _dots = List.generate(
+    24,
+    (i) => const Offset(8, 8) + Offset.fromDirection(i * math.pi / 12, 7.25),
+  );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final paint = Paint()..color = Colors.white;
+    for (final point in _dots) {
+      canvas.drawCircle(point, .55, paint);
+    }
+    canvas.drawCircle(
+      center,
+      4.9,
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.15,
+    );
+    if (playing) paint.style = PaintingStyle.fill;
+    canvas.drawCircle(center, playing ? 3.1 : 2, paint);
+  }
+
+  @override
+  bool shouldRepaint(_LiveMark oldDelegate) => oldDelegate.playing != playing;
 }

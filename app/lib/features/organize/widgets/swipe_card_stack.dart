@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show VelocityTracker, kTouchSlop;
@@ -59,7 +60,7 @@ class SwipeCardStack extends StatefulWidget {
     this.index = 0,
     this.total = 1,
   });
-  final ValueChanged<SwipeDecision> onDecision;
+  final FutureOr<void> Function(SwipeDecision) onDecision;
   final MediaItem? current;
   final MediaItem? next1;
   final MediaItem? next2;
@@ -78,6 +79,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
     ..addListener(_tick);
   Offset _from = Offset.zero, _to = Offset.zero;
   bool _choosing = false, _copying = false, _tray = false, _consumed = false;
+  bool _submitting = false;
+  double _exitSlope = 0;
   Offset? _start;
   VelocityTracker? _velocity;
   int? _pointer, _target;
@@ -85,7 +88,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
   late final _motion = Listenable.merge([_drag, _ctrl]);
   Future<List<AlbumItem>>? _pending;
   List<AlbumItem> _albums = [];
-  bool get busy => _ctrl.isAnimating || _choosing || _copying || _tray;
+  bool get busy =>
+      _submitting || _ctrl.isAnimating || _choosing || _copying || _tray;
 
   Future<List<AlbumItem>> _loadAlbums() => _pending ??= MediaRepository()
       .loadAlbums()
@@ -139,7 +143,11 @@ class SwipeCardStackState extends State<SwipeCardStack>
   void _move(Offset point, Size size) {
     if (_start == null || _copying || _ctrl.isAnimating) return;
     final delta = point - _start!;
-    if (!_consumed && delta.distance <= kTouchSlop) return;
+    // 小幅移动先跟手，不改变轻点和实况长按的判定距离。
+    if (!_consumed && delta.distance <= kTouchSlop) {
+      _drag.value = Offset(delta.dx, 0);
+      return;
+    }
     _consumed = true;
     if (_tray &&
         (_progress(delta, size) == 0 ||
@@ -183,18 +191,21 @@ class SwipeCardStackState extends State<SwipeCardStack>
     _velocity = null;
     if (!_tray) {
       _start = null;
-      if (_consumed) {
-        await trigger(
-          point == null
-              ? null
-              : resolveSwipe(
-                  _drag.value,
-                  speed,
-                  size,
-                  rightFavorite: widget.rightFavorite,
-                ),
-        );
+      if (!_consumed) {
+        _drag.value = Offset.zero;
+        return;
       }
+      await trigger(
+        point == null
+            ? null
+            : resolveSwipe(
+                _drag.value,
+                speed,
+                size,
+                rightFavorite: widget.rightFavorite,
+              ),
+        velocity: speed,
+      );
       return;
     }
     // 悬停只高亮，抬指时重新判定落点。
@@ -252,11 +263,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
       }
     } catch (_) {
       if (mounted) {
-        showAppToast(
-          context,
-          '此文件夹无法写入，请换个相簿。原件已保留',
-          tone: AppToastTone.error,
-        );
+        showAppToast(context, '此文件夹无法写入，请换个相簿。原件已保留', tone: AppToastTone.error);
       }
     } finally {
       if (mounted) {
@@ -271,8 +278,12 @@ class SwipeCardStackState extends State<SwipeCardStack>
 
   void _tick() {
     if (_landing != null) return;
-    final t = Curves.easeOutCubic.transform(_ctrl.value);
-    _drag.value = Offset.lerp(_from, _to, t)!;
+    final t = _ctrl.value;
+    // 横向飞出时沿用松手速度，末端速度归零。斜率限制在单调区间内，不越界回摆。
+    final progress = _to != Offset.zero && _exitSlope > 0
+        ? t * t * (3 - 2 * t) + _exitSlope * t * (1 - t) * (1 - t)
+        : Curves.easeOutCubic.transform(t);
+    _drag.value = Offset.lerp(_from, _to, progress)!;
   }
 
   @override
@@ -285,6 +296,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
 
   void cancelMotion() {
     _ctrl.stop();
+    _submitting = false;
     _clear();
   }
 
@@ -295,29 +307,56 @@ class SwipeCardStackState extends State<SwipeCardStack>
     super.dispose();
   }
 
-  Future<void> trigger(SwipeDecision? decision) async {
-    if (busy || widget.current == null) return;
+  Future<void> trigger(
+    SwipeDecision? decision, {
+    Offset velocity = Offset.zero,
+  }) async {
+    final current = widget.current;
+    if (busy || current == null) return;
     if (decision == null && _drag.value == Offset.zero) return;
     _from = _drag.value;
-    _to = switch (decision) {
-      null => Offset.zero,
-      SwipeDecision.delete => Offset(-context.sw * 1.25, _from.dy),
-      _ =>
-        (decision == SwipeDecision.favorite) == widget.rightFavorite
-            ? Offset(context.sw * 1.25, _from.dy)
-            : Offset(_from.dx, -context.sh),
-    };
-    _ctrl.duration = decision == null
-        ? AppDuration.overlay
-        : AppDuration.cardFly;
+    _exitSlope = 0;
+    if (decision == null) {
+      _to = Offset.zero;
+      _ctrl.duration = AppDuration.overlay;
+    } else if (decision == SwipeDecision.delete ||
+        (decision == SwipeDecision.favorite) == widget.rightFavorite) {
+      final sign = decision == SwipeDecision.delete ? -1.0 : 1.0;
+      final width = context.size!.width;
+      // 给旋转后的角和屏幕两侧留白留出空间，避免飞出末帧仍有残边。
+      final end = math.max(
+        (context.sw + width) / 2 + width * .18,
+        _from.dx.abs() + 1,
+      );
+      _to = Offset(sign * end, _from.dy);
+      final remaining = (_to.dx - _from.dx).abs();
+      final speed = math.max(0.0, sign * velocity.dx);
+      final ms = (1000 * remaining / math.max(width * 4.1, speed * .72)).clamp(
+        95.0,
+        225.0,
+      );
+      _exitSlope = (speed * ms / (1000 * remaining)).clamp(.65, 2.5);
+      _ctrl.duration = Duration(milliseconds: ms.round());
+    } else {
+      _to = Offset(_from.dx, -context.sh);
+      _ctrl.duration = AppDuration.cardFly;
+    }
     try {
       await _ctrl.forward(from: 0).orCancel;
     } on TickerCanceled {
       return;
     }
-    if (!mounted) return;
-    _drag.value = Offset.zero;
-    if (decision != null) widget.onDecision(decision);
+    if (!mounted || current != widget.current || decision == null) return;
+    // 异步保存期间保持后一张在前景，直到父组件换卡，避免旧图回闪。
+    _submitting = true;
+    try {
+      await widget.onDecision(decision);
+    } finally {
+      if (mounted && current == widget.current) {
+        _submitting = false;
+        _drag.value = Offset.zero;
+      }
+    }
   }
 
   @override
@@ -331,16 +370,38 @@ class SwipeCardStackState extends State<SwipeCardStack>
     return LayoutBuilder(
       builder: (context, box) {
         final size = box.biggest;
-        final ratio = front.asset.orientatedHeight > 0
-            ? front.asset.orientatedWidth / front.asset.orientatedHeight
-            : front.aspectRatio;
-        final displayRatio = ratio.clamp(.25, 4.0);
-        final width = fit == BoxFit.contain
-            ? (size.height * displayRatio).clamp(1.0, size.width)
-            : size.width;
-        final height = fit == BoxFit.contain
-            ? width / displayRatio
-            : size.height;
+        Size frame(MediaItem item) {
+          if (fit == BoxFit.cover) return size;
+          final ratio = item.orientatedAspectRatio.clamp(.25, 4.0);
+          final width = math.min(size.width, size.height * ratio);
+          return Size(width, width / ratio);
+        }
+
+        final bounds = frame(front);
+        final width = bounds.width, height = bounds.height;
+        final next = widget.next1;
+        // 只挂一张静态底图。跟前景共用缩略图缓存，不挂 Hero、播放器或手势。
+        final back = next == null
+            ? null
+            : ExcludeSemantics(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: SizedBox.fromSize(
+                      size: frame(next),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(AppRadius.card),
+                        child: MediaThumb(
+                          item: next,
+                          size: DeviceProfile.cardThumb(context.sw),
+                          fit: fit,
+                          showVideoBadge: false,
+                          darkPlaceholder: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
         return Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) {
@@ -388,6 +449,15 @@ class SwipeCardStackState extends State<SwipeCardStack>
               ),
               builder: (_, photo) {
                 final offset = _drag.value;
+                // 只有横向占主导时才显露下一张。斜向转为收藏、下拉时平滑退出。
+                final dx = offset.dx.abs();
+                final side = _tray || dx == 0
+                    ? 0.0
+                    : ((dx - offset.dy.abs()) / (dx * .45)).clamp(0.0, 1.0);
+                final travel = (dx / size.width).clamp(0.0, 1.0) * side;
+                final tint = showHints
+                    ? side * (dx / (size.width * .28)).clamp(0.0, 1.0)
+                    : 0.0;
                 final trayHeight = _height(size);
                 final progress = _progress(offset, size);
                 final small = math
@@ -401,7 +471,11 @@ class SwipeCardStackState extends State<SwipeCardStack>
                 );
                 final origin = size.center(Offset.zero);
                 final center = Offset.lerp(
-                  origin + Offset(offset.dx, offset.dy * (1 - progress)),
+                  origin +
+                      Offset(
+                        offset.dx,
+                        offset.dy * (1 - progress) * (1 - .78 * side),
+                      ),
                   thumbCenter,
                   progress,
                 )!;
@@ -424,7 +498,26 @@ class SwipeCardStackState extends State<SwipeCardStack>
                   alignment: Alignment.center,
                   clipBehavior: Clip.none,
                   children: [
-                    if (showHints && !_tray && offset != Offset.zero)
+                    if (back != null)
+                      Positioned.fill(
+                        child: Center(
+                          child: Transform.scale(
+                            scale: .90 + .10 * travel,
+                            child: Opacity(
+                              key: const ValueKey('nextCard'),
+                              opacity: travel,
+                              child: back,
+                            ),
+                          ),
+                        ),
+                      ),
+                    // 有底图时不在照片上叠圆环；上滑、最后一张和高对比度仍保留图形提示。
+                    if (showHints &&
+                        !_tray &&
+                        offset != Offset.zero &&
+                        (back == null ||
+                            -offset.dy > dx ||
+                            MediaQuery.highContrastOf(context)))
                       Positioned.fill(
                         key: const ValueKey('swipeHint'),
                         child: IgnorePointer(
@@ -463,8 +556,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
                           child: Transform.rotate(
                             angle:
                                 (1 - progress) *
-                                (offset.dx / size.width).clamp(-1.0, 1.0) *
-                                .13,
+                                (offset.dx / size.width * (.13 + .14 * side))
+                                    .clamp(-.18, .18),
                             child: Transform.scale(
                               scale: scale,
                               child: Opacity(
@@ -472,7 +565,22 @@ class SwipeCardStackState extends State<SwipeCardStack>
                                   0.0,
                                   1.0,
                                 ),
-                                child: photo,
+                                child: SizedBox.fromSize(
+                                  size: bounds,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      photo!,
+                                      if (tint > 0)
+                                        _SwipeLight(
+                                          left: offset.dx < 0,
+                                          rightFavorite: widget.rightFavorite,
+                                          strength: tint,
+                                          travel: travel,
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -487,6 +595,51 @@ class SwipeCardStackState extends State<SwipeCardStack>
           ),
         );
       },
+    );
+  }
+}
+
+/// 光从滑动方向的边缘透入，叠层和前景一起移动，另一侧仍能看清照片。
+class _SwipeLight extends StatelessWidget {
+  const _SwipeLight({
+    required this.left,
+    required this.rightFavorite,
+    required this.strength,
+    required this.travel,
+  });
+  final bool left, rightFavorite;
+  final double strength, travel;
+
+  @override
+  Widget build(BuildContext context) {
+    // 前缘滑到屏幕外后，仍给画面留下少量方向色。
+    final reach = .45 + .45 * ((travel - .2) / .5).clamp(0.0, 1.0);
+    final (color, label) = left
+        ? (const Color(0xFFFF3B35), '待删')
+        : rightFavorite
+        ? (context.c.favorite, '收藏')
+        : (const Color(0xFF2ED865), '保留');
+    return IgnorePointer(
+      child: Semantics(
+        label: label,
+        child: DecoratedBox(
+          key: const ValueKey('swipeLight'),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.card),
+            gradient: LinearGradient(
+              begin: left ? Alignment.centerLeft : Alignment.centerRight,
+              end: Alignment(left ? reach : -reach, 0),
+              stops: const [0, .34, .73, 1],
+              colors: [
+                color.withValues(alpha: .62 * strength),
+                color.withValues(alpha: .39 * strength),
+                color.withValues(alpha: .10 * strength),
+                color.withValues(alpha: 0),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -638,6 +791,8 @@ class _Photo extends StatelessWidget {
               left: 12,
               right: 12,
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (item.isVideo)
                     _Pill(
@@ -645,8 +800,12 @@ class _Photo extends StatelessWidget {
                       icon: Icons.play_arrow_rounded,
                     )
                   else
-                    badge,
+                    Flexible(
+                      flex: 2,
+                      child: FittedBox(fit: BoxFit.scaleDown, child: badge),
+                    ),
                   Expanded(
+                    flex: 3,
                     child: Align(
                       alignment: Alignment.centerRight,
                       child: FittedBox(

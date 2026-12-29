@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fanpian/core/theme/app_colors.dart';
+import 'package:fanpian/core/user_preferences.dart';
 import 'package:fanpian/core/theme/app_theme.dart';
 import 'package:fanpian/data/models/media_item.dart';
 import 'package:fanpian/data/repositories/media_repository.dart';
@@ -769,6 +770,134 @@ void main() {
     await touch.up();
     await tester.pumpAndSettle();
     expect(decisions, [SwipeDecision.delete]);
+  });
+
+  testWidgets('横拖与手指等距，下一张按自身比例原位显现，停留和跨方向回拉不提交', (t) async {
+    for (final id in ['0', '1']) {
+      thumbCache.put(id, 2048, makePhoto());
+    }
+    addTearDown(thumbCache.clear);
+    final decisions = <SwipeDecision>[];
+    await t.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 300,
+              height: 420,
+              child: SwipeCardStack(
+                current: photo('0'),
+                next1: video('1'),
+                onDecision: decisions.add,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final center = t.getCenter(find.byType(SwipeCardStack));
+    final next = find.byKey(const ValueKey('nextCard'));
+    final light = find.byKey(const ValueKey('swipeLight'));
+    double opacity() => t.widget<Opacity>(next).opacity;
+    LinearGradient gradient() =>
+        ((t.widget<DecoratedBox>(light).decoration as BoxDecoration).gradient!
+            as LinearGradient);
+    expect(opacity(), 0);
+    expect(find.byType(MediaInfo), findsOneWidget);
+    expect(find.byType(MotionPhotoView), findsOneWidget);
+    expect(find.byType(Hero), findsOneWidget);
+    expect(t.getSize(next).aspectRatio, closeTo(9 / 16, .001));
+    final touch = await t.startGesture(center);
+    for (final dx in [12.0, 60.0, 150.0, 60.0, -90.0]) {
+      await touch.moveTo(center + Offset(dx, 0));
+      await t.pump();
+      expect(t.getCenter(light).dx, closeTo(center.dx + dx, .01));
+      expect((t.getCenter(next) - center).distance, lessThan(.01));
+      expect(opacity(), closeTo(dx.abs() / 300, .001));
+      final grad = gradient();
+      expect(grad.begin, dx < 0 ? Alignment.centerLeft : Alignment.centerRight);
+      expect(grad.colors.last.a, 0);
+      final color = grad.colors.first;
+      expect(color.g > color.r, dx > 0);
+      expect(find.byKey(const ValueKey('swipeHint')), findsNothing);
+      await t.pump(const Duration(milliseconds: 500));
+      expect(opacity(), closeTo(dx.abs() / 300, .001));
+      expect(decisions, isEmpty);
+    }
+    await touch.moveTo(center);
+    await touch.up();
+    await t.pumpAndSettle();
+    expect(opacity(), 0);
+    expect(light, findsNothing);
+    expect(decisions, isEmpty);
+  });
+
+  testWidgets('异步提交时只显示下一张，换卡后底图重置，关闭提示仍能看到后图', (t) async {
+    for (final id in ['0', '1', '2']) {
+      thumbCache.put(id, 2048, makePhoto());
+    }
+    addTearDown(thumbCache.clear);
+    SharedPreferences.setMockInitialValues({'option.swipeHints': false});
+    final prefs = UserPreferences(await SharedPreferences.getInstance());
+    addTearDown(prefs.dispose);
+    final wait = Completer<void>();
+    final decisions = <SwipeDecision>[];
+    int i = 0;
+    await t.pumpWidget(
+      PreferenceScope(
+        notifier: prefs,
+        child: MaterialApp(
+          theme: AppTheme.build(AppColors.dark),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 300,
+                height: 420,
+                child: StatefulBuilder(
+                  builder: (_, update) => SwipeCardStack(
+                    current: photo('$i'),
+                    next1: photo('${i + 1}'),
+                    rightFavorite: true,
+                    onDecision: (decision) async {
+                      decisions.add(decision);
+                      await wait.future;
+                      update(() => i++);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final stack = find.byType(SwipeCardStack);
+    final next = find.byKey(const ValueKey('nextCard'));
+    final center = t.getCenter(stack);
+    final touch = await t.startGesture(center);
+    await touch.moveBy(const Offset(155, 0));
+    await t.pump();
+    expect(t.widget<Opacity>(next).opacity, greaterThan(.5));
+    expect(find.byKey(const ValueKey('swipeLight')), findsNothing);
+    await touch.up();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 65));
+    expect(t.widget<Opacity>(next).opacity, greaterThan(.52));
+    await t.pumpAndSettle();
+    expect(decisions, [SwipeDecision.favorite]);
+    expect(t.widget<Opacity>(next).opacity, 1);
+    expect(t.getCenter(find.byType(MotionPhotoView)).dx, greaterThan(800));
+    await t.drag(stack, const Offset(-150, 0));
+    await t.pumpAndSettle();
+    expect(decisions, hasLength(1));
+    wait.complete();
+    await t.pumpAndSettle();
+    // 新前景卡会延迟探测实况，探测结束后仍应保持居中。
+    await t.pump(const Duration(milliseconds: 200));
+    expect(t.widget<MediaInfo>(find.byType(MediaInfo)).item.id, '1');
+    expect(t.widget<Opacity>(next).opacity, 0);
+    expect(t.getCenter(find.byType(MotionPhotoView)), center);
   });
 
   testWidgets('轻点可以打开预览，一次滑动只有一次决策', (tester) async {

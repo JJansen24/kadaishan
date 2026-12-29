@@ -963,7 +963,11 @@ void main() {
         token = call.arguments['token'];
         return 87;
       }
-      expect(call.arguments, token);
+      if (call.method == 'volume') {
+        expect(call.arguments, {'token': token, 'sound': false});
+      } else {
+        expect(call.arguments, token);
+      }
       return null;
     });
     addTearDown(() {
@@ -992,6 +996,14 @@ void main() {
     await tester.pump();
     bool frozen() => tester.widget<Texture>(find.byType(Texture)).freeze;
     expect(frozen(), isFalse);
+    final before = tester.getRect(find.byType(MediaInfo));
+    await tester.tap(find.byIcon(Icons.volume_up_rounded));
+    await tester.pump();
+    expect(prefs.get(Preference.motionSound), isFalse);
+    expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+    expect(tester.getRect(find.byType(MediaInfo)), before);
+    expect(tester.widget<Texture>(find.byType(Texture)).textureId, 87);
+    expect(calls.last, 'volume');
     Future<TestGesture> start() async {
       final drag = await tester.startGesture(const Offset(690, 300));
       await drag.moveBy(const Offset(-30, 0));
@@ -1017,6 +1029,7 @@ void main() {
       'probe:live-a',
       'warm:live-a',
       'play',
+      'volume',
       'freeze',
       'resume',
       'freeze',
