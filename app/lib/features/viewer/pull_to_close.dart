@@ -103,15 +103,15 @@ class PreviewRoute extends PageRouteBuilder<void> {
           screen,
         ).destination;
         // 保持单一缩放比例，列表的裁切靠圆角遮罩过渡，不把照片压扁成格子。
+        // 回到首页大卡片时，原卡有时比下拉中的画面大。按落点铺满，
+        // 避免最后交接给原图时突然放大一截。
         final finalScale = target == null
             ? dragScale * .72
-            : math.min(
-                dragScale,
-                math.max(
-                  target.width / media.width,
-                  target.height / media.height,
-                ),
+            : math.max(
+                target.width / media.width,
+                target.height / media.height,
               );
+        final lift = Curves.easeOut.transform((distance / .16).clamp(0.0, 1.0));
         final scale = reduced
             ? 1.0
             : dragScale + (finalScale - dragScale) * end;
@@ -129,11 +129,15 @@ class PreviewRoute extends PageRouteBuilder<void> {
         return ColoredBox(
           color: Colors.black.withValues(alpha: shade * opacity),
           child: ClipRRect(
-            clipBehavior: pulling && target != null && !reduced
-                ? Clip.antiAlias
-                : Clip.none,
-            clipper: pulling && target != null && !reduced
-                ? _ReturnClip(center + offset, media * scale, target.size, end)
+            clipBehavior: pulling && !reduced ? Clip.antiAlias : Clip.none,
+            clipper: pulling && !reduced
+                ? _ReturnClip(
+                    center + offset,
+                    media * scale,
+                    target?.size,
+                    end,
+                    18 * lift,
+                  )
                 : null,
             child: Transform.translate(
               transformHitTests: false,
@@ -152,7 +156,8 @@ class PreviewRoute extends PageRouteBuilder<void> {
 }
 
 class _ReturnClip extends CustomClipper<RRect> {
-  const _ReturnClip(this.center, this.frame, this.tile, this.t);
+  const _ReturnClip(this.center, this.frame, this.tile, this.t, this.radius);
+  final double radius;
   final Offset center;
   final Size frame;
   final Size? tile;
@@ -166,7 +171,7 @@ class _ReturnClip extends CustomClipper<RRect> {
         width: visible.width,
         height: visible.height,
       ),
-      Radius.circular(14 * t),
+      Radius.circular(radius + (14 - radius) * t),
     );
   }
 

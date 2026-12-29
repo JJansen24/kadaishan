@@ -396,7 +396,18 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
     );
     return widget.builder(
       photo,
-      _available ? _badge(context, playing) : const SizedBox.shrink(),
+      _available
+          ? TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 140),
+              curve: Curves.easeOut,
+              builder: (_, alpha, child) =>
+                  Opacity(opacity: alpha, child: child),
+              child: _badge(context, playing),
+            )
+          : const SizedBox.shrink(),
     );
   }
 

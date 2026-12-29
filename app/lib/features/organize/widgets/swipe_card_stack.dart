@@ -73,7 +73,12 @@ class SwipeCardStack extends StatefulWidget {
 }
 
 class SwipeCardStackState extends State<SwipeCardStack>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  late final _undo = AnimationController(
+    vsync: this,
+    value: 1,
+    duration: const Duration(milliseconds: 210),
+  );
   final _drag = ValueNotifier(Offset.zero);
   late final AnimationController _ctrl = AnimationController(vsync: this)
     ..addListener(_tick);
@@ -82,10 +87,11 @@ class SwipeCardStackState extends State<SwipeCardStack>
   bool _submitting = false;
   double _exitSlope = 0;
   Offset? _start;
+  Offset _pickup = Offset.zero;
   VelocityTracker? _velocity;
   int? _pointer, _target;
   Offset? _landing;
-  late final _motion = Listenable.merge([_drag, _ctrl]);
+  late final _motion = Listenable.merge([_drag, _ctrl, _undo]);
   Future<List<AlbumItem>>? _pending;
   List<AlbumItem> _albums = [];
   bool get busy =>
@@ -144,8 +150,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
     if (_start == null || _copying || _ctrl.isAnimating) return;
     final delta = point - _start!;
     // 小幅移动先跟手，不改变轻点和实况长按的判定距离。
-    if (!_consumed && delta.distance <= kTouchSlop) {
-      _drag.value = Offset(delta.dx, 0);
+    if (!_consumed && (delta - _pickup).distance <= kTouchSlop) {
+      _drag.value = Offset(delta.dx, _pickup.dy);
       return;
     }
     _consumed = true;
@@ -174,6 +180,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
   }
 
   void _clear() {
+    _pickup = Offset.zero;
     _velocity = null;
     _pointer = null;
     _start = null;
@@ -192,6 +199,10 @@ class SwipeCardStackState extends State<SwipeCardStack>
     if (!_tray) {
       _start = null;
       if (!_consumed) {
+        if (_pickup != Offset.zero) {
+          await trigger(null);
+          return;
+        }
         _drag.value = Offset.zero;
         return;
       }
@@ -279,7 +290,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
   void _tick() {
     if (_landing != null) return;
     final t = _ctrl.value;
-    // 横向飞出时沿用松手速度，末端速度归零。斜率限制在单调区间内，不越界回摆。
+    // 飞出时沿用松手速度，末端速度归零。斜率限制在单调区间内，不越界回摆。
     final progress = _to != Offset.zero && _exitSlope > 0
         ? t * t * (3 - 2 * t) + _exitSlope * t * (1 - t) * (1 - t)
         : Curves.easeOutCubic.transform(t);
@@ -291,10 +302,18 @@ class SwipeCardStackState extends State<SwipeCardStack>
     super.didUpdateWidget(oldWidget);
     if (widget.current != oldWidget.current) {
       cancelMotion();
+      // 撤销单张时，原来那张正是新卡下面的图。直接复用，不另建播放器。
+      if (widget.index < oldWidget.index &&
+          widget.next1 != null &&
+          widget.next1?.id == oldWidget.current?.id &&
+          !MediaQuery.disableAnimationsOf(context)) {
+        _undo.forward(from: 0);
+      }
     }
   }
 
   void cancelMotion() {
+    if (!_undo.isCompleted) _undo.value = 1;
     _ctrl.stop();
     _submitting = false;
     _clear();
@@ -302,6 +321,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
 
   @override
   void dispose() {
+    _undo.dispose();
     _ctrl.dispose();
     _drag.dispose();
     super.dispose();
@@ -319,27 +339,34 @@ class SwipeCardStackState extends State<SwipeCardStack>
     if (decision == null) {
       _to = Offset.zero;
       _ctrl.duration = AppDuration.overlay;
-    } else if (decision == SwipeDecision.delete ||
-        (decision == SwipeDecision.favorite) == widget.rightFavorite) {
+    } else {
+      final horizontal =
+          decision == SwipeDecision.delete ||
+          (decision == SwipeDecision.favorite) == widget.rightFavorite;
+      final size = context.size!;
       final sign = decision == SwipeDecision.delete ? -1.0 : 1.0;
-      final width = context.size!.width;
-      // 给旋转后的角和屏幕两侧留白留出空间，避免飞出末帧仍有残边。
-      final end = math.max(
-        (context.sw + width) / 2 + width * .18,
-        _from.dx.abs() + 1,
+      // 飞出时避开旋转后最远的角，向上和横向都从松手速度接续。
+      if (horizontal) {
+        final end = math.max(
+          (context.sw + size.width) / 2 + size.height * .115 + 4,
+          _from.dx.abs() + 1,
+        );
+        _to = Offset(sign * end, _from.dy);
+      } else {
+        _to = Offset(_from.dx, math.min(-context.sh, _from.dy - 1));
+      }
+      final remaining = (_to - _from).distance;
+      final speed = math.max(
+        0.0,
+        horizontal ? sign * velocity.dx : -velocity.dy,
       );
-      _to = Offset(sign * end, _from.dy);
-      final remaining = (_to.dx - _from.dx).abs();
-      final speed = math.max(0.0, sign * velocity.dx);
-      final ms = (1000 * remaining / math.max(width * 4.1, speed * .72)).clamp(
+      final extent = horizontal ? size.width : size.height;
+      final ms = (1000 * remaining / math.max(extent * 4.1, speed * .72)).clamp(
         95.0,
         225.0,
       );
       _exitSlope = (speed * ms / (1000 * remaining)).clamp(.65, 2.5);
       _ctrl.duration = Duration(milliseconds: ms.round());
-    } else {
-      _to = Offset(_from.dx, -context.sh);
-      _ctrl.duration = AppDuration.cardFly;
     }
     try {
       await _ctrl.forward(from: 0).orCancel;
@@ -363,6 +390,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
   Widget build(BuildContext context) {
     final front = widget.current;
     if (front == null) return const SizedBox.shrink();
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final showHints = Preference.swipeHints.enabled(context);
     final fit = Preference.fullCard.enabled(context)
         ? BoxFit.contain
@@ -388,15 +416,12 @@ class SwipeCardStackState extends State<SwipeCardStack>
                   child: RepaintBoundary(
                     child: SizedBox.fromSize(
                       size: frame(next),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.card),
-                        child: MediaThumb(
-                          item: next,
-                          size: DeviceProfile.cardThumb(context.sw),
-                          fit: fit,
-                          showVideoBadge: false,
-                          darkPlaceholder: true,
-                        ),
+                      child: MediaThumb(
+                        item: next,
+                        size: DeviceProfile.cardThumb(context.sw),
+                        fit: fit,
+                        showVideoBadge: false,
+                        darkPlaceholder: true,
                       ),
                     ),
                   ),
@@ -406,14 +431,22 @@ class SwipeCardStackState extends State<SwipeCardStack>
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) {
             // 回弹期间可立即开始下一次操作，已经松手提交的动画不能中断。
+            var pickup = Offset.zero;
             if (_ctrl.isAnimating && _to == Offset.zero && _landing == null) {
-              setState(cancelMotion);
+              if (_tray) {
+                setState(cancelMotion);
+              } else {
+                // 截住回弹时从屏幕上的当前位置继续拖。轻触不能提交上次的位移。
+                pickup = _drag.value;
+                _ctrl.stop();
+              }
             }
             if (!busy && _pointer == null) {
               _velocity = VelocityTracker.withKind(e.kind)
                 ..addPosition(e.timeStamp, e.localPosition);
               _pointer = e.pointer;
-              _start = e.localPosition;
+              _pickup = pickup;
+              _start = e.localPosition - pickup;
               _consumed = false;
             }
           },
@@ -433,7 +466,9 @@ class SwipeCardStackState extends State<SwipeCardStack>
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
-              if (!busy && !_consumed) widget.onTapCard?.call();
+              if (!busy && !_consumed && _pickup == Offset.zero) {
+                widget.onTapCard?.call();
+              }
             },
             child: ListenableBuilder(
               listenable: _motion,
@@ -443,18 +478,46 @@ class SwipeCardStackState extends State<SwipeCardStack>
                   child: SizedBox(
                     width: width,
                     height: height,
-                    child: _Photo(item: front, fit: fit, compact: _tray),
+                    child: _Photo(
+                      item: front,
+                      fit: fit,
+                      drag: _drag,
+                      trayProgress: (offset) => _progress(offset, size),
+                    ),
                   ),
                 ),
               ),
               builder: (_, photo) {
                 final offset = _drag.value;
-                // 只有横向占主导时才显露下一张。斜向转为收藏、下拉时平滑退出。
+                // 底图的明暗跟随手指，斜向转为上滑时也不闪回空白。
                 final dx = offset.dx.abs();
                 final side = _tray || dx == 0
                     ? 0.0
                     : ((dx - offset.dy.abs()) / (dx * .45)).clamp(0.0, 1.0);
-                final travel = (dx / size.width).clamp(0.0, 1.0) * side;
+                final entering = Curves.easeOutCubic.transform(_undo.value);
+                final travel = _tray
+                    ? 0.0
+                    : math
+                          .max(
+                            dx / size.width * (offset.dy > 0 ? side : 1),
+                            -offset.dy / size.height,
+                          )
+                          .clamp(0.0, 1.0);
+                // 圆心在卡片下方。横向位移保持 1:1，纵坐标和倾角来自同一圆弧。
+                // 大幅甩出时沿切线延伸，避免照片末端转得过陡。
+                final radius = size.width * 2.45;
+                final arcX = math.min(dx, radius * .23);
+                final angle = reduced ? 0.0 : math.asin(arcX / radius);
+                final drop =
+                    side *
+                    (radius * (1 - math.cos(angle)) +
+                        (dx - arcX) * math.tan(angle));
+                final tilt = reduced
+                    ? 0.0
+                    : offset.dx.sign *
+                          (side * angle +
+                              (1 - side) *
+                                  math.min(.13 * dx / size.width, .18));
                 final tint = showHints
                     ? side * (dx / (size.width * .28)).clamp(0.0, 1.0)
                     : 0.0;
@@ -474,7 +537,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
                   origin +
                       Offset(
                         offset.dx,
-                        offset.dy * (1 - progress) * (1 - .78 * side),
+                        offset.dy * (1 - progress) * (1 - .78 * side) + drop,
                       ),
                   thumbCenter,
                   progress,
@@ -502,11 +565,22 @@ class SwipeCardStackState extends State<SwipeCardStack>
                       Positioned.fill(
                         child: Center(
                           child: Transform.scale(
-                            scale: .90 + .10 * travel,
+                            scale: reduced
+                                ? 1
+                                : .94 + .06 * math.max(travel, 1 - entering),
                             child: Opacity(
                               key: const ValueKey('nextCard'),
-                              opacity: travel,
-                              child: back,
+                              opacity: math.max(
+                                travel,
+                                1 - entering * entering,
+                              ),
+                              child: ClipRRect(
+                                clipper: _CardWindow(
+                                  bounds,
+                                  reduced ? 1 : math.max(travel, 1 - entering),
+                                ),
+                                child: back,
+                              ),
                             ),
                           ),
                         ),
@@ -554,17 +628,13 @@ class SwipeCardStackState extends State<SwipeCardStack>
                         child: Transform.translate(
                           offset: position - origin,
                           child: Transform.rotate(
-                            angle:
-                                (1 - progress) *
-                                (offset.dx / size.width * (.13 + .14 * side))
-                                    .clamp(-.18, .18),
+                            angle: (1 - progress) * tilt,
                             child: Transform.scale(
-                              scale: scale,
+                              scale: scale * (.955 + .045 * entering),
                               child: Opacity(
-                                opacity: (1 - landing * landing).clamp(
-                                  0.0,
-                                  1.0,
-                                ),
+                                opacity:
+                                    entering *
+                                    (1 - landing * landing).clamp(0.0, 1.0),
                                 child: SizedBox.fromSize(
                                   size: bounds,
                                   child: Stack(
@@ -597,6 +667,28 @@ class SwipeCardStackState extends State<SwipeCardStack>
       },
     );
   }
+}
+
+/// 用遮罩逐渐展开下一张超出前图的部分，不在逐帧布局中改变原图比例。
+class _CardWindow extends CustomClipper<RRect> {
+  const _CardWindow(this.previous, this.progress);
+  final Size previous;
+  final double progress;
+
+  @override
+  RRect getClip(Size size) {
+    final edge = .42 * (1 - progress) * (1 - progress);
+    final insetX = math.max(0.0, size.width - previous.width) * edge;
+    final insetY = math.max(0.0, size.height - previous.height) * edge;
+    return RRect.fromRectAndRadius(
+      Rect.fromLTRB(insetX, insetY, size.width - insetX, size.height - insetY),
+      const Radius.circular(AppRadius.card),
+    );
+  }
+
+  @override
+  bool shouldReclip(_CardWindow old) =>
+      previous != old.previous || progress != old.progress;
 }
 
 /// 光从滑动方向的边缘透入，叠层和前景一起移动，另一侧仍能看清照片。
@@ -764,8 +856,14 @@ class _SwipeHint extends StatelessWidget {
 }
 
 class _Photo extends StatelessWidget {
-  const _Photo({required this.item, required this.fit, required this.compact});
-  final bool compact;
+  const _Photo({
+    required this.item,
+    required this.fit,
+    required this.drag,
+    required this.trayProgress,
+  });
+  final ValueNotifier<Offset> drag;
+  final double Function(Offset) trayProgress;
   final MediaItem item;
   final BoxFit fit;
   @override
@@ -785,46 +883,74 @@ class _Photo extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           photo,
-          if (!compact)
-            Positioned(
-              top: 12,
-              left: 12,
-              right: 12,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.start,
+          // 角标独立入场。向下归档时按缩小进度淡出，回拉按原路径显现。
+          ValueListenableBuilder<Offset>(
+            valueListenable: drag,
+            builder: (_, offset, child) {
+              final fade = (trayProgress(offset) / .45).clamp(0.0, 1.0);
+              return IgnorePointer(
+                ignoring: fade > 0,
+                child: Opacity(opacity: 1 - fade, child: child),
+              );
+            },
+            child: TweenAnimationBuilder<double>(
+              key: ValueKey(item.id),
+              tween: Tween(begin: 0, end: 1),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 150),
+              curve: Curves.easeOut,
+              builder: (_, alpha, child) =>
+                  Opacity(opacity: alpha, child: child),
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  if (item.isVideo)
-                    _Pill(
-                      text: mediaDuration(item.durationMs),
-                      icon: Icons.play_arrow_rounded,
-                    )
-                  else
-                    Flexible(
-                      flex: 2,
-                      child: FittedBox(fit: BoxFit.scaleDown, child: badge),
-                    ),
-                  Expanded(
-                    flex: 3,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: MediaInfo(item),
-                      ),
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    right: 12,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (item.isVideo)
+                          _Pill(
+                            text: mediaDuration(item.durationMs),
+                            icon: Icons.play_arrow_rounded,
+                          )
+                        else
+                          Flexible(
+                            flex: 2,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: badge,
+                            ),
+                          ),
+                        Expanded(
+                          flex: 3,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: MediaInfo(item),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  if (item.isVideo)
+                    const Center(
+                      child: Icon(
+                        Icons.play_circle_fill_rounded,
+                        color: Colors.white,
+                        size: 62,
+                      ),
+                    ),
                 ],
               ),
             ),
-          if (item.isVideo && !compact)
-            const Center(
-              child: Icon(
-                Icons.play_circle_fill_rounded,
-                color: Colors.white,
-                size: 62,
-              ),
-            ),
+          ),
         ],
       ),
     ),

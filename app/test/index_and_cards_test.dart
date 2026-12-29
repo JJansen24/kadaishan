@@ -812,7 +812,13 @@ void main() {
     for (final dx in [12.0, 60.0, 150.0, 60.0, -90.0]) {
       await touch.moveTo(center + Offset(dx, 0));
       await t.pump();
+      final pivot = center + const Offset(0, 300 * 2.45);
       expect(t.getCenter(light).dx, closeTo(center.dx + dx, .01));
+      expect((t.getCenter(light) - pivot).distance, closeTo(300 * 2.45, .01));
+      expect(t.getCenter(light).dy, greaterThan(center.dy));
+      final top = t.getTopRight(light) - t.getTopLeft(light);
+      expect(top.dy.sign, dx.sign);
+      expect(top.distance, closeTo(300, .01));
       expect((t.getCenter(next) - center).distance, lessThan(.01));
       expect(opacity(), closeTo(dx.abs() / 300, .001));
       final grad = gradient();
@@ -831,6 +837,75 @@ void main() {
     expect(opacity(), 0);
     expect(light, findsNothing);
     expect(decisions, isEmpty);
+  });
+
+  testWidgets('截住回弹继续拖不跳位，撤销和上滑复用底图，减弱动态时不旋转', (t) async {
+    for (final id in ['a', 'b']) {
+      thumbCache.put(id, 2048, makePhoto());
+    }
+    addTearDown(thumbCache.clear);
+    final decisions = <SwipeDecision>[];
+    Future<void> show(int index, {bool reduced = false}) => t.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(
+          body: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduced),
+            child: Center(
+              child: SizedBox(
+                width: 300,
+                height: 420,
+                child: SwipeCardStack(
+                  current: index == 1 ? video('b') : photo('a'),
+                  next1: index == 1 ? null : video('b'),
+                  index: index,
+                  onDecision: decisions.add,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(1);
+    await show(0);
+    final card = find.byType(MotionPhotoView);
+    final next = find.byKey(const ValueKey('nextCard'));
+    double opacity() => t.widget<Opacity>(next).opacity;
+    expect(opacity(), 1);
+    await t.pump(const Duration(milliseconds: 65));
+    expect(opacity(), inExclusiveRange(0, 1));
+    await t.pumpAndSettle();
+    expect(opacity(), 0);
+    final center = t.getCenter(card);
+    final drag = await t.startGesture(center);
+    await drag.moveBy(const Offset(52, 0));
+    await t.pump();
+    await drag.cancel();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 32));
+    final before = t.getCenter(card);
+    expect(before.dx, inExclusiveRange(center.dx, center.dx + 52));
+    final again = await t.startGesture(center);
+    await t.pump();
+    expect((t.getCenter(card) - before).distance, lessThan(.01));
+    await again.moveBy(const Offset(24, 0));
+    await t.pump();
+    expect(t.getCenter(card).dx, closeTo(before.dx + 24, .01));
+    await again.cancel();
+    await t.pumpAndSettle();
+    await show(0, reduced: true);
+    final up = await t.startGesture(center);
+    await up.moveBy(const Offset(-90, 0));
+    await t.pump();
+    expect(t.getTopLeft(card).dy, t.getTopRight(card).dy);
+    await up.moveTo(center - const Offset(0, 210));
+    await t.pump();
+    expect(opacity(), closeTo(.5, .001));
+    await up.cancel();
+    await t.pumpAndSettle();
+    expect(decisions, isEmpty);
+    expect(opacity(), 0);
   });
 
   testWidgets('异步提交时只显示下一张，换卡后底图重置，关闭提示仍能看到后图', (t) async {
