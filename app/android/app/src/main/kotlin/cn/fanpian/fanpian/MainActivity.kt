@@ -18,8 +18,11 @@ class MainActivity : FlutterActivity() {
     private val motionReader by lazy { MotionPhoto(applicationContext) }
     private val motionCache = android.util.LruCache<String, Boolean>(30000)
     private var playback: MotionPlayback? = null
+    private var backup: CloudBackup? = null
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        backup?.close()
+        backup = null
         playback?.close()
         playback = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -29,6 +32,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MediaActions(this, messenger)
+        backup = CloudBackup(applicationContext, messenger)
         val motion = motionReader
         playback = MotionPlayback(flutterEngine, motion)
         MethodChannel(messenger, "cn.fanpian/motion",

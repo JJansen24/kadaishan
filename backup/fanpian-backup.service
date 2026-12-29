@@ -1,0 +1,26 @@
+[Unit]
+Description=FanPian private backup storage
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=fanpian-backup
+StateDirectoryMode=0700
+LoadCredential=auth.sha256:/etc/fanpian-backup/auth.sha256
+ExecStart=/usr/bin/python3 -I /usr/local/lib/fanpian-backup/server.py
+UMask=0077
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=192M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
