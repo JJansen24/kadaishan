@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/app_motion.dart';
+
 import '../../../widgets/drag_dismiss.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
@@ -13,13 +15,15 @@ class AlbumTray extends StatelessWidget {
     required this.albums,
     required this.active,
     required this.height,
+    this.landing = 0,
   });
   final List<AlbumItem> albums;
   final int? active;
-  final double height;
+  final double height, landing;
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final count = albums.length.clamp(0, 4);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -42,61 +46,68 @@ class AlbumTray extends StatelessWidget {
             children: [
               for (int i = 0; i <= count; i++)
                 Expanded(
-                  child: AnimatedScale(
-                    scale: i == active ? 1.06 : 1,
-                    curve: Curves.easeOutCubic,
-                    duration: const Duration(milliseconds: 130),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 100),
-                      margin: EdgeInsets.fromLTRB(
-                        2,
-                        i == active ? 0 : 6,
-                        2,
-                        i == active ? 6 : 0,
-                      ),
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(15),
-                        color: c.glass,
-                        border: Border.all(
-                          color: i == active ? c.accentDeep : c.glassLine,
-                          width: 2,
+                  child: Transform.scale(
+                    scale: reduced || active != i
+                        ? 1
+                        : 1 - .07 * (1 - (landing * 2 - 1).abs()),
+                    child: AnimatedScale(
+                      scale: !reduced && i == active ? 1.065 : 1,
+                      curve: AppMotion.release,
+                      duration: reduced ? Duration.zero : AppMotion.settle,
+                      child: AnimatedContainer(
+                        duration: reduced
+                            ? Duration.zero
+                            : const Duration(milliseconds: 140),
+                        margin: EdgeInsets.fromLTRB(
+                          2,
+                          i == active ? 0 : 6,
+                          2,
+                          i == active ? 6 : 0,
                         ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            i == count ? '更多' : albums[i].displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: c.ink,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                            ),
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(15),
+                          color: c.glass,
+                          border: Border.all(
+                            color: i == active ? c.accentDeep : c.glassLine,
+                            width: 2,
                           ),
-                          const SizedBox(height: 4),
-                          Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: SizedBox.expand(
-                                child: i < count && albums[i].cover != null
-                                    ? MediaThumb(
-                                        item: albums[i].cover!,
-                                        size: 180,
-                                      )
-                                    : ColoredBox(
-                                        color: c.paper2,
-                                        child: Icon(
-                                          Icons.add_rounded,
-                                          color: c.ink2,
-                                        ),
-                                      ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              i == count ? '更多' : albums[i].displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: c.ink,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
                               ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 4),
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: SizedBox.expand(
+                                  child: i < count && albums[i].cover != null
+                                      ? MediaThumb(
+                                          item: albums[i].cover!,
+                                          size: 180,
+                                        )
+                                      : ColoredBox(
+                                          color: c.paper2,
+                                          child: Icon(
+                                            Icons.add_rounded,
+                                            color: c.ink2,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

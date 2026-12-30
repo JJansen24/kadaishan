@@ -5,6 +5,8 @@ import '../../../data/services/album_order.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../widgets/press_feedback.dart';
+
 import 'smart_library_page.dart';
 
 import '../../../core/device_profile.dart';
@@ -651,111 +653,151 @@ class _Folder extends StatelessWidget {
     final c = context.c;
     final color = _palette[index % _palette.length];
     final cover = album.cover;
-    return Material(
-      color: c.glass,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: c.glassLine),
-        borderRadius: BorderRadius.circular(AppRadius.group),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.group),
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(9, 0, 9, 9),
-          child: Column(
-            children: [
-              SizedBox(
-                height: 44,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          album.displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: c.ink,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: .11),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '${album.count}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: context.isDark
-                                ? Color.lerp(color, Colors.white, .55)
-                                : color,
-                            fontFeatures: AppText.tnum,
-                          ),
-                        ),
-                      ),
-                      if (pinned)
-                        Icon(
-                          Icons.push_pin_rounded,
-                          size: 15,
-                          color: c.accentDeep,
-                        ),
-                      if (favorite)
-                        const Padding(
-                          padding: EdgeInsets.only(left: 4),
-                          child: Icon(
-                            Icons.favorite_rounded,
-                            color: Color(0xffed7157),
-                            size: 18,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: LayoutBuilder(
-                    builder: (context, box) => cover == null
-                        ? ColoredBox(
-                            color: favorite
-                                ? const Color(0xffed7157).withValues(alpha: .08)
-                                : c.paper2,
-                            child: Center(
-                              child: Icon(
-                                favorite
-                                    ? Icons.favorite_border_rounded
-                                    : Icons.folder_rounded,
-                                color: favorite
-                                    ? const Color(0xffed7157)
-                                    : c.ink3,
-                                size: 32,
-                              ),
+    return PressFeedback(
+      scale: .972,
+      child: Material(
+        color: c.glass,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: c.glassLine),
+          borderRadius: BorderRadius.circular(AppRadius.group),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.group),
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(9, 0, 9, 9),
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 44,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            album.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: c.ink,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
                             ),
-                          )
-                        : MediaThumb(
-                            item: cover,
-                            size: DeviceProfile.px(box.maxWidth, cap: 720),
                           ),
+                        ),
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: .11),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${album.count}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: context.isDark
+                                  ? Color.lerp(color, Colors.white, .55)
+                                  : color,
+                              fontFeatures: AppText.tnum,
+                            ),
+                          ),
+                        ),
+                        if (pinned)
+                          Icon(
+                            Icons.push_pin_rounded,
+                            size: 15,
+                            color: c.accentDeep,
+                          ),
+                        if (favorite)
+                          Padding(
+                            padding: EdgeInsets.only(left: 4),
+                            child: Icon(
+                              Icons.favorite_rounded,
+                              color: Color(0xffed7157),
+                              size: 18,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+                Expanded(
+                  child: _CoverStack(
+                    count: cover == null ? 0 : album.count,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: LayoutBuilder(
+                        builder: (context, box) => cover == null
+                            ? ColoredBox(
+                                color: favorite
+                                    ? c.favorite.withValues(alpha: .08)
+                                    : c.paper2,
+                                child: Center(
+                                  child: Icon(
+                                    favorite
+                                        ? Icons.favorite_border_rounded
+                                        : Icons.folder_rounded,
+                                    color: favorite ? c.favorite : c.ink3,
+                                    size: 32,
+                                  ),
+                                ),
+                              )
+                            : MediaThumb(
+                                item: cover,
+                                size: DeviceProfile.px(box.maxWidth, cap: 720),
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 只画两层纸边，不为相簿堆叠额外请求图片。
+class _CoverStack extends StatelessWidget {
+  const _CoverStack({required this.count, required this.child});
+  final int count;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    if (count < 2) return child;
+    final c = context.c;
+    final dark = context.isDark;
+    Widget sheet(double y, double inset, double alpha) => Positioned(
+      left: inset,
+      right: inset,
+      top: y,
+      bottom: 12,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(c.ink.withValues(alpha: alpha), c.glass),
+          borderRadius: BorderRadius.circular(13),
+        ),
+      ),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (count > 2) sheet(0, 14, dark ? .11 : .09),
+        sheet(count > 2 ? 4 : 0, 7, dark ? .21 : .17),
+        Padding(
+          padding: EdgeInsets.only(top: count > 2 ? 8 : 4),
+          child: child,
+        ),
+      ],
     );
   }
 }

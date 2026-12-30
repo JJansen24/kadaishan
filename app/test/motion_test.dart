@@ -1,3 +1,7 @@
+import 'package:fanpian/core/theme/app_motion.dart';
+import 'package:fanpian/core/theme/app_theme.dart';
+import 'package:fanpian/core/theme/app_colors.dart';
+import 'package:fanpian/widgets/action_feedback.dart';
 import 'package:fanpian/widgets/drag_dismiss.dart';
 import 'package:fanpian/widgets/press_feedback.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +14,8 @@ Future<void> _open(WidgetTester t, {bool reduced = false}) async {
         data: MediaQueryData(disableAnimations: reduced),
         child: child!,
       ),
+      navigatorObservers: [PanelDepthObserver()],
+      theme: AppTheme.build(AppColors.dark),
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
@@ -38,6 +44,50 @@ Future<void> _open(WidgetTester t, {bool reduced = false}) async {
 
 void main() {
   final sheet = find.byType(BottomSheet);
+  testWidgets('页面深度只跟随弹层，拖动撤回和动画打断后恢复原尺寸', (t) async {
+    await _open(t);
+    double scale() => t
+        .renderObject(find.text('展开', skipOffstage: false))
+        .getTransformTo(null)
+        .entry(0, 0);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(scale(), inExclusiveRange(.972, 1));
+    await t.pumpAndSettle();
+    expect(scale(), closeTo(.972, .001));
+    final finger = await t.startGesture(
+      t.getCenter(sheet) + const Offset(0, 80),
+    );
+    await finger.moveBy(const Offset(0, 55));
+    await t.pump();
+    expect(scale(), inExclusiveRange(.972, 1));
+    await finger.cancel();
+    await t.pumpAndSettle();
+    expect(scale(), closeTo(.972, .001));
+    await t.tap(find.text('关闭'));
+    await t.pumpAndSettle();
+    expect(scale(), 1);
+  });
+
+  testWidgets('批量进度只滚动到实际数字，减弱动态时直接替换', (t) async {
+    Future<void> display(int count, {bool reduced = false}) => t.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduced),
+          child: Center(child: RollingCount(count)),
+        ),
+      ),
+    );
+    await display(1);
+    await display(66);
+    await t.pump(const Duration(milliseconds: 90));
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('66'), findsOneWidget);
+    await t.pumpAndSettle();
+    expect(find.text('1'), findsNothing);
+    await display(7, reduced: true);
+    expect(find.text('66'), findsNothing);
+    expect(find.text('7'), findsOneWidget);
+  });
   testWidgets('弹层出入都有中间帧，退出时从原位向下移动', (t) async {
     await _open(t);
     double y() => t.getTopLeft(sheet).dy;

@@ -22,7 +22,11 @@ class PressFeedback extends StatefulWidget {
 
 class _PressFeedbackState extends State<PressFeedback>
     with SingleTickerProviderStateMixin {
-  late final _amount = AnimationController(vsync: this);
+  late final _amount = AnimationController(
+    vsync: this,
+    lowerBound: -.2,
+    value: 0,
+  );
   PointerDownEvent? _down;
 
   void _start(PointerDownEvent event) {
@@ -42,8 +46,8 @@ class _PressFeedbackState extends State<PressFeedback>
   void _release() {
     _amount.animateBack(
       0,
-      duration: const Duration(milliseconds: 235),
-      curve: AppMotion.arrive,
+      duration: const Duration(milliseconds: 315),
+      curve: AppMotion.release,
     );
   }
 
@@ -64,7 +68,7 @@ class _PressFeedbackState extends State<PressFeedback>
     final enabled = widget.enabled && !MediaQuery.disableAnimationsOf(context);
     if (!enabled) {
       _down = null;
-      if (!_amount.isDismissed) _amount.reset();
+      if (_amount.isAnimating || _amount.value != 0) _amount.value = 0;
     }
     return Listener(
       onPointerDown: enabled ? _start : null,

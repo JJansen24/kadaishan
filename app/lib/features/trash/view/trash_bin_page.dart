@@ -434,7 +434,7 @@ class _TrashBinPageState extends State<TrashBinPage>
           ),
           const SizedBox(height: 8),
           Text(
-            '左滑的照片和视频会先放到这里',
+            '左滑的照片会先留在这里，确认前都能撤回',
             style: TextStyle(fontSize: 12.5, color: c.ink3),
           ),
         ],

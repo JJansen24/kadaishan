@@ -3,6 +3,8 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../widgets/action_feedback.dart';
+
 import '../../core/app_haptics.dart';
 import '../../core/device_profile.dart';
 import '../../core/theme/app_theme.dart';
@@ -681,7 +683,12 @@ class _PreviewActionsState extends State<PreviewActions> {
       child: IconButton(
         tooltip: label,
         onPressed: tap,
-        icon: Icon(icon, color: color, size: 25),
+        icon: ActionPulse(
+          key: ValueKey(item.id),
+          value: icon,
+          amount: .26,
+          child: Icon(icon, color: color, size: 25),
+        ),
       ),
     );
     return Material(

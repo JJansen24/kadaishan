@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../../widgets/action_feedback.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/device_profile.dart';
@@ -391,6 +394,10 @@ class _SmartLibraryPageState extends State<SmartLibraryPage>
   }
 
   Widget _chip(String text) => ActionChip(
+    backgroundColor: context.c.glass,
+    side: BorderSide(color: context.c.glassLine),
+    labelStyle: TextStyle(color: context.c.ink2, fontWeight: FontWeight.w500),
+    shape: const StadiumBorder(),
     label: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
     onPressed: () => _search(text: text, immediate: true),
   );
@@ -493,7 +500,10 @@ class _SmartLibraryPageState extends State<SmartLibraryPage>
     final browse = _query.isEmpty;
     return Scaffold(
       backgroundColor: c.paper,
-      appBar: AppBar(backgroundColor: c.paper, title: const Text('智能相簿')),
+      appBar: AppBar(
+        backgroundColor: c.paper,
+        title: Text('智能相簿', style: AppText.h1Small(c)),
+      ),
       body: SafeArea(
         child: Column(
           children: [
@@ -507,6 +517,8 @@ class _SmartLibraryPageState extends State<SmartLibraryPage>
                 maxLength: 100,
                 decoration: InputDecoration(
                   hintText: '搜时间、地点、主题或截图文字',
+                  hintStyle: AppText.sub(c)
+                      .copyWith(fontSize: 14, color: c.ink3),
                   counterText: '',
                   filled: true,
                   fillColor: c.glass,
@@ -559,9 +571,19 @@ class _SmartLibraryPageState extends State<SmartLibraryPage>
                                               style: AppText.region(c),
                                             ),
                                           ),
-                                          TextButton(
+                                          TextButton.icon(
+                                            icon: ActionPulse(
+                                              value: saved,
+                                              child: Icon(
+                                                saved
+                                                    ? Icons.bookmark_rounded
+                                                    : Icons
+                                                          .bookmark_border_rounded,
+                                                size: 18,
+                                              ),
+                                            ),
                                             onPressed: _bookmark,
-                                            child: Text(
+                                            label: Text(
                                               saved ? '移除条件' : '存为相簿',
                                             ),
                                           ),

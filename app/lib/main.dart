@@ -40,6 +40,7 @@ class FanPianApp extends StatefulWidget {
 class _FanPianAppState extends State<FanPianApp> {
   final _library = TrashBin();
   int _revision = 0;
+  final _depth = PanelDepthObserver();
   late final _theme = ThemeController(store: widget.store);
 
   @override
@@ -49,6 +50,7 @@ class _FanPianAppState extends State<FanPianApp> {
       builder: (context, _) {
         return MaterialApp(
           title: '翻篇',
+          navigatorObservers: [_depth],
           debugShowCheckedModeBanner: false,
           themeMode: _theme.mode,
           theme: _theme.themeFor(Brightness.light),
@@ -190,6 +192,7 @@ class _RootShellState extends State<RootShell> {
     await Navigator.of(context).push(
       PageRouteBuilder<void>(
         opaque: false,
+        settings: const RouteSettings(name: PanelDepthObserver.settingsName),
         transitionDuration: AppMotion.panelIn,
         reverseTransitionDuration: AppMotion.panelOut,
         pageBuilder: (_, _, _) => DragDismiss(

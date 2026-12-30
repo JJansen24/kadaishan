@@ -58,6 +58,7 @@ class SwipeCardStack extends StatefulWidget {
     super.key,
     required this.onDecision,
     this.onReveal,
+    this.trashCenter,
     this.current,
     this.next1,
     this.next2,
@@ -72,6 +73,7 @@ class SwipeCardStack extends StatefulWidget {
   final MediaItem? next2;
   final VoidCallback? onTapCard;
   final ValueChanged<double>? onReveal;
+  final Offset? Function()? trashCenter;
   final bool rightFavorite;
   final int index, total;
 
@@ -98,6 +100,14 @@ class SwipeCardStackState extends State<SwipeCardStack>
   VelocityTracker? _velocity;
   int? _pointer, _target;
   Offset? _landing;
+  // 只保留各张卡松手时的几何信息，不持有缩略图或播放资源。
+  final _flights = <String, ({Offset start, Offset end, Offset? bin})>{};
+  Offset? _bin;
+  ({Offset start, Offset end, Offset? bin})? _returning;
+
+  double get _binProgress =>
+      _bin == null ? 0 : AppMotion.travel.transform(_ctrl.value);
+
   late final _motion = Listenable.merge([_drag, _ctrl, _undo]);
   Future<List<AlbumItem>>? _pending;
   List<AlbumItem> _albums = [];
@@ -167,6 +177,10 @@ class SwipeCardStackState extends State<SwipeCardStack>
   Size _viewport = Size.zero;
   void _reveal(Size size) {
     final d = _drag.value;
+    if (_bin != null) {
+      widget.onReveal?.call(_lerpReveal(size));
+      return;
+    }
     widget.onReveal?.call(
       _tray || size.isEmpty
           ? 0.0
@@ -174,6 +188,11 @@ class SwipeCardStackState extends State<SwipeCardStack>
                 .max(d.dx.abs() / size.width, -d.dy / size.height)
                 .clamp(0.0, 1.0),
     );
+  }
+
+  double _lerpReveal(Size size) {
+    final initial = (_from.dx.abs() / size.width).clamp(0.0, 1.0);
+    return initial + (1 - initial) * _binProgress;
   }
 
   void _move(Offset point, Size size) {
@@ -218,6 +237,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
     _tray = false;
     _target = null;
     _landing = null;
+    _bin = null;
+    _returning = null;
     _drag.value = Offset.zero;
   }
 
@@ -320,6 +341,10 @@ class SwipeCardStackState extends State<SwipeCardStack>
 
   void _tick() {
     if (_landing != null) return;
+    if (_bin != null) {
+      _reveal(_viewport);
+      return;
+    }
     final t = _ctrl.value;
     // 飞出时沿用松手速度，末端速度归零。斜率限制在单调区间内，不越界回摆。
     final progress = _to != Offset.zero && _exitSlope > 0
@@ -339,6 +364,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
           widget.next1 != null &&
           widget.next1?.id == oldWidget.current?.id &&
           !MediaQuery.disableAnimationsOf(context)) {
+        _returning = _flights.remove(widget.current?.id);
         _undo.forward(from: 0);
       }
     }
@@ -368,6 +394,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
     if (decision == null && _drag.value == Offset.zero) return;
     _from = _drag.value;
     _exitSlope = 0;
+    _bin = null;
     if (decision == null) {
       _to = Offset.zero;
       _ctrl.duration = AppMotion.settle;
@@ -399,6 +426,19 @@ class SwipeCardStackState extends State<SwipeCardStack>
       );
       _exitSlope = (speed * ms / (1000 * remaining)).clamp(.65, 2.5);
       _ctrl.duration = Duration(milliseconds: ms.round());
+      // 只有松手确认后才收向待删箱。已经快划出屏幕时保持原滑行方向。
+      if (decision == SwipeDecision.delete &&
+          _from.dx.abs() < size.width * .8 &&
+          !MediaQuery.disableAnimationsOf(context)) {
+        final target = widget.trashCenter?.call();
+        final box = context.findRenderObject();
+        if (target != null && box is RenderBox) {
+          _bin = box.globalToLocal(target);
+          _ctrl.duration = Duration(
+            milliseconds: (265 - speed * .035).clamp(185, 265).round(),
+          );
+        }
+      }
     }
     try {
       await _ctrl.forward(from: 0).orCancel;
@@ -407,12 +447,15 @@ class SwipeCardStackState extends State<SwipeCardStack>
     }
     if (!mounted || current != widget.current || decision == null) return;
     // 异步保存期间保持后一张在前景，直到父组件换卡，避免旧图回闪。
+    _flights[current.id] = (start: _from, end: _to, bin: _bin);
+    if (_flights.length > 40) _flights.remove(_flights.keys.first);
     _submitting = true;
     try {
       await widget.onDecision(decision);
     } finally {
       if (mounted && current == widget.current) {
         _submitting = false;
+        _bin = null;
         _drag.value = Offset.zero;
         widget.onReveal?.call(0);
       }
@@ -522,14 +565,39 @@ class SwipeCardStackState extends State<SwipeCardStack>
                 ),
               ),
               builder: (_, photo) {
-                final offset = _drag.value;
+                final entering = AppMotion.arrive.transform(_undo.value);
+                final route = _returning;
+                final returning = route != null && !_undo.isCompleted;
+                final bin = _bin ?? (returning ? route.bin : null);
+                final fold = bin == null
+                    ? 0.0
+                    : returning
+                    ? 1 -
+                          AppMotion.travel.transform(
+                            (_undo.value / .78).clamp(0.0, 1.0),
+                          )
+                    : _binProgress;
+                // 先逆向重走松手后的路径，再把当时的拖动距离收回到中心。
+                final reverse = returning
+                    ? Offset.lerp(
+                            route.bin == null ? route.end : route.start,
+                            route.start,
+                            (_undo.value / .52).clamp(0.0, 1.0),
+                          )! *
+                          (1 -
+                              const Interval(
+                                .38,
+                                1,
+                                curve: Curves.easeOutCubic,
+                              ).transform(_undo.value))
+                    : Offset.zero;
+                final offset = _drag.value + reverse;
                 // 底图的明暗跟随手指，斜向转为上滑时也不闪回空白。
                 final dx = offset.dx.abs();
                 final side = _tray || dx == 0
                     ? 0.0
                     : ((dx - offset.dy.abs()) / (dx * .45)).clamp(0.0, 1.0);
-                final entering = AppMotion.arrive.transform(_undo.value);
-                final travel = _tray
+                final slide = _tray
                     ? 0.0
                     : math
                           .max(
@@ -537,6 +605,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
                             -offset.dy / size.height,
                           )
                           .clamp(0.0, 1.0);
+                final travel = slide + (1 - slide) * fold;
                 // 圆心在卡片下方。横向位移保持 1:1，纵坐标和倾角来自同一圆弧。
                 // 大幅甩出时沿切线延伸，避免照片末端转得过陡。
                 final radius = size.width * 2.45;
@@ -552,7 +621,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
                           (side * angle +
                               (1 - side) *
                                   math.min(.13 * dx / size.width, .18));
-                final tint = showHints
+                final tint = showHints && !returning
                     ? side * (dx / (size.width * .28)).clamp(0.0, 1.0)
                     : 0.0;
                 final trayHeight = _height(size);
@@ -579,13 +648,15 @@ class SwipeCardStackState extends State<SwipeCardStack>
                 final landing = _landing == null
                     ? 0.0
                     : Curves.easeInOutCubic.transform(_ctrl.value);
-                final position = Offset.lerp(
-                  center,
-                  _landing ?? center,
-                  landing,
-                )!;
+                final position = bin == null
+                    ? Offset.lerp(center, _landing ?? center, landing)!
+                    : Offset.lerp(center, bin, fold)! +
+                          Offset(-size.width * .38, -size.height * .28) *
+                              (fold * (1 - fold));
                 final scale =
-                    (1 - (1 - small) * progress) * (1 - .85 * landing);
+                    (1 - (1 - small) * progress) *
+                    (1 - .85 * landing) *
+                    (1 - .96 * Curves.easeOut.transform(fold));
                 final reveal =
                     Curves.easeOut.transform(progress) *
                     (_landing == null
@@ -622,6 +693,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
                     // 有底图时不在照片上叠圆环；上滑、最后一张和高对比度仍保留图形提示。
                     if (showHints &&
                         !_tray &&
+                        !returning &&
+                        bin == null &&
                         offset != Offset.zero &&
                         (back == null ||
                             -offset.dy > dx ||
@@ -650,6 +723,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
                           child: Opacity(
                             opacity: reveal,
                             child: AlbumTray(
+                              landing: landing,
                               albums: _albums,
                               active: _target,
                               height: trayHeight,
@@ -662,12 +736,19 @@ class SwipeCardStackState extends State<SwipeCardStack>
                         child: Transform.translate(
                           offset: position - origin,
                           child: Transform.rotate(
-                            angle: (1 - progress) * tilt,
+                            angle: (1 - progress) * (1 - fold) * tilt,
                             child: Transform.scale(
-                              scale: scale * (.955 + .045 * entering),
+                              scale:
+                                  scale *
+                                  (returning ? 1 : .955 + .045 * entering),
                               child: Opacity(
                                 opacity:
-                                    entering *
+                                    (returning ? 1.0 : entering) *
+                                    (1 -
+                                        const Interval(
+                                          .84,
+                                          1,
+                                        ).transform(fold)) *
                                     (1 - landing * landing).clamp(0.0, 1.0),
                                 child: SizedBox.fromSize(
                                   size: bounds,
@@ -679,7 +760,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
                                         _SwipeLight(
                                           left: offset.dx < 0,
                                           rightFavorite: widget.rightFavorite,
-                                          strength: tint,
+                                          strength: tint * (1 - fold),
                                           travel: travel,
                                         ),
                                     ],
@@ -828,7 +909,10 @@ class _SwipeHint extends StatelessWidget {
             offset.dx < 0 ? size.width - inset : inset,
             size.height / 2 + offset.dy * .25,
           );
-    final scale = math.min(distance / 55, 1.0) * (.9 + .1 * fill);
+    final pulse = MediaQuery.disableAnimationsOf(context)
+        ? 0.0
+        : math.sin(fill * math.pi) * .11;
+    final scale = math.min(distance / 55, 1.0) * (.9 + .1 * fill + pulse);
     final mark = Stack(
       alignment: Alignment.center,
       children: [

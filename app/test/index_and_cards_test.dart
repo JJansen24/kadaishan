@@ -14,6 +14,7 @@ import 'package:fanpian/data/services/similarity.dart';
 import 'package:fanpian/data/services/thumb_cache.dart';
 import 'package:fanpian/features/organize/organize_controller.dart';
 import 'package:fanpian/features/organize/widgets/report_sheet.dart';
+import 'package:fanpian/features/organize/widgets/photo_backdrop.dart';
 import 'package:fanpian/features/organize/widgets/round_grid.dart';
 import 'package:fanpian/features/organize/widgets/swipe_card_stack.dart';
 import 'package:fanpian/features/viewer/motion_badge.dart';
@@ -25,7 +26,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'similarity_test.dart' show makePhoto;
+import 'similarity_test.dart' show makePhoto, makeImage;
 
 MediaItem photo(String id, {int modified = 12345}) => MediaItem.fromAsset(
   AssetEntity(
@@ -902,6 +903,118 @@ void main() {
     expect(opacity(), 0);
     expect(light, findsNothing);
     expect(decisions, isEmpty);
+  });
+
+  testWidgets('深色模式从当前缩略图到下一张平滑取色，两端保持透明', (t) async {
+    final progress = ValueNotifier<(String?, double)>(('red', 0));
+    addTearDown(progress.dispose);
+    addTearDown(thumbCache.clear);
+    thumbCache.put('red', 2048, makeImage(w: 48, h: 48, r: 255, g: 0, b: 0));
+    thumbCache.put('blue', 2048, makeImage(w: 48, h: 48, r: 0, g: 0, b: 255));
+    await t.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.dark),
+        home: Scaffold(
+          body: PhotoBackdrop(
+            current: photo('red'),
+            next: photo('blue'),
+            progress: progress,
+          ),
+        ),
+      ),
+    );
+    final backdrop = find.descendant(
+      of: find.byType(PhotoBackdrop),
+      matching: find.byType(DecoratedBox),
+    );
+    List<Color> bands() {
+      final box = t.widget<DecoratedBox>(backdrop).decoration as BoxDecoration;
+      return (box.gradient! as LinearGradient).colors;
+    }
+
+    // 图片解码与小图回读通过引擎线程完成。
+    progress.value = ('red', 1);
+    for (var n = 0; n < 100; n++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await t.pump(const Duration(milliseconds: 80));
+      if (backdrop.evaluate().isNotEmpty && bands()[1].b > .9) break;
+    }
+    await t.pumpAndSettle();
+    expect(bands()[1].b, greaterThan(.9));
+    expect(bands()[1].a, lessThan(.16));
+    expect(bands().first.a, 0);
+    expect(bands().last.a, 0);
+    progress.value = ('red', .5);
+    await t.pump();
+    expect(bands()[1].r, closeTo(.5, .02));
+    expect(bands()[1].b, closeTo(.5, .02));
+    progress.value = ('red', 0);
+    await t.pump();
+    expect(bands()[1].r, greaterThan(.9));
+  });
+
+  testWidgets('收向待删箱，连续撤销分别从右侧和待删箱回到中心', (t) async {
+    for (final id in ['a', 'b', 'c']) {
+      thumbCache.put(id, 2048, makePhoto());
+    }
+    addTearDown(thumbCache.clear);
+    final key = GlobalKey<SwipeCardStackState>();
+    final decisions = <SwipeDecision>[];
+    const bin = Offset(518, 42);
+    final items = [photo('a'), photo('b'), photo('c')];
+    Future<void> show(int i) => t.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(AppColors.light),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 300,
+              height: 420,
+              child: SwipeCardStack(
+                key: key,
+                trashCenter: () => bin,
+                index: i,
+                current: items[i],
+                next1: i < 2 ? items[i + 1] : null,
+                onDecision: decisions.add,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(0);
+    final front = find.byType(MotionPhotoView);
+    final center = t.getCenter(front);
+    final finger = await t.startGesture(center);
+    await finger.moveBy(const Offset(-90, 0));
+    await t.pump();
+    expect(t.getCenter(front).dx, closeTo(center.dx - 90, .1));
+    await finger.up();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 130));
+    expect(t.getCenter(front).dy, lessThan(center.dy));
+    expect(
+      t.renderObject(front).getTransformTo(null).entry(0, 0),
+      lessThan(.85),
+    );
+    await t.pumpAndSettle();
+    await show(1);
+    key.currentState!.trigger(SwipeDecision.keep);
+    await t.pumpAndSettle();
+    await show(2);
+    await show(1);
+    await t.pump(const Duration(milliseconds: 36));
+    expect(t.getCenter(front).dx, greaterThan(center.dx));
+    await t.pumpAndSettle();
+    await show(0);
+    await t.pump(const Duration(milliseconds: 16));
+    expect((t.getCenter(front) - bin).distance, lessThan(40));
+    await t.pumpAndSettle();
+    expect(t.getCenter(front), center);
+    expect(decisions, [SwipeDecision.delete, SwipeDecision.keep]);
   });
 
   testWidgets('截住回弹继续拖不跳位，撤销和上滑复用底图，减弱动态时不旋转', (t) async {

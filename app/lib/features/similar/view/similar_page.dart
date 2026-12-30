@@ -472,7 +472,7 @@ class _SimilarPageState extends State<SimilarPage> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(height: 24),
-            Text('没有找到相似照片', style: AppText.h1Small(c).copyWith(fontSize: 22)),
+            Text('这次没发现相似照片', style: AppText.h1Small(c).copyWith(fontSize: 22)),
             const SizedBox(height: 10),
             Text(
               _repo.skipped > 0

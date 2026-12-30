@@ -96,14 +96,13 @@ class AppTheme {
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
+        clipBehavior: Clip.antiAlias,
         backgroundColor: c.glass,
         modalBackgroundColor: c.sheet,
         modalBarrierColor: c.scrim,
         surfaceTintColor: Colors.transparent,
         dragHandleColor: c.ink3.withValues(alpha: 0.35),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-        ),
+        shape: c.sheetShape(32),
       ),
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
@@ -148,10 +147,10 @@ class AppText {
   );
 
   static TextStyle region(AppColors c) => TextStyle(
-    fontSize: 36,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -1.3,
-    height: 1.0,
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -.35,
+    height: 1.25,
     color: c.ink,
   );
 
