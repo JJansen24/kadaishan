@@ -42,20 +42,24 @@ internal class SmartAnalyzer(private val context: Context) {
             if (type == "s") return screen(bmp)
             val edge = index.score(bmp)
             val exposure = index.exposure()
-            val pet = if (type == "p" && exposure != "black" && !petUnavailable) {
+            val scene = if (type == "p" && exposure != "black" && !petUnavailable) {
                 try {
                     val model = pets ?: PetClassifier(context).also { pets = it }
-                    model.isPet(bmp)
+                    model.classify(bmp)
                 } catch (_: Exception) {
                     petUnavailable = true
-                    false
+                    ""
                 } catch (_: LinkageError) {
                     petUnavailable = true
-                    false
+                    ""
                 }
-            } else false
-            val tag = if (pet) "pet" else if (petUnavailable && type == "p") "unknown" else "other"
-            return "photo|$edge|$exposure|$tag"
+            } else ""
+            val tag = when {
+                scene == "猫咪" || scene == "狗狗" -> "pet"
+                petUnavailable && type == "p" -> "unknown"
+                else -> "other"
+            }
+            return "photo|$edge|$exposure|$scene|$tag"
         } finally {
             requests.clear(target)
         }

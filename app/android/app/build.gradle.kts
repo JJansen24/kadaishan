@@ -54,6 +54,7 @@ flutter {
 }
 
 dependencies {
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("com.github.bumptech.glide:glide:4.16.0")
     implementation("com.google.ai.edge.litert:litert:1.4.0")
     implementation("com.google.zxing:core:3.5.3")

@@ -64,6 +64,7 @@ class MainActivity : FlutterActivity() {
         }
         // 专项整理独立于首页、实况和足迹的读取队列。
         val copies = CopyVerifier(applicationContext)
+        val words by lazy { ScreenshotWords(applicationContext) }
         val blur by lazy { BlurIndex(applicationContext) }
         MethodChannel(messenger, "cn.fanpian/blur", io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
@@ -76,6 +77,10 @@ class MainActivity : FlutterActivity() {
                         blur.finishSmart()
                         result.success(null)
                     }
+                    "textIndex" -> result.success(words.versions(call.argument<String>("query").orEmpty()))
+                    "textRead" -> result.success(words.read(rows))
+                    "textClose" -> { words.close(); result.success(null) }
+                    "textClear" -> { words.clear(); result.success(null) }
                     "cached" -> result.success(blur.cached(rows))
                     "measure" -> result.success(blur.measure(call.argument<String>("run")!!, rows))
                     else -> result.notImplemented()
@@ -135,6 +140,17 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "places" -> {
+                        // 仅回传匹配当前已授权媒体版本的地点名，不把坐标交给搜索。
+                        val rows = call.argument<Map<String, String>>("rows").orEmpty()
+                        val places = mutableMapOf<String, String>()
+                        for ((id, saved) in index.read(rows.keys.toList())) {
+                            if (saved[0] == "geo4:" + rows[id] && saved[1].isNotEmpty()) {
+                                places[id] = saved[1] + " " + saved[2]
+                            }
+                        }
+                        result.success(places)
+                    }
                     "page" -> result.success(indexPage(index, call.argument<String>("before")))
                     "locations" -> result.success(locations(call))
                     "save" -> {

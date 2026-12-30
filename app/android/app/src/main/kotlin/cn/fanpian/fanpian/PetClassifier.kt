@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
-/** 只在用户主动检查照片时创建。只返回猫狗类别，图片与模型输出不写磁盘。 */
+/** 只在用户主动检查照片时创建。复用一次推理返回场景和猫狗类别，图片与模型输出不写磁盘。 */
 internal class PetClassifier(context: Context) : AutoCloseable {
     private val engine: Interpreter
     private val pixels = IntArray(224 * 224)
@@ -28,7 +28,7 @@ internal class PetClassifier(context: Context) : AutoCloseable {
         }
     }
 
-    fun isPet(image: Bitmap): Boolean {
+    fun classify(image: Bitmap): String {
         val scaled = Bitmap.createScaledBitmap(image, 224, 224, true)
         scaled.getPixels(pixels, 0, 224, 0, 0, 224, 224)
         if (scaled !== image) scaled.recycle()
@@ -52,7 +52,16 @@ internal class PetClassifier(context: Context) : AutoCloseable {
             }
             if (index in 151..268 || index in 281..285) pet += prob
         }
-        return (top in 151..268 || top in 281..285) && pet >= 128
+        return when {
+            top in 151..268 && pet >= 128 -> "狗狗"
+            top in 281..285 && pet >= 128 -> "猫咪"
+            best < 65 -> ""
+            top in 924..969 || top == 504 -> "美食"
+            top in 970..980 -> "风景"
+            top in 7..24 || top in 80..100 || top in 127..146 -> "鸟类"
+            top in 984..989 -> "花草"
+            else -> ""
+        }
     }
 
     override fun close() = engine.close()

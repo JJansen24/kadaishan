@@ -5,6 +5,8 @@ import '../../../data/services/album_order.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'smart_library_page.dart';
+
 import '../../../core/device_profile.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/media_item.dart';
@@ -509,6 +511,52 @@ class _AlbumsPageState extends State<AlbumsPage> with WidgetsBindingObserver {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
+                if (!_loading && !_failed)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(15, 0, 15, 12),
+                      child: GlassCard(
+                        radius: 18,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 15,
+                        ),
+                        onTap: () async {
+                          FocusScope.of(context).unfocus();
+                          await Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  SmartLibraryPage(initial: _search.text),
+                            ),
+                          );
+                          if (mounted) _load();
+                        },
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.auto_awesome_rounded,
+                              color: c.accentDeep,
+                              size: 21,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                query.isEmpty ? '智能搜索与相簿' : '在照片中搜索「$query」',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: c.ink,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Icon(Icons.chevron_right_rounded, color: c.ink3),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
                 if (_loading || _failed || (albums.isEmpty && !showFavorites))
                   SliverFillRemaining(
                     hasScrollBody: false,

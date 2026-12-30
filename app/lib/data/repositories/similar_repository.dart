@@ -78,12 +78,34 @@ class SimilarRepository {
     bool active() => run == _generation;
     indexed = reused = skipped = 0;
     status.value = (progress: 0.0, label: '读取照片');
+    final opening = _index.open();
     final path = await _repo.resolveAllPath(filter: MediaFilter.photo);
     if (!active() || path == null) return [];
-    await _index.open();
+    await opening;
     final candidates = <String, MediaItem>{};
     final pending = <MediaItem>[];
     final hashes = <String, Fingerprint>{};
+    const calculator = SimilarityCalculator();
+    var earlyCount = 0;
+    var showedPreview = false;
+    Future<void> publish() async {
+      if (onSnapshot == null || hashes.length < 2 || !active()) return;
+      final current = await _match(candidates, hashes, exclude);
+      if (active() && current.isNotEmpty) {
+        showedPreview = true;
+        onSnapshot(current);
+      }
+    }
+
+    Future<void> fingerprint(List<HashInput> slice) async {
+      final computed = await calculator.computePairs(slice);
+      if (!active()) return;
+      for (final entry in computed.entries) {
+        _index.put(candidates[entry.key]!, entry.value);
+      }
+      hashes.addAll(computed);
+    }
+
     for (
       var page = 0;
       active() && (scanLimit == null || candidates.length < scanLimit);
@@ -107,11 +129,43 @@ class SimilarRepository {
         }
         if (candidates.length == scanLimit) break;
       }
+      // 首次打开先交付最近照片的分组，不等全库分页和首次磁盘落盘。
+      if (page == 0 && onSnapshot != null) {
+        if (hashes.length < 2 && pending.length >= calculator.batchSize) {
+          status.value = (progress: 0.0, label: '先看最近的照片');
+          final cachedCount = hashes.length;
+          // 首批没有命中时，再尝试同一页的两批，随后恢复正常分页流水线。
+          for (
+            var batchNo = 0;
+            batchNo < 3 && pending.length >= calculator.batchSize;
+            batchNo++
+          ) {
+            final slice = await _read(pending, 0, calculator.batchSize, active);
+            if (!active()) return [];
+            pending.removeRange(0, calculator.batchSize);
+            await fingerprint(slice);
+            if (!active()) return [];
+            earlyCount = hashes.length - cachedCount;
+            if (batchNo == 0) unawaited(checkpoint());
+            if (batchNo == 0 ||
+                batchNo == 2 ||
+                pending.length < calculator.batchSize) {
+              await publish();
+              if (!active() || showedPreview) break;
+            }
+          }
+        } else {
+          await publish();
+        }
+        if (!active()) {
+          await checkpoint();
+          return [];
+        }
+      }
     }
     if (!active()) return [];
-    reused = hashes.length;
+    reused = hashes.length - earlyCount;
     final total = candidates.length;
-    const calculator = SimilarityCalculator();
     void report(int done) {
       status.value = (
         progress: total == 0 ? 0.0 : 0.92 * done / total,
@@ -119,17 +173,13 @@ class SimilarRepository {
       );
     }
 
-    report(reused);
+    final processed = total - pending.length;
+    report(processed);
     final preview = Stopwatch()..start();
-    var nextPreview = 512;
-    Future<void> publish() async {
-      if (onSnapshot == null || hashes.length < 2) return;
-      final current = await _match(candidates, hashes, exclude);
-      if (active() && current.isNotEmpty) onSnapshot(current);
-      preview.reset();
-    }
-
-    if (pending.isNotEmpty && reused > 1) await publish();
+    var nextPreview = showedPreview
+        ? 512
+        : (earlyCount >= 64 ? 160 : 96 - earlyCount);
+    if (!showedPreview && pending.isNotEmpty && reused > 1) await publish();
     if (!active()) return [];
 
     // 上一批在 isolate 内解码时读取下一批，不在内存中堆积全库 JPEG。
@@ -143,21 +193,21 @@ class SimilarRepository {
       if (next < pending.length) {
         reading = _read(pending, next, calculator.batchSize, active);
       }
-      final computed = await calculator.computePairs(slice);
+      await fingerprint(slice);
       if (!active()) return [];
-      for (final entry in computed.entries) {
-        _index.put(candidates[entry.key]!, entry.value);
-      }
-      hashes.addAll(computed);
-      report(reused + next.clamp(0, pending.length));
+      report(processed + next.clamp(0, pending.length));
       if (next < pending.length) {
         // 索引为整体快照，避免每 32 张就反复重写整库或比对全部指纹。
-        if (start == 0 || next % 1024 == 0) await checkpoint();
+        if ((start == 0 && earlyCount == 0) || next % 1024 == 0) {
+          await checkpoint();
+        }
         if (!active()) return [];
         // 大图库逐渐拉开中间结果的间隔，避免反复比对同一批照片。
-        if ((start == 0 && reused < 2) ||
-            (next >= nextPreview && preview.elapsedMilliseconds >= 4000)) {
+        if (onSnapshot != null &&
+            next >= nextPreview &&
+            (!showedPreview || preview.elapsedMilliseconds >= 3000)) {
           await publish();
+          preview.reset();
           nextPreview = next + (hashes.length ~/ 2).clamp(512, 8192);
         }
         if (!active()) return [];

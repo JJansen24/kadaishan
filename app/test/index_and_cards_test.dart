@@ -434,6 +434,41 @@ void main() {
     rebuilt.dispose();
   });
 
+  test('冷启动首屏先交付，再继续分页，全程不重复取图', () async {
+    final directory = await Directory.systemTemp.createTemp('fp-first-');
+    addTearDown(() => directory.delete(recursive: true));
+    final repo = _Library(List.generate(73, (i) => photo('$i')));
+    final bytes = makePhoto();
+    final reads = <String>[];
+    final scan = SimilarRepository(
+      repo: repo,
+      index: FingerprintIndex(directory: () async => directory),
+      readSample: (item) async {
+        reads.add(item.id);
+        return bytes;
+      },
+    );
+    addTearDown(scan.dispose);
+    final snapshots = <(int, int)>[];
+    final groups = await scan.scan(
+      onSnapshot: (_) => snapshots.add((repo.pages, reads.length)),
+    );
+    expect(snapshots.first, (1, 32));
+    expect(reads.length, 73);
+    expect(reads.toSet().length, 73);
+
+    expect(scan.reused, 0);
+    expect(scan.indexed, 73);
+    // 与未启用首屏回调的普通全量扫描对照，包含未成组的尾项。
+    final normal = await scan.scan();
+    List<List<String>> ids(List<SimilarGroupView> list) => [
+      for (final group in list) group.items.map((e) => e.id).toList(),
+    ];
+    expect(ids(groups), ids(normal));
+    expect(scan.reused, 73);
+    expect(reads.length, 73);
+  });
+
   test('相似页在整轮结束前保存第一批指纹并返回预览', () async {
     final directory = await Directory.systemTemp.createTemp('fp-resume-');
     addTearDown(() => directory.delete(recursive: true));
