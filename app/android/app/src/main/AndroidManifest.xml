@@ -3,6 +3,7 @@
     <!-- 地图底图、用户主动开启的加密备份与恢复。 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- ================= 相册读取权限 =================
          Android 13 (API 33)+ : READ_MEDIA_IMAGES + READ_MEDIA_VIDEO 必须同时声明

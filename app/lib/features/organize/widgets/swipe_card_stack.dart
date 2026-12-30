@@ -322,6 +322,7 @@ class SwipeCardStackState extends State<SwipeCardStack>
         duration: const Duration(milliseconds: 1400),
       );
       if (added == true && current == widget.current) {
+        AppHaptics.confirm(context);
         widget.onDecision(SwipeDecision.keep);
       }
     } catch (_) {
@@ -399,6 +400,8 @@ class SwipeCardStackState extends State<SwipeCardStack>
       _to = Offset.zero;
       _ctrl.duration = AppMotion.settle;
     } else {
+      // 松手达标即反馈。落盘仍然等飞出完成，回弹和取消不振动。
+      AppHaptics.confirm(context);
       final horizontal =
           decision == SwipeDecision.delete ||
           (decision == SwipeDecision.favorite) == widget.rightFavorite;

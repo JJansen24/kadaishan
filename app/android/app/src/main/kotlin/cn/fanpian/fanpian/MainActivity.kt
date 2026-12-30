@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MediaActions(this, messenger)
+        TouchFeedback(this, messenger)
         // Experimental channel stays unregistered in public builds.
         if (ENABLE_CLOUD) backup = CloudBackup(applicationContext, messenger)
         val motion = motionReader

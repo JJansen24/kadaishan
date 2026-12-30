@@ -238,7 +238,7 @@ class _MotionPhotoViewState extends State<MotionPhotoView>
       return;
     }
     if (held) {
-      AppHaptics.select(context);
+      AppHaptics.motionHold(context);
     }
     _active?._stop();
     _active = this;

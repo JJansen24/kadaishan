@@ -9,11 +9,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  const channel = MethodChannel('cn.fanpian/haptics');
+
   testWidgets('重复点击当前标签不振动，选择只反馈一次，关闭后不再触发', (t) async {
     SharedPreferences.setMockInitialValues({});
     final settings = UserPreferences(await SharedPreferences.getInstance());
     final calls = <Object?>[];
     final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'HapticFeedback.vibrate') calls.add(call.arguments);
       return null;
@@ -47,7 +54,7 @@ void main() {
     expect(calls, isEmpty);
     await t.tap(find.text('相似'));
     expect(selected, 1);
-    expect(calls, ['HapticFeedbackType.selectionClick']);
+    expect(calls, ['select']);
     await settings.set(Preference.haptics, false);
     await t.pumpAndSettle();
     await t.tap(find.text('足迹'));
@@ -71,6 +78,11 @@ void main() {
       PreferenceScope(notifier: settings, child: const SizedBox()),
     );
     final ctx = t.element(find.byType(SizedBox));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      throw PlatformException(code: 'touch_unavailable');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await t.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 90)),
     );
@@ -78,6 +90,31 @@ void main() {
     expect(calls, isEmpty);
     await settings.set(Preference.haptics, true);
     AppHaptics.confirm(ctx);
-    expect(calls, ['HapticFeedbackType.lightImpact']);
+    await t.pump();
+    expect(calls, ['confirm', 'HapticFeedbackType.lightImpact']);
+  });
+
+  testWidgets('长按实况仍走系统轻振，不额外触发原生点击', (t) async {
+    final calls = <Object?>[];
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') calls.add(call.arguments);
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await t.pumpWidget(const SizedBox());
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 90)),
+    );
+    AppHaptics.motionHold(t.element(find.byType(SizedBox)));
+    await t.pump();
+    expect(calls, ['HapticFeedbackType.selectionClick']);
   });
 }

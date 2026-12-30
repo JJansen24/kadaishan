@@ -214,7 +214,6 @@ class OrganizePageState extends State<OrganizePage>
   }
 
   Future<void> _decide(SwipeDecision d) async {
-    AppHaptics.confirm(context);
     switch (d) {
       case SwipeDecision.delete:
         await _c.markDelete();

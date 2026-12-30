@@ -1153,7 +1153,15 @@ void main() {
     expect(t.getCenter(find.byType(MotionPhotoView)), center);
   });
 
-  testWidgets('轻点可以打开预览，一次滑动只有一次决策', (tester) async {
+  testWidgets('轻点只预览，划卡达标松手即振一次，动画结束再提交', (tester) async {
+    const channel = MethodChannel('cn.fanpian/haptics');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final haptics = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      haptics.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     thumbCache.put('0', 2048, makePhoto());
     addTearDown(thumbCache.clear);
     var taps = 0;
@@ -1180,8 +1188,17 @@ void main() {
     await tester.tap(card);
     await tester.pumpAndSettle();
     expect(taps, 1);
-    await tester.drag(card, const Offset(170, 0));
+    await tester.drag(card, const Offset(24, 0));
     await tester.pumpAndSettle();
+    expect(haptics, isEmpty);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 90)),
+    );
+    await tester.drag(card, const Offset(170, 0));
+    expect(haptics, ['confirm']);
+    expect(decisions, isEmpty);
+    await tester.pumpAndSettle();
+    expect(haptics, ['confirm']);
     expect(decisions, [SwipeDecision.keep]);
   });
 
